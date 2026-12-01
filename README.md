@@ -76,19 +76,25 @@ Not yet verified:
   (`CODEBUDDY_TOKEN_URL`) is **untested**: no account was available to finish a login. The
   endpoints are community-documented, not published by Tencent, and are overridable by
   environment variable.
-- **Antigravity** — the adapter exists (`providers/antigravity.rs`, full
-  Messages ↔ `generateContent` translation, streaming included) and the OAuth
-  token is wired from the CLI's keyring bundle (`ANTIGRAVITY_TOKEN_FILE`), but
-  **no request has succeeded yet**: the model-list path
-  (`/v1internal:fetchAvailableModels`) returns 404 and the endpoint has no
-  base-URL override, so the real path cannot be captured without a MITM proxy.
+- **Antigravity** — verified end to end (HTTP 200 with a real tool call). The
+  endpoint is POST-only and wraps the public generateContent shape in the Code
+  Assist envelope `{"model": <bare id>, "project": "aicode-consumers",
+  "request": {…}}`, with `toolConfig` instead of `tool_choice`; `models/…` is a
+  404 and any project other than `aicode-consumers` is a 403 "no valid
+  license". The license gate also reads the `user-agent`, so the CLI's is sent
+  verbatim. The OAuth token comes from the CLI's keyring bundle
+  (`ANTIGRAVITY_TOKEN_FILE`) and is refreshed with the CLI's public OAuth
+  client when it expires; that client is configured through
+  `ANTIGRAVITY_CLIENT_ID` / `ANTIGRAVITY_CLIENT_SECRET` and is never committed.
+  Capacity is best-effort: a 503 "No capacity" is transient and a retry
+  succeeds.
   The credential is accepted (no 401), only the route is unknown.
 
 Still to come:
 
 - an updater tied to GitHub releases;
 - macOS/Windows service packaging (the Windows loopback control API is in place);
-- the Antigravity request path (the adapter is written; the route is not);
+- the Antigravity free-tier quota (weekly, capacity permitting);
 - finishing the Copilot and CodeBuddy logins against real accounts;
 - more end-to-end tests and a real OpenAI OAuth validation.
 

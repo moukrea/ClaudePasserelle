@@ -1,0 +1,1366 @@
+//! Local control socket for the CLI and the Tauri app.
+//!
+//! Unix: `~/.local/state/passerelle/control.sock` (0600), one JSON object per
+//! line. Windows: a loopback TCP port with a random key (later slice).
+
+use crate::catalog;
+use crate::config::{PickerProjection, Settings, TierRule};
+use crate::hosts::{Host, HostKind};
+use crate::settings::claude;
+use crate::state::{AppState, SharedState};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(not(unix))]
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
+
+pub async fn serve(state: SharedState) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let path = state.read().expect("state lock").paths.control_socket();
+        if let Some(parent) = path.parent() {
+            crate::store::private_dir(parent)?;
+        }
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)
+            .with_context(|| format!("bind control socket {}", path.display()))?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let state = state.clone();
+            tokio::spawn(async move {
+                if let Err(e) = client(state, stream, None).await {
+                    tracing::debug!("control client ended: {e:#}");
+                }
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let control_path = state.read().expect("state lock").paths.control_json();
+        crate::store::write_json(
+            &control_path,
+            &json!({"port": port, "key": key, "pid": std::process::id()}),
+        )?;
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let state = state.clone();
+            let key = key.clone();
+            tokio::spawn(async move {
+                if let Err(e) = client(state, stream, Some(key)).await {
+                    tracing::debug!("control client ended: {e:#}");
+                }
+            });
+        }
+    }
+}
+
+async fn client<S>(state: SharedState, stream: S, key: Option<String>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut lines = BufReader::new(reader).lines();
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parsed: Result<Value, _> = serde_json::from_str(&line);
+        let (id, reply) = match parsed {
+            Ok(req) => {
+                let id = req.get("id").cloned().unwrap_or(Value::Null);
+                if let Some(expected) = &key {
+                    if req.get("key").and_then(Value::as_str) != Some(expected.as_str()) {
+                        let out = json!({"id": id, "ok": false, "error": "bad key"});
+                        writer.write_all(out.to_string().as_bytes()).await?;
+                        writer.write_all(b"\n").await?;
+                        writer.flush().await?;
+                        continue;
+                    }
+                }
+                let method = req
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+                (id, dispatch(&state, &method, &params).await)
+            }
+            Err(e) => (
+                Value::Null,
+                Err(anyhow::anyhow!("invalid JSON request: {e}")),
+            ),
+        };
+        let out = match reply {
+            Ok(result) => json!({"id": id, "ok": true, "result": result}),
+            Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),
+        };
+        writer.write_all(out.to_string().as_bytes()).await?;
+        writer.write_all(b"\n").await?;
+        writer.flush().await?;
+    }
+    Ok(())
+}
+
+pub async fn call(paths: &crate::paths::Paths, method: &str, params: Value) -> Result<Value> {
+    #[cfg(unix)]
+    {
+        let path = paths.control_socket();
+        let stream = UnixStream::connect(&path).await.with_context(|| {
+            format!(
+                "connect to {} (is `passerelle serve` running?)",
+                path.display()
+            )
+        })?;
+        let (reader, mut writer) = tokio::io::split(stream);
+        let req = json!({"id": 1, "method": method, "params": params});
+        writer.write_all(req.to_string().as_bytes()).await?;
+        writer.write_all(b"\n").await?;
+        writer.flush().await?;
+        let mut lines = BufReader::new(reader).lines();
+        let line = lines
+            .next_line()
+            .await?
+            .context("daemon closed the connection without an answer")?;
+        let resp: Value = serde_json::from_str(&line).context("parse control answer")?;
+        if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+        } else {
+            bail!(
+                "{}",
+                resp.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("control call failed")
+            )
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let control_path = paths.control_json();
+        let config: Value = serde_json::from_slice(
+            &std::fs::read(&control_path)
+                .with_context(|| format!("read {}", control_path.display()))?,
+        )?;
+        let port = config
+            .get("port")
+            .and_then(Value::as_u64)
+            .context("control.json has no port")? as u16;
+        let key = config
+            .get("key")
+            .and_then(Value::as_str)
+            .context("control.json has no key")?
+            .to_string();
+        let stream = TcpStream::connect(("127.0.0.1", port)).await?;
+        let (reader, mut writer) = tokio::io::split(stream);
+        let req = json!({"id": 1, "method": method, "params": params, "key": key});
+        writer.write_all(req.to_string().as_bytes()).await?;
+        writer.write_all(b"\n").await?;
+        writer.flush().await?;
+        let mut lines = BufReader::new(reader).lines();
+        let line = lines
+            .next_line()
+            .await?
+            .context("daemon closed the connection without an answer")?;
+        let resp: Value = serde_json::from_str(&line).context("parse control answer")?;
+        if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+        } else {
+            bail!(
+                "{}",
+                resp.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("control call failed")
+            )
+        }
+    }
+}
+
+fn integration(state: &SharedState) -> Result<claude::IntegrationStatus> {
+    let st = state.read().expect("state lock");
+    claude::status(&st.paths.claude_settings_file(), &st.config.base_url())
+}
+
+fn public_host(st: &AppState, host: &Host) -> Value {
+    let (models, free) = st
+        .catalog
+        .get(&host.id)
+        .map(|c| (c.models.len(), c.models.iter().filter(|m| m.free).count()))
+        .unwrap_or((0, 0));
+    json!({
+        "id": host.id,
+        "kind": host.kind,
+        "label": host.label,
+        "enabled": host.enabled,
+        "auth": host.auth,
+        "base_url": host.base_url,
+        "has_key": st.vault.has(&host.secret_key()),
+        "models": models,
+        "free_models": free,
+        "last_sync": host.last_sync,
+    })
+}
+
+/// The Codex backend does not expose a stable public model-list endpoint for
+/// third-party clients. Keep a small curated list; the user can pick another
+/// ID later if OpenAI adds one.
+fn oauth_openai_catalog(host_id: &str) -> catalog::HostCatalog {
+    let now = crate::store::now_rfc3339();
+    let known = [
+        ("gpt-5.2", "GPT-5.2 (ChatGPT)"),
+        ("gpt-5.2-codex", "GPT-5.2 Codex (ChatGPT)"),
+        ("gpt-5.1-codex-mini", "GPT-5.1 Codex Mini (ChatGPT)"),
+    ];
+    let models = known
+        .iter()
+        .map(|(id, label)| catalog::ModelRef {
+            key: format!("{host_id}/{id}"),
+            host_id: host_id.to_string(),
+            upstream_id: (*id).to_string(),
+            label: (*label).to_string(),
+            context: 400_000,
+            max_output: 128_000,
+            tools: true,
+            vision: true,
+            pdf: true,
+            reasoning: true,
+            structured_outputs: true,
+            cache: catalog::CacheSupport::Automatic,
+            free: false,
+            pricing: catalog::Pricing::default(),
+            capabilities_source: "chatgpt-oauth".into(),
+            last_seen: now.clone(),
+            family: id.to_string(),
+            latest: true,
+            efforts: Vec::new(),
+            canonical_id: String::new(),
+        })
+        .collect();
+    catalog::HostCatalog {
+        fetched_at: now,
+        models,
+    }
+}
+
+fn save_hosts(state: &mut AppState) -> Result<()> {
+    state.hosts.save(&state.paths.hosts_file())
+}
+
+fn save_vault(state: &mut AppState) -> Result<()> {
+    state.vault.save(&state.paths.vault_file())
+}
+
+fn save_catalog(state: &mut AppState) -> Result<()> {
+    state.catalog.save(&state.paths.models_cache())
+}
+
+pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Result<Value> {
+    match method {
+        "version" => Ok(json!({
+            "version": crate::VERSION,
+            "name": "Passerelle"
+        })),
+        "state" => {
+            let st = state.read().expect("state lock");
+            let mut snapshot = st.snapshot();
+            drop(st);
+            snapshot["integration"] = serde_json::to_value(integration(state)?)?;
+            Ok(snapshot)
+        }
+        "settings.get" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.config)?)
+        }
+        "settings.set" => {
+            let value = params
+                .get("settings")
+                .cloned()
+                .unwrap_or_else(|| params.clone());
+            let mut next: Settings =
+                serde_json::from_value(value).context("invalid settings payload")?;
+            next.normalize();
+            {
+                let st = state.read().expect("state lock");
+                next.save(&st.paths.config_file())?;
+            }
+            let mut st = state.write().expect("state lock");
+            st.config = next.clone();
+            st.rebuild_aliases();
+            Ok(serde_json::to_value(next)?)
+        }
+        "settings.paths" => {
+            let st = state.read().expect("state lock");
+            Ok(json!({
+                "config": st.paths.config.display().to_string(),
+                "config_file": st.paths.config_file().display().to_string(),
+                "state": st.paths.state.display().to_string(),
+                "claude_config": st.paths.claude_config.display().to_string(),
+                "claude_settings": st.paths.claude_settings_file().display().to_string(),
+                "socket": st.paths.control_socket().display().to_string(),
+            }))
+        }
+        "integration.status" => Ok(serde_json::to_value(integration(state)?)?),
+        "integration.install" | "integration.repair" => {
+            let build = {
+                let st = state.read().expect("state lock");
+                st.build_picker()
+            };
+            let (path, base_url, auto_mode, bypass) = {
+                let st = state.read().expect("state lock");
+                (
+                    st.paths.claude_settings_file(),
+                    st.config.base_url(),
+                    st.config.safety.auto_mode_native,
+                    st.config.safety.bypass_permissions,
+                )
+            };
+            let model_settings: Map<String, Value> = build
+                .model_settings
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            claude::install(
+                &path,
+                &base_url,
+                &build.rows,
+                &model_settings,
+                auto_mode,
+                bypass,
+            )?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.aliases = build.aliases;
+            }
+            Ok(serde_json::to_value(integration(state)?)?)
+        }
+        "integration.uninstall" => {
+            let (path, base_url) = {
+                let st = state.read().expect("state lock");
+                (st.paths.claude_settings_file(), st.config.base_url())
+            };
+            claude::uninstall(&path, &base_url)?;
+            Ok(serde_json::to_value(integration(state)?)?)
+        }
+        "hosts.list" => {
+            let st = state.read().expect("state lock");
+            let hosts: Vec<Value> = st.hosts.hosts.iter().map(|h| public_host(&st, h)).collect();
+            Ok(json!(hosts))
+        }
+        "hosts.add" => {
+            let kind: HostKind = serde_json::from_value(
+                params
+                    .get("kind")
+                    .cloned()
+                    .context("hosts.add needs kind")?,
+            )
+            .context("invalid host kind")?;
+            let label = params
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| kind.label())
+                .to_string();
+            let mut host = Host::new(kind, label);
+            if let Some(base) = params
+                .get("base_url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                host.base_url = Some(base.to_string());
+            }
+            if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
+                host.enabled = enabled;
+            }
+            if let Some(headers) = params.get("headers").and_then(Value::as_object) {
+                for (name, value) in headers {
+                    if let Some(value) = value.as_str() {
+                        if !value.trim().is_empty() {
+                            host.headers.insert(name.clone(), value.trim().to_string());
+                        }
+                    }
+                }
+            }
+            let api_key = params
+                .get("api_key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            {
+                let mut st = state.write().expect("state lock");
+                if let Some(key) = &api_key {
+                    st.vault.set(host.secret_key(), key.clone());
+                    save_vault(&mut st)?;
+                }
+                st.hosts.upsert(host.clone());
+                save_hosts(&mut st)?;
+            }
+
+            let mut sync = json!({"ok": false, "count": 0, "error": "not synced"});
+            if host.kind != HostKind::AnthropicNative {
+                let client = reqwest::Client::new();
+                match catalog::sync_host(&client, &host, api_key.as_deref()).await {
+                    Ok(cat) => {
+                        let count = cat.models.len();
+                        let mut st = state.write().expect("state lock");
+                        st.catalog.put(host.id.clone(), cat);
+                        save_catalog(&mut st)?;
+                        if let Some(h) = st.hosts.get_mut(&host.id) {
+                            h.touch_sync();
+                        }
+                        save_hosts(&mut st)?;
+                        st.rebuild_aliases();
+                        sync = json!({"ok": true, "count": count});
+                    }
+                    Err(e) => {
+                        sync = json!({"ok": false, "count": 0, "error": format!("{e:#}")});
+                    }
+                }
+            }
+            let st = state.read().expect("state lock");
+            let host_json = st
+                .hosts
+                .get(&host.id)
+                .map(|h| public_host(&st, h))
+                .unwrap_or(Value::Null);
+            Ok(json!({"host": host_json, "sync": sync}))
+        }
+        "hosts.update" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .context("hosts.update needs id")?;
+            let mut st = state.write().expect("state lock");
+            let (secret_key, updated) = {
+                let host = st
+                    .hosts
+                    .get_mut(id)
+                    .with_context(|| format!("unknown host {id}"))?;
+                if let Some(label) = params.get("label").and_then(Value::as_str) {
+                    host.label = label.to_string();
+                }
+                if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
+                    host.enabled = enabled;
+                }
+                if let Some(base) = params.get("base_url").and_then(Value::as_str) {
+                    host.base_url = if base.trim().is_empty() {
+                        None
+                    } else {
+                        Some(base.trim().to_string())
+                    };
+                }
+                if let Some(headers) = params.get("headers").and_then(Value::as_object) {
+                    for (name, value) in headers {
+                        if let Some(value) = value.as_str() {
+                            if !value.trim().is_empty() {
+                                host.headers.insert(name.clone(), value.trim().to_string());
+                            }
+                        }
+                    }
+                }
+                (host.secret_key(), host.clone())
+            };
+            if let Some(key) = params.get("api_key").and_then(Value::as_str) {
+                if key.trim().is_empty() {
+                    st.vault.remove(&secret_key);
+                } else {
+                    st.vault.set(secret_key, key.trim().to_string());
+                }
+                save_vault(&mut st)?;
+            }
+            save_hosts(&mut st)?;
+            st.rebuild_aliases();
+            Ok(public_host(&st, &updated))
+        }
+        "hosts.remove" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .context("hosts.remove needs id")?;
+            let mut st = state.write().expect("state lock");
+            let removed = st
+                .hosts
+                .remove(id)
+                .with_context(|| format!("unknown host {id}"))?;
+            st.vault.remove(&removed.secret_key());
+            st.catalog.hosts.remove(id);
+            save_hosts(&mut st)?;
+            save_vault(&mut st)?;
+            save_catalog(&mut st)?;
+            st.rebuild_aliases();
+            Ok(json!({"removed": removed.id}))
+        }
+        "auth.copilot.start" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?;
+            let start = crate::oauth::copilot::start(&client).await?;
+            Ok(json!({
+                "verification_url": start.verification_url,
+                "user_code": start.user_code,
+                "start": start,
+            }))
+        }
+        "auth.copilot.finish" => {
+            let start: crate::oauth::device::DeviceStart = serde_json::from_value(
+                params.get("start").cloned().context("auth.copilot.finish needs start")?,
+            )
+            .context("invalid device start payload")?;
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.copilot.finish needs host_id")?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(120))
+                .build()?;
+            let tokens = crate::oauth::copilot::finish(&client, &start).await?;
+            let token_json = serde_json::to_string(&tokens)?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.vault
+                    .set(format!("host:{host_id}:oauth"), token_json);
+                if let Some(host) = st.hosts.get_mut(host_id) {
+                    host.auth = "oauth".into();
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+            }
+            let client = reqwest::Client::new();
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts.get(host_id).cloned().context("unknown host")?
+            };
+            let sync = catalog::sync_host(&client, &host, Some(&tokens.copilot_token)).await;
+            let count = match sync {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    save_catalog(&mut st)?;
+                    count
+                }
+                Err(_) => 0,
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "models": count}))
+        }
+        "auth.codebuddy.start" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?;
+            let start = crate::oauth::codebuddy::start(&client).await?;
+            Ok(json!({
+                "verification_url": start.verification_url,
+                "user_code": start.state,
+                "start": start,
+            }))
+        }
+        "auth.codebuddy.finish" => {
+            let start: crate::oauth::codebuddy::CodeBuddyStart = serde_json::from_value(
+                params.get("start").cloned().context("auth.codebuddy.finish needs start")?,
+            )
+            .context("invalid CodeBuddy start payload")?;
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.codebuddy.finish needs host_id")?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(180))
+                .build()?;
+            let tokens = crate::oauth::codebuddy::poll(&client, &start).await?;
+            let token_json = serde_json::to_string(&tokens)?;
+            let host = {
+                let mut st = state.write().expect("state lock");
+                st.vault
+                    .set(format!("host:{host_id}:oauth"), token_json);
+                if let Some(host) = st.hosts.get_mut(host_id) {
+                    host.auth = "oauth".into();
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+                st.hosts.get(host_id).cloned().context("unknown host")?
+            };
+            let client = reqwest::Client::new();
+            let count = match catalog::sync_host(&client, &host, Some(&tokens.access_token)).await {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    save_catalog(&mut st)?;
+                    count
+                }
+                Err(e) => {
+                    return Ok(json!({"ok": false, "error": format!("{e:#}")}));
+                }
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "models": count}))
+        }
+        "auth.grok.import" => {
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.grok.import needs host_id")?;
+            let tokens = crate::oauth::grok::from_cli_auth()
+                .context("no Grok CLI session found; run `grok login` first")?;
+            let token_json = serde_json::to_string(&tokens)?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.vault
+                    .set(format!("host:{host_id}:oauth"), token_json);
+                if let Some(host) = st.hosts.get_mut(host_id) {
+                    host.auth = "oauth".into();
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+            }
+            Ok(json!({"ok": true, "imported": true}))
+        }
+        "auth.grok.start" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?;
+            let start = crate::oauth::grok::start(&client).await?;
+            Ok(json!({
+                "verification_url": start.verification_url,
+                "user_code": start.user_code,
+                "start": start,
+            }))
+        }
+        "auth.grok.finish" => {
+            let start: crate::oauth::device::DeviceStart = serde_json::from_value(
+                params.get("start").cloned().context("auth.grok.finish needs start")?,
+            )
+            .context("invalid device start payload")?;
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.grok.finish needs host_id")?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(120))
+                .build()?;
+            let tokens = crate::oauth::grok::finish(&client, &start).await?;
+            let token_json = serde_json::to_string(&tokens)?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.vault
+                    .set(format!("host:{host_id}:oauth"), token_json);
+                if let Some(host) = st.hosts.get_mut(host_id) {
+                    host.auth = "oauth".into();
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+            }
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts.get(host_id).cloned().context("unknown host")?
+            };
+            let client = reqwest::Client::new();
+            let count = match catalog::sync_host(&client, &host, Some(&tokens.access_token)).await {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    save_catalog(&mut st)?;
+                    count
+                }
+                Err(_) => 0,
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "models": count}))
+        }
+        "auth.openai" => {
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.openai needs host_id")?;
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts
+                    .get(host_id)
+                    .cloned()
+                    .with_context(|| format!("unknown host {host_id}"))?
+            };
+            if host.kind != HostKind::OpenAI {
+                bail!("host {host_id} is not an OpenAI host");
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .context("build OAuth HTTP client")?;
+            let tokens = crate::oauth::openai::login(&client).await?;
+            let api_ok = match &tokens.api_key {
+                Some(key) => crate::oauth::openai::probe_api_key(&client, key).await,
+                None => false,
+            };
+            let token_key = format!("host:{host_id}:oauth");
+            let token_json = serde_json::to_string(&tokens)?;
+
+            if api_ok {
+                let key = tokens.api_key.clone().unwrap_or_default();
+                {
+                    let mut st = state.write().expect("state lock");
+                    st.vault.set(token_key, token_json);
+                    st.vault.set(host.secret_key(), key.clone());
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.auth = "vault".into();
+                    }
+                    save_vault(&mut st)?;
+                    save_hosts(&mut st)?;
+                }
+                let sync = catalog::sync_host(&client, &host, Some(&key)).await;
+                let mut st = state.write().expect("state lock");
+                let models = match sync {
+                    Ok(cat) => {
+                        let count = cat.models.len();
+                        st.catalog.put(host_id.to_string(), cat);
+                        if let Some(h) = st.hosts.get_mut(host_id) {
+                            h.touch_sync();
+                        }
+                        save_catalog(&mut st)?;
+                        save_hosts(&mut st)?;
+                        count
+                    }
+                    Err(_) => 0,
+                };
+                st.rebuild_aliases();
+                Ok(json!({
+                    "mode": "api_key",
+                    "account_id": tokens.account_id,
+                    "models": models,
+                }))
+            } else {
+                let mut st = state.write().expect("state lock");
+                st.vault.set(token_key, token_json);
+                if let Some(h) = st.hosts.get_mut(host_id) {
+                    h.auth = "oauth".into();
+                }
+                let oauth_catalog = oauth_openai_catalog(host_id);
+                let count = oauth_catalog.models.len();
+                st.catalog.put(host_id.to_string(), oauth_catalog);
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+                save_catalog(&mut st)?;
+                st.rebuild_aliases();
+                Ok(json!({
+                    "mode": "oauth",
+                    "account_id": tokens.account_id,
+                    "models": count,
+                    "note": "ChatGPT OAuth uses the Codex Responses adapter."
+                }))
+            }
+        }
+        "catalog.sync" => {
+            let only = params.get("id").and_then(Value::as_str).map(str::to_string);
+            let client = reqwest::Client::new();
+            let hosts = {
+                let st = state.read().expect("state lock");
+                st.hosts.clone()
+            };
+            let vault = {
+                let st = state.read().expect("state lock");
+                st.vault.clone()
+            };
+            let mut results = Vec::new();
+            for host in hosts.hosts.iter().filter(|h| h.enabled) {
+                if host.kind == HostKind::AnthropicNative {
+                    continue;
+                }
+                if only.as_deref().is_some_and(|id| id != host.id) {
+                    continue;
+                }
+                // ChatGPT OAuth has no public model-list endpoint, so keep the
+                // curated catalog. Other OAuth hosts (Grok) do expose one and
+                // must be synced with their access token.
+                if host.auth == "oauth" && host.kind == HostKind::OpenAI {
+                    let count = state
+                        .read()
+                        .expect("state lock")
+                        .catalog
+                        .get(&host.id)
+                        .map(|c| c.models.len())
+                        .unwrap_or(0);
+                    results.push(json!({
+                        "host_id": host.id,
+                        "ok": true,
+                        "count": count,
+                        "error": null
+                    }));
+                    continue;
+                }
+                let oauth_key = if host.auth == "oauth" {
+                    let raw = state
+                        .read()
+                        .expect("state lock")
+                        .vault
+                        .get(&format!("host:{}:oauth", host.id))
+                        .map(str::to_string);
+                    match raw {
+                        Some(raw) => match host.kind {
+                            HostKind::Grok => serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
+                                .ok()
+                                .map(|t| t.access_token),
+                            HostKind::Copilot => {
+                                serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.copilot_token)
+                            }
+                            _ => None,
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                let key = oauth_key
+                    .or_else(|| vault.get(&host.secret_key()).map(str::to_string));
+                match catalog::sync_host(&client, host, key.as_deref()).await {
+                    Ok(cat) => {
+                        let count = cat.models.len();
+                        let mut st = state.write().expect("state lock");
+                        st.catalog.put(host.id.clone(), cat);
+                        if let Some(h) = st.hosts.get_mut(&host.id) {
+                            h.touch_sync();
+                        }
+                        save_catalog(&mut st)?;
+                        save_hosts(&mut st)?;
+                        results.push(
+                            json!({"host_id": host.id, "ok": true, "count": count, "error": null}),
+                        );
+                    }
+                    Err(e) => results.push(json!({
+                        "host_id": host.id,
+                        "ok": false,
+                        "count": 0,
+                        "error": format!("{e:#}")
+                    })),
+                }
+            }
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({
+                "results": results,
+                "models": st.catalog.model_count(),
+                "aliases": st.aliases.len(),
+            }))
+        }
+        "catalog.list" => {
+            let host_filter = params.get("host_id").and_then(Value::as_str);
+            let query = params
+                .get("query")
+                .and_then(Value::as_str)
+                .map(|s| s.to_ascii_lowercase());
+            let free_only = params.get("free").and_then(Value::as_bool).unwrap_or(false);
+            let tools_only = params
+                .get("tools")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let min_context = params
+                .get("min_context")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(1000) as usize;
+            // Listing mode: `latest` keeps one row per model family, `all`
+            // shows every checkpoint the provider exposes.
+            let latest_only = match params.get("latest").and_then(Value::as_str) {
+                Some("all") => false,
+                Some(_) => true,
+                None => true,
+            };
+            let st = state.read().expect("state lock");
+            let mut out = Vec::new();
+            for host in &st.hosts.hosts {
+                if host_filter.is_some_and(|id| id != host.id) {
+                    continue;
+                }
+                let Some(cat) = st.catalog.get(&host.id) else {
+                    continue;
+                };
+                for m in &cat.models {
+                    if latest_only && !m.latest {
+                        continue;
+                    }
+                    if free_only && !m.free {
+                        continue;
+                    }
+                    if tools_only && !m.tools {
+                        continue;
+                    }
+                    if m.context < min_context {
+                        continue;
+                    }
+                    if let Some(q) = &query {
+                        if !m.label.to_ascii_lowercase().contains(q)
+                            && !m.upstream_id.to_ascii_lowercase().contains(q)
+                        {
+                            continue;
+                        }
+                    }
+                    out.push(json!({
+                        "key": m.key,
+                        "host_id": m.host_id,
+                        "host_label": host.label,
+                        "id": m.upstream_id,
+                        "label": m.label,
+                        "context": m.context,
+                        "max_output": m.max_output,
+                        "tools": m.tools,
+                        "vision": m.vision,
+                        "pdf": m.pdf,
+                        "reasoning": m.reasoning,
+                        "structured_outputs": m.structured_outputs,
+                        "free": m.free,
+                        "pricing": m.pricing,
+                        "cache": m.cache,
+                        "family": m.family,
+                        "latest": m.latest,
+                    }));
+                    if out.len() >= limit {
+                        return Ok(json!({"models": out, "count": out.len()}));
+                    }
+                }
+            }
+            Ok(json!({"models": out, "count": out.len()}))
+        }
+        "picker.get" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.config.picker)?)
+        }
+        "picker.set" => {
+            let picker: PickerProjection = serde_json::from_value(
+                params
+                    .get("picker")
+                    .cloned()
+                    .context("picker.set needs picker")?,
+            )
+            .context("invalid picker payload")?;
+            let mut st = state.write().expect("state lock");
+            st.config.picker = picker;
+            st.config.save(&st.paths.config_file())?;
+            st.rebuild_aliases();
+            Ok(json!({"picker": st.config.picker, "aliases": st.aliases.len()}))
+        }
+        "picker.preview" => {
+            let st = state.read().expect("state lock");
+            let build = st.build_picker();
+            Ok(json!({
+                "rows": build.rows,
+                "model_settings": build.model_settings,
+                "aliases": build.aliases.values().map(|a| json!({
+                    "alias": a.alias,
+                    "key": a.key,
+                    "upstream_id": a.upstream_id,
+                    "label": a.label,
+                    "context": a.context,
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        "picker.apply" => {
+            let build = {
+                let st = state.read().expect("state lock");
+                st.build_picker()
+            };
+            let (path, base_url, auto_mode, bypass) = {
+                let st = state.read().expect("state lock");
+                (
+                    st.paths.claude_settings_file(),
+                    st.config.base_url(),
+                    st.config.safety.auto_mode_native,
+                    st.config.safety.bypass_permissions,
+                )
+            };
+            let model_settings: Map<String, Value> = build
+                .model_settings
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            claude::install(
+                &path,
+                &base_url,
+                &build.rows,
+                &model_settings,
+                auto_mode,
+                bypass,
+            )?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.aliases = build.aliases;
+            }
+            Ok(json!({
+                "applied": true,
+                "rows": build.rows.len(),
+                "integration": integration(state)?,
+            }))
+        }
+        "safety.get" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.config.safety)?)
+        }
+        "safety.set" => {
+            {
+                let mut st = state.write().expect("state lock");
+                if let Some(v) = params.get("auto_mode_native").and_then(Value::as_bool) {
+                    st.config.safety.auto_mode_native = v;
+                }
+                if let Some(v) = params.get("bypass_permissions").and_then(Value::as_bool) {
+                    st.config.safety.bypass_permissions = v;
+                }
+                st.config.save(&st.paths.config_file())?;
+            }
+            let build = {
+                let st = state.read().expect("state lock");
+                st.build_picker()
+            };
+            let (path, base_url, auto_mode, bypass) = {
+                let st = state.read().expect("state lock");
+                (
+                    st.paths.claude_settings_file(),
+                    st.config.base_url(),
+                    st.config.safety.auto_mode_native,
+                    st.config.safety.bypass_permissions,
+                )
+            };
+            let model_settings: Map<String, Value> = build
+                .model_settings
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            claude::install(
+                &path,
+                &base_url,
+                &build.rows,
+                &model_settings,
+                auto_mode,
+                bypass,
+            )?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.aliases = build.aliases;
+            }
+            Ok(json!({
+                "safety": state.read().expect("state lock").config.safety,
+                "integration": integration(state)?,
+            }))
+        }
+        "profiles.prompt" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .context("profiles.prompt needs enabled")?;
+            let mut st = state.write().expect("state lock");
+            st.config.profile_prompt = enabled;
+            st.config.save(&st.paths.config_file())?;
+            Ok(json!({"profile_prompt": enabled}))
+        }
+        "profiles.list" => {
+            let st = state.read().expect("state lock");
+            Ok(json!({
+                "profiles": st.config.profiles,
+                "pending": st.pending_profiles(),
+                "main_models": st.main_models,
+                "last_main_model": st.last_main_model,
+                "profile_prompt": st.config.profile_prompt,
+            }))
+        }
+        "profiles.get" => {
+            let main = params
+                .get("main_model")
+                .and_then(Value::as_str)
+                .context("profiles.get needs main_model")?;
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(
+                st.config.profile(main).cloned().unwrap_or_default(),
+            )?)
+        }
+        "profiles.set" => {
+            let main = params
+                .get("main_model")
+                .and_then(Value::as_str)
+                .context("profiles.set needs main_model")?
+                .to_string();
+            let mut tiers: std::collections::BTreeMap<String, TierRule> =
+                serde_json::from_value(params.get("tiers").cloned().unwrap_or_else(|| json!({})))
+                    .context("invalid profile tiers")?;
+            let mut st = state.write().expect("state lock");
+            let fill = if st.main_is_foreign_non_anthropic(&main) {
+                TierRule::follow_main()
+            } else {
+                TierRule::default()
+            };
+            for tier in crate::config::Tier::ALL {
+                tiers.entry(tier.as_str().to_string()).or_insert_with(|| fill.clone());
+            }
+            st.config.profiles.insert(main.clone(), tiers);
+            st.config.save(&st.paths.config_file())?;
+            Ok(json!({"main_model": main, "saved": true}))
+        }
+        "profiles.remove" => {
+            let main = params
+                .get("main_model")
+                .and_then(Value::as_str)
+                .context("profiles.remove needs main_model")?;
+            let mut st = state.write().expect("state lock");
+            st.config.profiles.remove(main);
+            st.config.save(&st.paths.config_file())?;
+            Ok(json!({"main_model": main, "removed": true}))
+        }
+        "tiers.get" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.config.tiers)?)
+        }
+        "tiers.set" => {
+            let tier = params
+                .get("tier")
+                .and_then(Value::as_str)
+                .context("tiers.set needs tier")?;
+            let rule: TierRule = serde_json::from_value(
+                params
+                    .get("rule")
+                    .cloned()
+                    .context("tiers.set needs rule")?,
+            )
+            .context("invalid tier rule")?;
+            let mut st = state.write().expect("state lock");
+            st.config.tiers.insert(tier.to_string(), rule);
+            st.config.save(&st.paths.config_file())?;
+            Ok(serde_json::to_value(&st.config.tiers)?)
+        }
+        "tiers.simulate" => Ok(json!({"implemented": false})),
+        "proxy.status" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.proxy)?)
+        }
+        "proxy.restart" => bail!("proxy.restart is not implemented yet"),
+        "catalog.probe" => {
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .context("catalog.probe needs key")?;
+            let (model, host, api_key) = {
+                let st = state.read().expect("state lock");
+                let model = st
+                    .catalog
+                    .find(key)
+                    .cloned()
+                    .with_context(|| format!("unknown model {key}"))?;
+                let host = st
+                    .hosts
+                    .get(&model.host_id)
+                    .cloned()
+                    .with_context(|| format!("unknown host {}", model.host_id))?;
+                // OAuth hosts keep their credential under a separate key.
+                let key = if host.auth == "oauth" {
+                    st.vault
+                        .get(&format!("host:{}:oauth", host.id))
+                        .map(str::to_string)
+                        .and_then(|raw| match host.kind {
+                            HostKind::Grok => serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
+                                .ok()
+                                .map(|t| t.access_token),
+                            HostKind::Copilot => {
+                                serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.copilot_token)
+                            }
+                            _ => None,
+                        })
+                } else {
+                    st.vault.get(&host.secret_key()).map(str::to_string)
+                };
+                (model, host, key)
+            };
+            // Only ChatGPT OAuth lacks a standard probe; other OAuth hosts
+            // (Grok, Copilot) answer on their normal endpoint.
+            if host.auth == "oauth" && host.kind == HostKind::OpenAI {
+                return Ok(json!({
+                    "ok": false,
+                    "error": "ChatGPT OAuth models are not probeable through the standard API; use the Codex path."
+                }));
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?;
+            let started = std::time::Instant::now();
+            let result = if host.kind.is_anthropic_compatible() {
+                let body = json!({
+                    "model": model.upstream_id,
+                    "max_tokens": 64,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "Call the probe_ping tool with ok=true. No explanation."}],
+                    "tools": [{
+                        "name": "probe_ping",
+                        "description": "Probe that the model can call a tool.",
+                        "input_schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+                    }],
+                    "tool_choice": {"type": "auto"}
+                });
+                let mut req = client.post(host.messages_url()?).json(&body);
+                if let Some(key) = api_key.as_deref() {
+                    req = host.apply_credential(req, key);
+                }
+                for (name, value) in host.request_headers() {
+                    req = req.header(name, value);
+                }
+                let resp = req.send().await?;
+                let status = resp.status();
+                let value: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+                let tool = value
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .find(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+                    })
+                    .and_then(|b| b.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                json!({
+                    "ok": status.is_success(),
+                    "status": status.as_u16(),
+                    "tool": tool,
+                    "latency_ms": started.elapsed().as_millis() as u64,
+                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                })
+            } else if host.kind.is_openai_compatible() {
+                // Grok serves the Responses API, which names the field
+                // `max_output_tokens`; sending `max_tokens` there is a 400.
+                let max_field = match host.kind {
+                    HostKind::OpenAI => "max_completion_tokens",
+                    HostKind::Grok => "max_output_tokens",
+                    _ => "max_tokens",
+                };
+                // The Responses API wants flat tools; Chat Completions wants
+                // them nested under `function`.
+                let tool = if host.kind == HostKind::Grok {
+                    json!({
+                        "type": "function",
+                        "name": "probe_ping",
+                        "description": "Probe that the model can call a tool.",
+                        "parameters": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+                    })
+                } else {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": "probe_ping",
+                            "description": "Probe that the model can call a tool.",
+                            "parameters": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+                        }
+                    })
+                };
+                let mut body = json!({
+                    "model": model.upstream_id,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "Call the probe_ping tool with ok=true. No explanation."}],
+                    "tools": [tool],
+                    "tool_choice": "auto"
+                });
+                if let Some(object) = body.as_object_mut() {
+                    object.insert(max_field.into(), json!(64));
+                    // The Responses API names the turn list `input`.
+                    if host.kind == HostKind::Grok {
+                        if let Some(messages) = object.remove("messages") {
+                            object.insert("input".into(), messages);
+                        }
+                    }
+                }
+                let mut req = client.post(host.messages_url()?).json(&body);
+                if let Some(key) = api_key.as_deref() {
+                    req = host.apply_credential(req, key);
+                }
+                for (name, value) in host.request_headers() {
+                    req = req.header(name, value);
+                }
+                let resp = req.send().await?;
+                let status = resp.status();
+                let value: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+                let tool = value
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .and_then(|c| c.first())
+                    .and_then(|c| c.get("message"))
+                    .and_then(|m| m.get("tool_calls"))
+                    .and_then(Value::as_array)
+                    .and_then(|calls| calls.first())
+                    .and_then(|c| c.get("function"))
+                    .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                json!({
+                    "ok": status.is_success(),
+                    "status": status.as_u16(),
+                    "tool": tool,
+                    "latency_ms": started.elapsed().as_millis() as u64,
+                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                })
+            } else {
+                json!({"ok": false, "error": "probe is not supported for this host"})
+            };
+            Ok(result)
+        }
+        "usage.summary" => {
+            let limit = params
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(10_000) as usize;
+            let path = state.read().expect("state lock").paths.usage_file();
+            let records = crate::usage::read(&path, limit)?;
+            Ok(crate::usage::summary(&records))
+        }
+        "usage.records" => {
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
+            let path = state.read().expect("state lock").paths.usage_file();
+            let records = crate::usage::read(&path, limit)?;
+            Ok(serde_json::to_value(records)?)
+        }
+        "usage.clear" => {
+            let path = state.read().expect("state lock").paths.usage_file();
+            crate::usage::clear(&path)?;
+            Ok(json!({"cleared": true}))
+        }
+        "doctor.run" => crate::doctor::run(state.clone()).await,
+        "events.recent" => Ok(json!([])),
+        "logs.tail" => Ok(json!([])),
+        "update.check" => Ok(json!({"available": false})),
+        other => bail!("unknown control method {other:?}"),
+    }
+}
+
+/// Remove a stale socket before a daemon start.
+pub fn cleanup_socket(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// A tiny helper for tests: always serialize a response.
+pub fn response_ok(id: Value, result: Value) -> Value {
+    json!({"id": id, "ok": true, "result": result})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_shape() {
+        assert_eq!(
+            response_ok(json!(3), json!({"a": 1})),
+            json!({"id": 3, "ok": true, "result": {"a": 1}})
+        );
+    }
+}

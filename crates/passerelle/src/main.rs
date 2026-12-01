@@ -1,0 +1,513 @@
+//! `passerelle`: CLI and daemon for Passerelle.
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use passerelle_core::config::Settings;
+use passerelle_core::paths::Paths;
+use passerelle_core::state::AppState;
+use serde_json::{json, Value};
+use std::sync::{Arc, RwLock};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser)]
+#[command(
+    name = "passerelle",
+    version,
+    about = "Use any model in Claude Code, without giving up native Claude"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the proxy and the control socket in the foreground.
+    Serve,
+    /// Print the daemon state (proxy, hosts, tiers, integration).
+    State,
+    /// Install the binary, the user service and the Claude Code integration.
+    Install {
+        #[arg(long)]
+        no_service: bool,
+        #[arg(long)]
+        settings_only: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        listen: Option<String>,
+    },
+    /// Remove the Claude Code integration and the user service.
+    Uninstall {
+        #[arg(long)]
+        settings_only: bool,
+    },
+    /// Run diagnostics and print the report.
+    Doctor,
+    /// Print the effective settings and the file paths.
+    Settings,
+    /// Print the paths only.
+    Paths,
+    /// Proxy status (health endpoint).
+    Proxy {
+        #[command(subcommand)]
+        cmd: ProxyCmd,
+    },
+    /// Control the systemd user service (Linux).
+    Service {
+        #[command(subcommand)]
+        cmd: ServiceCmd,
+    },
+    /// Send a raw control method and print the JSON result.
+    Call {
+        method: String,
+        #[arg(default_value = "{}")]
+        params: String,
+    },
+    /// Manage provider hosts.
+    Hosts {
+        #[command(subcommand)]
+        cmd: HostsCmd,
+    },
+    /// List the provider model catalog.
+    Models {
+        #[arg(long)]
+        free: bool,
+        #[arg(long)]
+        tools: bool,
+        #[arg(long)]
+        query: Option<String>,
+        /// Show every checkpoint; by default only the newest of each family.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Inspect or apply the Claude Code `/model` projection.
+    Picker {
+        #[command(subcommand)]
+        cmd: PickerCmd,
+    },
+    /// Inspect or change the Haiku/Sonnet/Opus/Fable routing rules.
+    Tiers {
+        #[command(subcommand)]
+        cmd: TiersCmd,
+    },
+    /// Connect an OAuth host.
+    Auth {
+        #[command(subcommand)]
+        cmd: AuthCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuthCmd {
+    /// Sign an OpenAI host in with ChatGPT (Codex PKCE flow).
+    Openai {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Sign a Copilot host in with a GitHub device login.
+    Copilot {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Sign a Grok host in with an x.ai device login.
+    Grok {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Sign a CodeBuddy host in through the browser.
+    CodeBuddy {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Adopt the session the official Grok CLI already stored.
+    GrokImport {
+        #[arg(long)]
+        host_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum HostsCmd {
+    List,
+    Add {
+        kind: String,
+        label: String,
+        #[arg(long)]
+        api_key: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+    Remove {
+        id: String,
+    },
+    Sync {
+        id: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PickerCmd {
+    Get,
+    Preview,
+    Apply,
+}
+
+#[derive(Subcommand)]
+enum TiersCmd {
+    Get,
+    Set {
+        tier: String,
+        /// ModelRef key, e.g. `or-1/deepseek/deepseek-v3.2:free`.
+        target: String,
+    },
+    Native {
+        tier: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProxyCmd {
+    Status,
+}
+
+#[derive(Subcommand)]
+enum ServiceCmd {
+    Start,
+    Stop,
+    Restart,
+    Status,
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(e) = run().await {
+        eprintln!("passerelle: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .init();
+
+    let cli = Cli::parse();
+    let paths = Paths::from_env();
+
+    match cli.cmd {
+        Cmd::Serve => {
+            let config = Settings::load(&paths.config_file())?;
+            passerelle_core::daemon::run(paths, config).await
+        }
+        Cmd::State => {
+            let out = passerelle_core::control::call(&paths, "state", json!({})).await?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Cmd::Install {
+            no_service,
+            settings_only,
+            dry_run,
+            listen,
+        } => {
+            let mut config = Settings::load(&paths.config_file())?;
+            let opts = passerelle_core::install::InstallOptions {
+                no_service,
+                settings_only,
+                dry_run,
+                listen,
+            };
+            let out = passerelle_core::install::install(&paths, &mut config, &opts).await?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Cmd::Uninstall { settings_only } => {
+            let config = Settings::load(&paths.config_file())?;
+            let opts = passerelle_core::install::InstallOptions {
+                settings_only,
+                ..Default::default()
+            };
+            let out = passerelle_core::install::uninstall(&paths, &config, &opts).await?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Cmd::Doctor => {
+            let config = Settings::load(&paths.config_file())?;
+            let state = Arc::new(RwLock::new(AppState::load(paths.clone(), config)?));
+            let out = passerelle_core::doctor::run(state).await?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Cmd::Settings => {
+            let config = Settings::load(&paths.config_file())?;
+            let out = json!({
+                "paths": {
+                    "config": paths.config.display().to_string(),
+                    "config_file": paths.config_file().display().to_string(),
+                    "state": paths.state.display().to_string(),
+                    "claude_config": paths.claude_config.display().to_string(),
+                    "claude_settings": paths.claude_settings_file().display().to_string(),
+                },
+                "config": config,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Cmd::Paths => {
+            println!("config:  {}", paths.config.display());
+            println!("state:   {}", paths.state.display());
+            println!("claude:  {}", paths.claude_config.display());
+            println!("settings:{}", paths.claude_settings_file().display());
+            Ok(())
+        }
+        Cmd::Proxy { cmd } => match cmd {
+            ProxyCmd::Status => {
+                let config = Settings::load(&paths.config_file())?;
+                let url = format!("{}/passerelle/health", config.base_url());
+                let resp = reqwest::Client::new()
+                    .get(&url)
+                    .timeout(std::time::Duration::from_secs(2))
+                    .send()
+                    .await
+                    .with_context(|| format!("proxy unreachable at {url}"))?;
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                println!("{status} {text}");
+                Ok(())
+            }
+        },
+        Cmd::Service { cmd } => {
+            let action = match cmd {
+                ServiceCmd::Start => "start",
+                ServiceCmd::Stop => "stop",
+                ServiceCmd::Restart => "restart",
+                ServiceCmd::Status => "status",
+            };
+            let status = std::process::Command::new("systemctl")
+                .args(["--user", action, "passerelle.service"])
+                .status()
+                .context("run systemctl --user")?;
+            if !status.success() && action != "status" {
+                anyhow::bail!("systemctl {action} failed: {status}");
+            }
+            Ok(())
+        }
+        Cmd::Call { method, params } => {
+            let params: Value = serde_json::from_str(&params).context("parse params JSON")?;
+            let out = passerelle_core::control::call(&paths, &method, params).await?;
+            print_json(&out)
+        }
+        Cmd::Hosts { cmd } => match cmd {
+            HostsCmd::List => {
+                let out = passerelle_core::control::call(&paths, "hosts.list", json!({})).await?;
+                print_json(&out)
+            }
+            HostsCmd::Add {
+                kind,
+                label,
+                api_key,
+                base_url,
+            } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "hosts.add",
+                    json!({
+                        "kind": kind,
+                        "label": label,
+                        "api_key": api_key,
+                        "base_url": base_url,
+                    }),
+                )
+                .await?;
+                print_json(&out)
+            }
+            HostsCmd::Remove { id } => {
+                let out = passerelle_core::control::call(&paths, "hosts.remove", json!({"id": id}))
+                    .await?;
+                print_json(&out)
+            }
+            HostsCmd::Sync { id } => {
+                let out = passerelle_core::control::call(&paths, "catalog.sync", json!({"id": id}))
+                    .await?;
+                print_json(&out)
+            }
+        },
+        Cmd::Models { free, tools, query, all } => {
+            let out = passerelle_core::control::call(
+                &paths,
+                "catalog.list",
+                json!({
+                    "free": free,
+                    "tools": tools,
+                    "query": query,
+                    "latest": if all { "all" } else { "latest" },
+                }),
+            )
+            .await?;
+            print_json(&out)
+        }
+        Cmd::Picker { cmd } => match cmd {
+            PickerCmd::Get => {
+                let out = passerelle_core::control::call(&paths, "picker.get", json!({})).await?;
+                print_json(&out)
+            }
+            PickerCmd::Preview => {
+                let out =
+                    passerelle_core::control::call(&paths, "picker.preview", json!({})).await?;
+                print_json(&out)
+            }
+            PickerCmd::Apply => {
+                let out = passerelle_core::control::call(&paths, "picker.apply", json!({})).await?;
+                print_json(&out)
+            }
+        },
+        Cmd::Auth { cmd } => match cmd {
+            AuthCmd::Copilot { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.copilot.start",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                let url = out
+                    .get("verification_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let code = out
+                    .get("user_code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                println!("Open {url}");
+                println!("Code: {code}");
+                println!("Waiting for the sign-in…");
+                let start = out.get("start").cloned().unwrap_or(Value::Null);
+                let done = passerelle_core::control::call(
+                    &paths,
+                    "auth.copilot.finish",
+                    json!({"host_id": host_id, "start": start}),
+                )
+                .await?;
+                print_json(&done)
+            }
+            AuthCmd::Grok { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.grok.start",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                println!(
+                    "Open {}",
+                    out.get("verification_url").and_then(Value::as_str).unwrap_or_default()
+                );
+                println!(
+                    "Code: {}",
+                    out.get("user_code").and_then(Value::as_str).unwrap_or_default()
+                );
+                println!("Waiting for the sign-in…");
+                let start = out.get("start").cloned().unwrap_or(Value::Null);
+                let done = passerelle_core::control::call(
+                    &paths,
+                    "auth.grok.finish",
+                    json!({"host_id": host_id, "start": start}),
+                )
+                .await?;
+                print_json(&done)
+            }
+            AuthCmd::CodeBuddy { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.codebuddy.start",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                println!(
+                    "Open {}",
+                    out.get("verification_url").and_then(Value::as_str).unwrap_or_default()
+                );
+                println!("Waiting for the sign-in…");
+                let start = out.get("start").cloned().unwrap_or(Value::Null);
+                let done = passerelle_core::control::call(
+                    &paths,
+                    "auth.codebuddy.finish",
+                    json!({"host_id": host_id, "start": start}),
+                )
+                .await?;
+                print_json(&done)
+            }
+            AuthCmd::GrokImport { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.grok.import",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::Openai { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.openai",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+        },
+        Cmd::Tiers { cmd } => match cmd {
+            TiersCmd::Get => {
+                let out = passerelle_core::control::call(&paths, "tiers.get", json!({})).await?;
+                print_json(&out)
+            }
+            TiersCmd::Set { tier, target } => {
+                let rule = json!({
+                    "enabled": true,
+                    "mode": "model",
+                    "target": target,
+                    "classes": ["main", "subagent", "workflow", "compaction", "auxiliary"],
+                    "apply_to_explicit": true,
+                    "context_guard": true,
+                    "max_input_tokens": null,
+                    "fallback": []
+                });
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "tiers.set",
+                    json!({"tier": tier, "rule": rule}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            TiersCmd::Native { tier } => {
+                let rule = json!({
+                    "enabled": false,
+                    "mode": "native",
+                    "target": null,
+                    "classes": ["main", "subagent", "workflow", "compaction", "auxiliary"],
+                    "apply_to_explicit": true,
+                    "context_guard": true,
+                    "max_input_tokens": null,
+                    "fallback": []
+                });
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "tiers.set",
+                    json!({"tier": tier, "rule": rule}),
+                )
+                .await?;
+                print_json(&out)
+            }
+        },
+    }
+}
+
+fn print_json(value: &Value) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}

@@ -1,0 +1,18 @@
+[package]
+name = "passerelle-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+passerelle-core = { path = "../crates/passerelle-core" }
+anyhow.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["macos-private-api"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

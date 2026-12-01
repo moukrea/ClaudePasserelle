@@ -1,0 +1,290 @@
+use crate::catalog::CatalogCache;
+use crate::config::Settings;
+use crate::hosts::Hosts;
+use crate::paths::Paths;
+use crate::projection::{build, AliasTarget, PickerBuild};
+use crate::vault::Vault;
+use anyhow::Result;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, RwLock};
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ProxyStatus {
+    pub running: bool,
+    pub listen: String,
+    pub base_url: String,
+    pub upstream: String,
+    pub started_at: Option<String>,
+}
+
+pub struct AppState {
+    pub paths: Paths,
+    pub config: Settings,
+    pub proxy: ProxyStatus,
+    pub started_at: String,
+    pub version: String,
+    pub hosts: Hosts,
+    pub vault: Vault,
+    pub catalog: CatalogCache,
+    pub aliases: BTreeMap<String, AliasTarget>,
+    /// Session id -> main model selected in `/model`.
+    pub main_models: BTreeMap<String, String>,
+    pub last_main_model: Option<String>,
+}
+
+pub type SharedState = Arc<RwLock<AppState>>;
+
+impl AppState {
+    pub fn load(paths: Paths, config: Settings) -> Result<Self> {
+        let hosts = Hosts::load(&paths.hosts_file())?;
+        let vault = Vault::load(&paths.vault_file())?;
+        let catalog = CatalogCache::load(&paths.models_cache())?;
+        let mut state = AppState {
+            paths,
+            config,
+            proxy: ProxyStatus::default(),
+            started_at: crate::store::now_rfc3339(),
+            version: crate::VERSION.to_string(),
+            hosts,
+            vault,
+            catalog,
+            aliases: BTreeMap::new(),
+            main_models: BTreeMap::new(),
+            last_main_model: None,
+        };
+        state.rebuild_aliases();
+        Ok(state)
+    }
+
+    /// Used by tests that do not need real host/catalog files.
+    pub fn new(paths: Paths, config: Settings) -> Self {
+        AppState {
+            paths,
+            config,
+            proxy: ProxyStatus::default(),
+            started_at: crate::store::now_rfc3339(),
+            version: crate::VERSION.to_string(),
+            hosts: Hosts::default(),
+            vault: Vault::default(),
+            catalog: CatalogCache::default(),
+            aliases: BTreeMap::new(),
+            main_models: BTreeMap::new(),
+            last_main_model: None,
+        }
+    }
+
+    /// Remember the model Claude Code selected for this session. Internal
+    /// requests use the profile attached to this main model.
+    pub fn note_main_model(&mut self, session: Option<&str>, model: &str) {
+        self.last_main_model = Some(model.to_string());
+        if let Some(session) = session.filter(|s| !s.is_empty()) {
+            self.main_models
+                .insert(session.to_string(), model.to_string());
+        }
+    }
+
+    pub fn main_model_for(&self, session: Option<&str>) -> Option<String> {
+        match session {
+            Some(session) => self.main_models.get(session).cloned(),
+            None => self.last_main_model.clone(),
+        }
+    }
+
+    /// A main model served by Passerelle for a non-Anthropic upstream. Those
+    /// follow themselves for internal tier requests by default; Anthropic
+    /// models keep the native fallback.
+    pub fn main_is_foreign_non_anthropic(&self, model: &str) -> bool {
+        self.resolve_alias(model)
+            .map(|target| !crate::projection::is_anthropic_model(&target.upstream_id))
+            .unwrap_or(false)
+    }
+
+    /// Resolve a stable alias. Aliases can leave the `/model` projection when
+    /// the catalog changes, a provider policy changes, or `latest_only`
+    /// recomputes families. A session may still be pinned to one of them, so
+    /// keep routing it while the model remains in the catalog instead of
+    /// answering "model may not exist".
+    pub fn resolve_alias(&self, alias: &str) -> Option<AliasTarget> {
+        if let Some(target) = self.aliases.get(alias) {
+            return Some(target.clone());
+        }
+        for host in self.hosts.enabled() {
+            let Some(catalog) = self.catalog.get(&host.id) else {
+                continue;
+            };
+            if let Some(model) = catalog
+                .models
+                .iter()
+                .find(|model| crate::projection::alias_for(&model.key) == alias)
+            {
+                return Some(AliasTarget {
+                    alias: alias.to_string(),
+                    key: model.key.clone(),
+                    host_id: host.id.clone(),
+                    upstream_id: model.upstream_id.clone(),
+                    virtual_model: alias.to_string(),
+                    label: model.label.clone(),
+                    context: model.context,
+                });
+            }
+        }
+        None
+    }
+
+    /// Main models that need a profile decision. Native main models are not
+    /// prompted: their internal models already stay native.
+    pub fn pending_profiles(&self) -> Vec<String> {
+        if !self.config.profile_prompt {
+            return Vec::new();
+        }
+        let mut out = BTreeSet::new();
+        for model in self.main_models.values().chain(self.last_main_model.iter()) {
+            if model.starts_with(crate::settings::claude::ALIAS_PREFIX)
+                && self.resolve_alias(model).is_some()
+                && !self.config.profiles.contains_key(model)
+            {
+                out.insert(model.clone());
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    pub fn rebuild_aliases(&mut self) {
+        let build = build(&self.hosts, &self.catalog, &self.config.picker);
+        self.aliases = build.aliases;
+    }
+
+    pub fn build_picker(&self) -> PickerBuild {
+        build(&self.hosts, &self.catalog, &self.config.picker)
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        let host_rows: Vec<serde_json::Value> = self
+            .hosts
+            .hosts
+            .iter()
+            .map(|h| {
+                let models = self.catalog.get(&h.id).map(|c| c.models.len()).unwrap_or(0);
+                serde_json::json!({
+                    "id": h.id,
+                    "kind": h.kind,
+                    "label": h.label,
+                    "enabled": h.enabled,
+                    "auth": h.auth,
+                    "base_url": h.base_url,
+                    "models": models,
+                    "last_sync": h.last_sync,
+                })
+            })
+            .collect();
+
+        serde_json::json!({
+            "version": self.version,
+            "started_at": self.started_at,
+            "proxy": self.proxy,
+            "config": self.config,
+            "hosts": host_rows,
+            "catalog_models": self.catalog.model_count(),
+            "aliases": self.aliases.len(),
+            "main_models": self.main_models,
+            "last_main_model": self.last_main_model,
+            "pending_profiles": self.pending_profiles(),
+            "profiles": self.config.profiles.keys().cloned().collect::<Vec<_>>(),
+            "profile_prompt": self.config.profile_prompt,
+            "paths": {
+                "config": self.paths.config.display().to_string(),
+                "state": self.paths.state.display().to_string(),
+                "claude_config": self.paths.claude_config.display().to_string(),
+                "claude_settings": self.paths.claude_settings_file().display().to_string(),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_profiles_only_cover_foreign_main_models() {
+        let paths = crate::paths::Paths::for_root(
+            std::env::temp_dir().join(format!("passerelle-state-test-{}", uuid::Uuid::new_v4())),
+        );
+        let mut st = AppState::new(paths, Settings::default());
+        st.aliases.insert(
+            "passerelle/claude-x".into(),
+            crate::projection::AliasTarget {
+                alias: "passerelle/claude-x".into(),
+                key: "h/m".into(),
+                host_id: "h".into(),
+                upstream_id: "m".into(),
+                virtual_model: "passerelle/claude-x".into(),
+                label: "X".into(),
+                context: 200_000,
+            },
+        );
+        st.note_main_model(Some("s1"), "passerelle/claude-x");
+        assert_eq!(st.pending_profiles(), vec!["passerelle/claude-x"]);
+        st.note_main_model(Some("s1"), "claude-sonnet-5-5");
+        assert!(st.pending_profiles().is_empty());
+        assert_eq!(
+            st.main_model_for(Some("s1")).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+    }
+
+    #[test]
+    fn deprojected_alias_still_routes_while_catalog_has_the_model() {
+        let paths = crate::paths::Paths::for_root(
+            std::env::temp_dir().join(format!("passerelle-state-test-{}", uuid::Uuid::new_v4())),
+        );
+        let mut st = AppState::new(paths, Settings::default());
+        let host = crate::hosts::Host::new(crate::hosts::HostKind::OpenRouter, "Router");
+        let upstream = "acme/model:free";
+        let key = format!("{}/{upstream}", host.id);
+        let alias = crate::projection::alias_for(&key);
+        let mut catalog = crate::catalog::HostCatalog::default();
+        catalog.models.push(crate::catalog::ModelRef {
+            key: key.clone(),
+            host_id: host.id.clone(),
+            upstream_id: upstream.into(),
+            label: "Model".into(),
+            context: 200_000,
+            max_output: 8_000,
+            tools: true,
+            vision: false,
+            pdf: false,
+            reasoning: false,
+            structured_outputs: false,
+            cache: crate::catalog::CacheSupport::Explicit,
+            free: true,
+            pricing: crate::catalog::Pricing::default(),
+            capabilities_source: "test".into(),
+            last_seen: String::new(),
+            family: String::new(),
+            latest: true,
+            efforts: Vec::new(),
+            canonical_id: String::new(),
+        });
+        st.hosts.hosts.push(host.clone());
+        st.catalog.put(host.id.clone(), catalog);
+        // The projection never ran (or dropped this row); the session still
+        // holds the stable alias from an earlier `/model` application.
+        assert!(st.aliases.is_empty());
+        let target = st.resolve_alias(&alias).expect("catalog fallback");
+        assert_eq!(target.host_id, host.id);
+        assert_eq!(target.upstream_id, upstream);
+        assert_eq!(target.key, key);
+        assert!(st.main_is_foreign_non_anthropic(&alias));
+    }
+
+    #[test]
+    fn unknown_alias_is_not_resolved() {
+        let paths = crate::paths::Paths::for_root(
+            std::env::temp_dir().join(format!("passerelle-state-test-{}", uuid::Uuid::new_v4())),
+        );
+        let st = AppState::new(paths, Settings::default());
+        assert!(st.resolve_alias("passerelle/claude-00000000").is_none());
+    }
+}

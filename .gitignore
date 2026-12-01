@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+*.log
+.DS_Store
+
+# Local secrets and state — never commit these.
+*.token
+vault.json
+config.toml
+hosts.toml
+models.json
+usage.jsonl

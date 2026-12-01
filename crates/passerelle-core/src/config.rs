@@ -1,0 +1,552 @@
+//! `~/.config/passerelle/config.toml`.
+//!
+//! Every value has a default; a missing file or key means the default. The
+//! GUI and the CLI write this file through the daemon, never directly.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub app: AppSettings,
+    pub proxy: ProxySettings,
+    pub picker: PickerProjection,
+    /// Default internal-model profile, keys `haiku`, `sonnet`, `opus`, `fable`, `mythos`.
+    /// Used for a main model that has no specific profile when `profile_prompt` is off.
+    pub tiers: BTreeMap<String, TierRule>,
+    /// Per-main-model internal profiles. Keys are the model Claude Code selected
+    /// in `/model` (alias or native ID). Each value maps a tier to its rule.
+    pub profiles: BTreeMap<String, BTreeMap<String, TierRule>>,
+    /// Ask the GUI to configure a profile when a new main model appears.
+    pub profile_prompt: bool,
+    pub safety: SafetySettings,
+    pub routing: RoutingSettings,
+    pub usage: UsageSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            app: AppSettings::default(),
+            proxy: ProxySettings::default(),
+            picker: PickerProjection::default(),
+            tiers: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            profile_prompt: true,
+            safety: SafetySettings::default(),
+            routing: RoutingSettings::default(),
+            usage: UsageSettings::default(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let mut settings: Settings =
+                    toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+                settings.normalize();
+                Ok(settings)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut settings = Settings::default();
+                settings.normalize();
+                Ok(settings)
+            }
+            Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self).context("serialize config")?;
+        crate::store::atomic_write(path, text.as_bytes(), 0o600)
+    }
+
+    pub fn normalize(&mut self) {
+        if self.proxy.listen.trim().is_empty() {
+            self.proxy.listen = ProxySettings::default().listen;
+        }
+        if self.proxy.native_upstream.trim().is_empty() {
+            self.proxy.native_upstream = ProxySettings::default().native_upstream;
+        }
+        if self.picker.max_rows == 0 {
+            self.picker.max_rows = PickerProjection::default().max_rows;
+        }
+        if self.picker.min_context < 100_000 {
+            self.picker.min_context = 100_000;
+        }
+        for tier in Tier::ALL {
+            self.tiers.entry(tier.as_str().to_string()).or_default();
+        }
+        for profile in self.profiles.values_mut() {
+            for tier in Tier::ALL {
+                profile.entry(tier.as_str().to_string()).or_default();
+            }
+        }
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://{}", self.proxy.listen)
+    }
+
+    pub fn tier(&self, tier: Tier) -> TierRule {
+        self.tiers.get(tier.as_str()).cloned().unwrap_or_default()
+    }
+
+    pub fn tier_mut(&mut self, tier: Tier) -> &mut TierRule {
+        self.tiers.entry(tier.as_str().to_string()).or_default()
+    }
+
+    /// The specific profile for a main model, if the user configured one.
+    pub fn profile(&self, main_model: &str) -> Option<&BTreeMap<String, TierRule>> {
+        self.profiles.get(main_model)
+    }
+
+    /// The effective rule for a tier under a main model.
+    ///
+    /// A specific profile always wins, even when it says "native". Without a
+    /// specific profile the caller can ask for the foreign-main default: all
+    /// internal tiers follow the model selected in `/model`. Otherwise the
+    /// global default applies when prompting is off, or the request stays
+    /// native and the GUI asks for a profile.
+    pub fn tier_for(&self, main_model: Option<&str>, tier: Tier) -> Option<TierRule> {
+        self.tier_for_with_default(main_model, tier, false)
+    }
+
+    /// Like [`Settings::tier_for`], but when `follow_main_default` is set and
+    /// the main model has no profile yet, return a `FollowMain` rule instead
+    /// of falling back to native. This is the default for non-Anthropic main
+    /// models served through Passerelle.
+    pub fn tier_for_with_default(
+        &self,
+        main_model: Option<&str>,
+        tier: Tier,
+        follow_main_default: bool,
+    ) -> Option<TierRule> {
+        if let Some(main) = main_model {
+            if let Some(profile) = self.profiles.get(main) {
+                return Some(
+                    profile
+                        .get(tier.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            if follow_main_default {
+                                TierRule::follow_main()
+                            } else {
+                                TierRule::default()
+                            }
+                        }),
+                );
+            }
+            if follow_main_default {
+                return Some(TierRule::follow_main());
+            }
+        }
+        if !self.profile_prompt {
+            return Some(self.tiers.get(tier.as_str()).cloned().unwrap_or_default());
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    /// Empty means the system language, falling back to English.
+    pub language: String,
+    /// `system`, `light` or `dark`.
+    pub theme: String,
+    pub check_updates: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        AppSettings {
+            language: String::new(),
+            theme: "system".into(),
+            check_updates: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxySettings {
+    pub listen: String,
+    pub native_upstream: String,
+    /// Keep Claude Code's first-party behavior for native traffic.
+    pub first_party_flag: bool,
+    /// Ask Claude Code for request-class hint headers.
+    pub hint_headers: bool,
+    /// Read native SSE usage without changing the bytes.
+    pub usage_tap_native: bool,
+    /// Strip anthropic-beta on foreign routes when a provider rejects it.
+    pub strip_betas_foreign: bool,
+}
+
+impl Default for ProxySettings {
+    fn default() -> Self {
+        ProxySettings {
+            listen: "127.0.0.1:8790".into(),
+            native_upstream: "https://api.anthropic.com".into(),
+            first_party_flag: true,
+            hint_headers: true,
+            usage_tap_native: true,
+            strip_betas_foreign: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    Haiku,
+    Sonnet,
+    Opus,
+    Fable,
+    Mythos,
+}
+
+impl Tier {
+    pub const ALL: [Tier; 5] = [
+        Tier::Haiku,
+        Tier::Sonnet,
+        Tier::Opus,
+        Tier::Fable,
+        Tier::Mythos,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tier::Haiku => "haiku",
+            Tier::Sonnet => "sonnet",
+            Tier::Opus => "opus",
+            Tier::Fable => "fable",
+            Tier::Mythos => "mythos",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Haiku => "Haiku",
+            Tier::Sonnet => "Sonnet",
+            Tier::Opus => "Opus",
+            Tier::Fable => "Fable",
+            Tier::Mythos => "Mythos",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Tier> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "haiku" => Some(Tier::Haiku),
+            "sonnet" => Some(Tier::Sonnet),
+            "opus" => Some(Tier::Opus),
+            "fable" => Some(Tier::Fable),
+            "mythos" => Some(Tier::Mythos),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TierMode {
+    #[default]
+    Native,
+    Model,
+    FollowMain,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestClass {
+    Main,
+    Subagent,
+    Workflow,
+    Compaction,
+    Auxiliary,
+}
+
+impl RequestClass {
+    pub const ALL: [RequestClass; 5] = [
+        RequestClass::Main,
+        RequestClass::Subagent,
+        RequestClass::Workflow,
+        RequestClass::Compaction,
+        RequestClass::Auxiliary,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RequestClass::Main => "main",
+            RequestClass::Subagent => "subagent",
+            RequestClass::Workflow => "workflow",
+            RequestClass::Compaction => "compaction",
+            RequestClass::Auxiliary => "auxiliary",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<RequestClass> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "main" => Some(RequestClass::Main),
+            "subagent" => Some(RequestClass::Subagent),
+            "workflow" => Some(RequestClass::Workflow),
+            "compaction" => Some(RequestClass::Compaction),
+            "auxiliary" => Some(RequestClass::Auxiliary),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TierRule {
+    pub enabled: bool,
+    pub mode: TierMode,
+    /// `ModelRef.key`, e.g. `or-1/deepseek/deepseek-v3.2:free`.
+    pub target: Option<String>,
+    pub classes: BTreeSet<RequestClass>,
+    /// Apply the mapping when the user explicitly selected that native tier.
+    pub apply_to_explicit: bool,
+    /// Preflight token count and trigger a Claude-recognized too-long error.
+    pub context_guard: bool,
+    pub max_input_tokens: Option<u32>,
+    pub fallback: Vec<String>,
+}
+
+impl Default for TierRule {
+    fn default() -> Self {
+        TierRule {
+            enabled: false,
+            mode: TierMode::Native,
+            target: None,
+            classes: RequestClass::ALL.into_iter().collect(),
+            apply_to_explicit: false,
+            context_guard: true,
+            max_input_tokens: None,
+            fallback: Vec::new(),
+        }
+    }
+}
+
+impl TierRule {
+    /// The default for a foreign main model: internal tier requests follow the
+    /// same model the user selected in `/model`. Callers can still override
+    /// any tier with an explicit rule.
+    pub fn follow_main() -> Self {
+        TierRule {
+            enabled: true,
+            mode: TierMode::FollowMain,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionMode {
+    #[default]
+    FreeAuto,
+    Manual,
+}
+
+/// Per-host policy for the `/model` projection. Absent means "use the legacy
+/// global ProjectionMode/include_free/include_paid settings".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderMode {
+    /// Every compatible model from this host, free or paid.
+    All,
+    /// Free models only.
+    Free,
+    /// Only models explicitly selected in the catalogue.
+    Select,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PickerProjection {
+    pub mode: ProjectionMode,
+    pub include_free: bool,
+    pub require_tools: bool,
+    pub min_context: u32,
+    pub max_rows: usize,
+    pub include_paid: bool,
+    pub auto_add_new_free: bool,
+    /// Per-host policy, keyed by host id. Overrides the global mode/flags.
+    pub providers: BTreeMap<String, ProviderMode>,
+    /// ModelRef keys, manual order first.
+    pub order: Vec<String>,
+    /// true = force include, false = force exclude.
+    pub overrides: BTreeMap<String, bool>,
+    /// Hide older checkpoints of a model family: Mistral exposes
+    /// `mistral-large-2512`, `mistral-large-4`, `-latest`, … for one model.
+    pub latest_only: bool,
+}
+
+impl Default for PickerProjection {
+    fn default() -> Self {
+        PickerProjection {
+            mode: ProjectionMode::FreeAuto,
+            include_free: true,
+            require_tools: true,
+            min_context: 100_000,
+            max_rows: 30,
+            include_paid: false,
+            auto_add_new_free: true,
+            providers: BTreeMap::new(),
+            order: Vec::new(),
+            overrides: BTreeMap::new(),
+            latest_only: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SafetySettings {
+    /// Pin Claude Code's auto-mode classifier to a native Anthropic model.
+    pub auto_mode_native: bool,
+    /// Write `permissions.defaultMode: "bypassPermissions"` into Claude Code's
+    /// user settings, so no permission decision ever calls a classifier.
+    ///
+    /// This is the only reliable way to stop the classifier from gating a
+    /// tool: Claude Code has no dedicated request class for it (classifier
+    /// calls arrive as `auxiliary`, indistinguishable from session titles),
+    /// so answering "allow" from the proxy would also answer titles and
+    /// summaries. Bypass removes the call entirely.
+    pub bypass_permissions: bool,
+}
+
+impl Default for SafetySettings {
+    fn default() -> Self {
+        SafetySettings {
+            auto_mode_native: true,
+            bypass_permissions: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingSettings {
+    /// If every foreign target fails before the first byte, use the native tier.
+    pub fallback_native: bool,
+    pub log_bodies: bool,
+    pub connect_timeout_secs: u64,
+    /// Used by the OpenAI adapters; SSE streams themselves have no total timeout.
+    pub upstream_timeout_secs: u64,
+}
+
+impl Default for RoutingSettings {
+    fn default() -> Self {
+        RoutingSettings {
+            fallback_native: false,
+            log_bodies: false,
+            connect_timeout_secs: 30,
+            upstream_timeout_secs: 600,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsageSettings {
+    pub retention_days: u32,
+}
+
+impl Default for UsageSettings {
+    fn default() -> Self {
+        UsageSettings { retention_days: 30 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_prompt_and_specific_profile() {
+        let mut settings = Settings::default();
+        settings.normalize();
+        settings.profile_prompt = true;
+        let tier = Tier::Haiku;
+        assert!(settings.tier_for(None, tier).is_none());
+        assert!(settings
+            .tier_for(Some("passerelle/claude-x"), tier)
+            .is_none());
+
+        let mut profile = BTreeMap::new();
+        profile.insert(tier.as_str().to_string(), TierRule::default());
+        settings
+            .profiles
+            .insert("passerelle/claude-x".into(), profile);
+        assert_eq!(
+            settings
+                .tier_for(Some("passerelle/claude-x"), tier)
+                .unwrap()
+                .mode,
+            TierMode::Native
+        );
+
+        let rule = settings
+            .profiles
+            .get_mut("passerelle/claude-x")
+            .unwrap()
+            .get_mut("haiku")
+            .unwrap();
+        rule.enabled = true;
+        rule.mode = TierMode::Model;
+        rule.target = Some("or-1/model".into());
+        let effective = settings
+            .tier_for(Some("passerelle/claude-x"), tier)
+            .unwrap();
+        assert!(effective.enabled);
+        assert_eq!(effective.target.as_deref(), Some("or-1/model"));
+
+        settings.profile_prompt = false;
+        assert!(settings.tier_for(None, tier).is_some());
+    }
+
+    #[test]
+    fn foreign_main_defaults_to_follow_main_until_a_profile_says_otherwise() {
+        let mut settings = Settings::default();
+        settings.normalize();
+
+        let rule = settings
+            .tier_for_with_default(Some("passerelle/claude-x"), Tier::Haiku, true)
+            .expect("foreign main default");
+        assert!(rule.enabled);
+        assert_eq!(rule.mode, TierMode::FollowMain);
+
+        // Without the foreign default, the old prompt/native behavior stays.
+        assert!(settings
+            .tier_for_with_default(Some("passerelle/claude-x"), Tier::Haiku, false)
+            .is_none());
+
+        // An explicit profile always wins, including a partially filled one.
+        let mut profile = BTreeMap::new();
+        profile.insert("opus".into(), TierRule::default());
+        settings
+            .profiles
+            .insert("passerelle/claude-x".into(), profile);
+        assert_eq!(
+            settings
+                .tier_for_with_default(Some("passerelle/claude-x"), Tier::Opus, true)
+                .unwrap()
+                .mode,
+            TierMode::Native
+        );
+        assert_eq!(
+            settings
+                .tier_for_with_default(Some("passerelle/claude-x"), Tier::Haiku, true)
+                .unwrap()
+                .mode,
+            TierMode::FollowMain
+        );
+    }
+}

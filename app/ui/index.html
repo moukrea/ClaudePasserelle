@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passerelle</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="frame" class="frame">
+  <header class="bar" data-tauri-drag-region>
+    <div id="wc" class="wc"></div>
+    <div class="bar-left" data-tauri-drag-region>
+      <div class="mark" aria-hidden="true" data-tauri-drag-region><span class="glyph" data-tauri-drag-region></span></div>
+      <span class="wordmark" data-tauri-drag-region>Passerelle</span>
+      <nav id="tabs" class="tabs" role="tablist"><span class="tab-ind" aria-hidden="true"></span></nav>
+    </div>
+    <div class="bar-right" data-tauri-drag-region>
+      <span id="pending" class="link-state clickable" hidden></span>
+      <span id="link" class="link-state"></span>
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="Réglages"></button>
+    </div>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <main id="page"><div id="page-in"></div></main>
+  <footer id="legal" class="legal"></footer>
+</div>
+<div class="rz" aria-hidden="true">
+  <span data-rz="North" class="rz-n"></span><span data-rz="South" class="rz-s"></span><span data-rz="East" class="rz-e"></span><span data-rz="West" class="rz-w"></span>
+  <span data-rz="NorthWest" class="rz-nw"></span><span data-rz="NorthEast" class="rz-ne"></span><span data-rz="SouthWest" class="rz-sw"></span><span data-rz="SouthEast" class="rz-se"></span>
+</div>
+<div id="layer"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

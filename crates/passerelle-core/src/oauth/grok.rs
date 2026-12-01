@@ -1,0 +1,138 @@
+//! x.ai (Grok Build) OAuth.
+//!
+//! The Grok CLI signs in with an OIDC device flow and talks to a subscription
+//! proxy at `cli-chat-proxy.grok.com`, which bills the plan's quota. That proxy
+//! rejects any request without an `x-grok-client-version` header with HTTP 426.
+//!
+//! Endpoints and client id are the ones the official CLI uses.
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::device::{self, DeviceConfig, DeviceStart, TokenSet};
+
+pub const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
+const DEVICE_URL: &str = "https://auth.x.ai/oauth2/device/code";
+const TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
+/// The CLI's documented scope is rejected with `invalid_scope` by the device
+/// endpoint, which accepts an empty scope instead. The key the CLI uses in
+/// auth.json is kept separately.
+const SCOPE: &str = "";
+const AUTH_KEY: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
+
+/// Sent on every inference request; the proxy answers 426 without it.
+/// These are the exact values the official CLI (grok-shell 1.0.97) sends.
+pub const CLIENT_VERSION: &str = "1.0.97";
+pub const CLIENT_IDENTIFIER: &str = "grok-shell";
+pub const CLIENT_MODE: &str = "headless";
+
+/// Where the official CLI stores its session, so Passerelle can reuse the
+/// token it already obtained instead of asking for a second login.
+pub fn cli_auth_path() -> std::path::PathBuf {
+    std::env::var("GROK_AUTH_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::var("HOME")
+                .map(|home| std::path::Path::new(&home).join(".grok/auth.json"))
+                .unwrap_or_else(|_| std::path::PathBuf::from(".grok/auth.json"))
+        })
+}
+
+/// Read the CLI's session so a host can adopt it.
+pub fn from_cli_auth() -> Option<GrokTokens> {
+    let text = std::fs::read_to_string(cli_auth_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entry = match value.get(AUTH_KEY) {
+        Some(entry) => entry,
+        None => value.as_object().and_then(|map| map.values().next())?,
+    };
+    Some(GrokTokens {
+        access_token: entry.get("key")?.as_str()?.to_string(),
+        refresh_token: entry
+            .get("refresh_token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        expires_at: entry
+            .get("expires_at")
+            .and_then(serde_json::Value::as_i64),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrokTokens {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// Unix seconds.
+    pub expires_at: Option<i64>,
+}
+
+fn config() -> DeviceConfig {
+    DeviceConfig {
+        client_id: std::env::var("PASSERELLE_GROK_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.into()),
+        device_url: std::env::var("PASSERELLE_GROK_DEVICE_URL")
+            .unwrap_or_else(|_| DEVICE_URL.into()),
+        token_url: std::env::var("PASSERELLE_GROK_TOKEN_URL").unwrap_or_else(|_| TOKEN_URL.into()),
+        scope: std::env::var("PASSERELLE_GROK_SCOPE").unwrap_or_else(|_| SCOPE.into()),
+    }
+}
+
+pub async fn start(client: &reqwest::Client) -> Result<DeviceStart> {
+    device::start(client, &config()).await
+}
+
+pub async fn finish(client: &reqwest::Client, start: &DeviceStart) -> Result<GrokTokens> {
+    let set: TokenSet = device::poll(client, &config(), start).await?;
+    Ok(GrokTokens {
+        access_token: set.access_token,
+        refresh_token: set.refresh_token,
+        expires_at: set.expires_at,
+    })
+}
+
+pub async fn refresh(client: &reqwest::Client, tokens: &GrokTokens) -> Result<GrokTokens> {
+    let Some(refresh_token) = tokens.refresh_token.as_deref().filter(|t| !t.is_empty()) else {
+        bail!("no Grok refresh token; sign in again");
+    };
+    let response = client
+        .post(&config().token_url)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", &config().client_id),
+            ("refresh_token", refresh_token),
+        ])
+        .header("accept", "application/json")
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .context("Grok token refresh")?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("Grok refresh HTTP {status}: {}", text.trim());
+    }
+    let set: TokenSet = serde_json::from_str(&text).context("parse Grok refresh response")?;
+    Ok(GrokTokens {
+        access_token: set.access_token,
+        refresh_token: set.refresh_token.or(tokens.refresh_token.clone()),
+        expires_at: set.expires_at,
+    })
+}
+
+pub async fn ensure_fresh(client: &reqwest::Client, tokens: &GrokTokens) -> Result<GrokTokens> {
+    if device::is_expired(tokens.expires_at) {
+        refresh(client, tokens).await
+    } else {
+        Ok(tokens.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_version_is_never_empty() {
+        // The proxy returns 426 without it, so it must not be blank.
+        assert!(!CLIENT_VERSION.trim().is_empty());
+    }
+}

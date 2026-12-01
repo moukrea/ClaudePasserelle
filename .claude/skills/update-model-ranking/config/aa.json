@@ -1,0 +1,39 @@
+{
+ "page": "https://artificialanalysis.ai/leaderboards/models",
+ "versions": {
+  "v4.3.2": [
+   "20261002174155",
+   "20261005025134",
+   "20261010010259",
+   "20261015010531",
+   "20261020025502",
+   "20261024010314",
+   "20261026010237",
+   "20261028010349"
+  ],
+  "v5.0.1": [
+   "20261104011635",
+   "20261108010321",
+   "20261116010547",
+   "20261118010510",
+   "20261120010912",
+   "20261122010336",
+   "20261123060431",
+   "20261124010947"
+  ]
+ },
+ "api": {
+  "env_var": "ARTIFICIAL_ANALYSIS_API_KEY",
+  "free_endpoint": "https://artificialanalysis.ai/api/v2/language/models/free",
+  "pro_endpoint": "https://artificialanalysis.ai/api/v2/language/models",
+  "header": "x-api-key",
+  "note": "Key read from .env (see .env.example) by tools/fetch_aa_api.py. Checked 2026-11-30 with a free key: the free endpoint serves only the current index version (v5.0.2, field intelligence_index_version = 5), 770 models over 4 pages of 200 (160 with an intelligence index); coding and agentic indices are null on the free tier; quota 100 requests per 24 h; attribution to Artificial Analysis is mandatory (visible credit on the page). Frozen versions (v4.3.2, v5.0.1) are only available from the archived pages."
+ },
+ "origin_note": "Indice de base : Artificial Analysis v5.0.2, version courante, lue par l’API officielle d’Artificial Analysis (clé gratuite). Les versions v4.3.2 et v5.0.1, affichées pour information et utilisées pour placer les modèles sans score v5.0.2, ne sont plus servies par l’API ni par le site : elles ont été lues dans les pages publiques archivées par la Wayback Machine (`artificialanalysis.ai/leaderboards/models`), dont le HTML contient les données du tableau. L’historique des versions de la page méthodologie d’AA situe v4.3.2 en septembre-octobre 2026, v5.0.1 en novembre 2026 et v5.0.2 depuis fin novembre 2026. Pour chaque modèle, la valeur retenue est celle du meilleur niveau d’effort, et pour les captures, celle de la capture la plus récente où il figure.",
+ "base": "v5.0.2",
+ "fallbacks": [
+  "v5.0.1",
+  "v4.3.2"
+ ],
+ "api_version_label": "v5.0.2"
+}

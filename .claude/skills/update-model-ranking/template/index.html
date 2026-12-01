@@ -1,0 +1,2128 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+/* Design: the one of ClaudeBascule (github.com/moukrea/ClaudeBascule). Flat and monochrome: surfaces
+   and space make the structure (no outlines, no separator lines), large radii, pills; colour only for a
+   state (free, included, quota, fallback, confidence). Tokens: ClaudeBascule's (--ink, --card, --soft,
+   --accent…), defined by the standalone frame; inside the claude.ai Dashboard they fall back to its own. */
+.rk {
+  --rk-ink: var(--ink, var(--color-fg)); --rk-ink-2: var(--ink-2, var(--color-fg-muted)); --rk-ink-3: var(--ink-3, var(--color-fg-muted));
+  --rk-on-ink: var(--on-ink, var(--color-bg));
+  --rk-bg: var(--bg, var(--color-bg)); --rk-card: var(--card, var(--color-panel)); --rk-card-hi: var(--card-hi, var(--color-panel));
+  --rk-card-lo: var(--card-lo, var(--color-panel));
+  --rk-soft: var(--soft, color-mix(in srgb, var(--color-fg) 6%, var(--color-bg)));
+  --rk-soft-2: var(--soft-2, color-mix(in srgb, var(--color-fg) 11%, var(--color-bg)));
+  --rk-hover: var(--hover, color-mix(in srgb, var(--color-fg) 3%, var(--color-bg)));
+  --rk-accent: var(--rk-acc-l, var(--accent, #e0532d)); --rk-on-accent: #fff;
+  --rk-accent-soft: color-mix(in srgb, var(--rk-accent) 13%, var(--rk-card));
+  --rk-go: var(--go, var(--color-ok)); --rk-go-soft: var(--go-soft, color-mix(in srgb, var(--color-ok) 12%, var(--color-bg)));
+  --rk-caution: var(--caution, var(--color-warn)); --rk-caution-soft: var(--caution-soft, color-mix(in srgb, var(--color-warn) 12%, var(--color-bg)));
+  --rk-stop: var(--stop, var(--color-bad));
+  --rk-lift: var(--lift, none); --rk-pop: var(--pop, var(--cds-shadow-popover));
+  display: flex; flex-direction: column; gap: 36px; min-width: 0;
+  font-family: var(--sans, var(--font-anthropic-sans)); color: var(--rk-ink); font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+.rk *, .rk *::before, .rk *::after { box-sizing: border-box; }
+.rk :focus-visible { outline: 2px solid var(--rk-accent); outline-offset: 3px; border-radius: 10px; }
+.rk a { color: var(--rk-accent); text-decoration: none; font-weight: 500; }
+.rk a:hover { text-decoration: underline; }
+
+/* Theme chosen in the settings (rk--light / rk--dark on the root; none = the system's): ClaudeBascule's tokens. */
+.rk.rk--light { color-scheme: light;
+  --bg: #f1f1ef; --card: #ffffff; --card-hi: #ffffff; --card-lo: #f7f7f5; --soft: #eeeeec; --soft-2: #e6e6e3; --hover: #f1f1ef;
+  --ink: #141414; --ink-2: #5d5d59; --ink-3: #94948e; --on-ink: #ffffff; --caution: #c27c12; --stop: #d6453a; --go: #2f9a5f;
+  --caution-soft: #fbf1e1; --stop-soft: #fceae8; --go-soft: #e7f5ec;
+  --lift: 0 1px 2px rgba(20, 20, 20, .04), 0 6px 24px rgba(20, 20, 20, .05); --lift-hover: 0 2px 6px rgba(20, 20, 20, .05), 0 22px 48px rgba(20, 20, 20, .12);
+  --pop: 0 24px 60px rgba(20, 20, 20, .16), 0 4px 12px rgba(20, 20, 20, .06); }
+.rk.rk--dark { color-scheme: dark;
+  --bg: #0f0f10; --card: #19191b; --card-hi: #1f1f22; --card-lo: #151517; --soft: #232326; --soft-2: #2c2c30; --hover: #1e1e21;
+  --ink: #f2f2f0; --ink-2: #a8a8a3; --ink-3: #6f6f6b; --on-ink: #111112; --caution: #f0aa45; --stop: #f26a5e; --go: #59cc8b;
+  --caution-soft: #33281a; --stop-soft: #351d1b; --go-soft: #18301f;
+  --lift: none; --lift-hover: 0 22px 50px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .3); --pop: 0 30px 80px rgba(0, 0, 0, .6);
+  --rk-accent: var(--rk-acc-d, var(--accent, #ff8a65)); --rk-on-accent: #111112; }
+@media (prefers-color-scheme: dark) { .rk:not(.rk--light) { --rk-accent: var(--rk-acc-d, var(--accent, #ff8a65)); --rk-on-accent: #111112; } }
+
+/* Language: both versions are in the page, the root class picks one */
+.rk:not(.rk--en) [lang="en"], .rk.rk--en [lang="fr"] { display: none !important; }
+
+/* Header */
+.rk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 10px; }
+.rk-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.rk-mark { width: 42px; height: 42px; flex: none; border-radius: 13px; background: var(--rk-accent); color: var(--rk-on-accent); display: grid; place-items: center; }
+.rk-mark svg { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+.rk-title { margin: 0; font-size: clamp(22px, 1.3rem + .8vw, 28px); font-weight: 600; letter-spacing: -.03em; line-height: 1.15; }
+.rk-lede { margin: 0; font-size: 15px; line-height: 1.6; color: var(--rk-ink-2); }
+.rk-lede b, .rk-lede [data-draw] b { color: var(--rk-ink); font-weight: 600; }
+.rk-sub { margin: 8px 0 0; color: var(--rk-ink-3); font-size: 13px; line-height: 1.55; }
+.rk-sub b { color: var(--rk-ink-2); font-weight: 600; }
+.rk-h2 { font-size: 19px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+.rk-h3 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; margin: 0; }
+.rk-hint { margin: 0; color: var(--rk-ink-3); font-size: 13px; line-height: 1.55; }
+.rk-hint--ok { color: var(--rk-go); }
+.rk-hint--bad { color: var(--rk-stop); }
+
+/* Segmented pills (language, sort, bulk filters) */
+.rk-seg { position: relative; display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 19px; background: var(--rk-soft); }
+.rk-seg button { font: inherit; font-size: 13px; font-weight: 500; border: 0; background: none; color: var(--rk-ink-2); height: 30px; padding: 0 14px;
+  border-radius: 999px; cursor: pointer; white-space: nowrap; transition: background .2s, color .2s; }
+.rk-seg button:hover { color: var(--rk-ink); }
+.rk-seg button, .rk-tabs button { position: relative; z-index: 1; }
+.rk-seg button[aria-pressed="true"], .rk-tabs button[aria-pressed="true"] { color: var(--rk-ink); }
+/* The selected pill slides between options, like ClaudeBascule's tabs (tools: rkSeg). Radius of a container
+   = its items' radius + its padding, so a box of several lines keeps concentric corners. */
+.rk-seg-ind { position: absolute; top: 0; left: 0; width: 0; height: 0; border-radius: 999px; background: var(--rk-card); box-shadow: 0 1px 3px rgba(0, 0, 0, .1);
+  opacity: 0; pointer-events: none; transition: transform .38s cubic-bezier(.3, 1.25, .5, 1), width .38s cubic-bezier(.3, 1.25, .5, 1), height .38s cubic-bezier(.3, 1.25, .5, 1); }
+.rk-still > .rk-seg-ind { transition: none; }
+.rk-seg--sm { padding: 3px; border-radius: 16px; }
+.rk-seg--sm button { height: 26px; padding: 0 11px; font-size: 12px; }
+.rk-seg button:disabled { cursor: default; }
+.rk-seg--off { opacity: .45; }
+
+/* Header tools: language, settings */
+.rk-tools { position: relative; display: flex; align-items: center; gap: 8px; }
+.rk-set { position: relative; }
+.rk-iconbtn { width: 38px; height: 38px; display: grid; place-items: center; border: 0; background: none; border-radius: 999px; cursor: pointer; color: var(--rk-ink-2); transition: background .15s, color .15s; }
+.rk-iconbtn:hover, .rk-iconbtn[aria-expanded="true"] { color: var(--rk-ink); background: var(--rk-soft); }
+.rk-iconbtn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rk-set-pop { position: absolute; z-index: 40; right: 0; top: calc(100% + 8px); width: min(384px, calc(100vw - 32px)); background: var(--rk-card); border-radius: 22px; box-shadow: var(--rk-pop);
+  padding: 18px; display: grid; gap: 14px; animation: rk-pop .14s ease-out; }
+@keyframes rk-pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.rk-set-h { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.rk-set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rk-set-row--stack { flex-direction: column; align-items: stretch; }
+.rk-set-l { font-size: 13.5px; font-weight: 500; color: var(--rk-ink-2); }
+.rk-swatches { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 2px; }
+.rk-swatch { --sw: var(--sw-l); width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; color: #fff;
+  background: var(--sw); box-shadow: 0 0 0 3px var(--rk-card), 0 0 0 5px transparent; transition: box-shadow .2s, transform .15s; }
+.rk-swatch:hover { transform: scale(1.08); }
+.rk-swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--rk-card), 0 0 0 5px var(--sw); }
+.rk-swatch svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.rk-swatch[aria-checked="true"] svg { opacity: 1; }
+.rk.rk--dark .rk-swatch { --sw: var(--sw-d); color: #111; }
+@media (prefers-color-scheme: dark) { .rk:not(.rk--light) .rk-swatch { --sw: var(--sw-d); color: #111; } }
+.rk .rk-swatch[data-accent="graphite"] { color: var(--rk-on-accent); }
+
+/* Switch */
+.rk-switch { display: inline-flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 500; color: var(--rk-ink-2); cursor: pointer; user-select: none; }
+.rk-switch input { appearance: none; -webkit-appearance: none; width: 44px; height: 26px; border-radius: 999px; background: var(--rk-soft-2); position: relative; margin: 0; cursor: pointer; flex: none; }
+.rk-switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .04); }
+.rk-switch input:checked { background: var(--rk-accent); }
+.rk-switch input:checked::after { transform: translateX(18px); }
+
+/* Settings */
+.rk-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 20px; align-items: stretch; }
+.rk-group > .rk-fold { margin-top: auto; }
+.rk-group-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.rk-fold-x { display: none; width: 34px; height: 34px; }
+.rk-group:has(> .rk-fold[open]) .rk-fold-x { display: grid; }
+.rk-fold[open] > summary { display: none; }
+.rk-fold-close { font: inherit; display: none; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 38px; margin-top: 16px; border: 0; border-radius: 14px;
+  background: var(--rk-soft); color: var(--rk-ink-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; }
+.rk-fold-close:hover { background: var(--rk-soft-2); color: var(--rk-ink); }
+.rk-fold[open] > .rk-fold-close { display: flex; }
+.rk-chev-up { width: 8px; height: 8px; border-left: 1.8px solid currentColor; border-top: 1.8px solid currentColor; transform: rotate(45deg) translate(1px, 1px); }
+.rk-panel:has(.rk-fold[open]) { grid-template-columns: minmax(0, 1fr); }
+.rk-group { background: var(--rk-card-lo); border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.rk-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.rk-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 6px 18px; min-height: 36px; }
+.rk-rows--plans { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; }
+.rk-group--off .rk-rows { opacity: .45; }
+.rk-prov { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 16px; }
+.rk-prov:hover { background: var(--rk-hover); }
+.rk-prov-name { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.rk-prov-name small { color: var(--rk-ink-3); font-size: 12px; white-space: nowrap; }
+.rk-prov .rk-seg { justify-self: end; }
+.rk-scorehint { margin-top: 10px; }
+.rk-rows:has(.rk-prov) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 24px; }
+.rk-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px; border-radius: 18px; background: var(--rk-card); }
+.rk-plan--on { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--rk-accent) 40%, transparent); }
+.rk-plan-meta { color: var(--rk-ink-3); font-size: 12px; line-height: 1.4; padding-left: 2px; }
+.rk-plan-auto { color: var(--rk-accent); font-weight: 500; }
+.rk-cli { align-items: stretch; }
+.rk-cli-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.rk-cli-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.rk-cli-name b { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+.rk-cli-cmd { display: block; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--rk-soft); color: var(--rk-ink-2); padding: 7px 10px; border-radius: 10px;
+  overflow-x: auto; white-space: nowrap; user-select: all; -webkit-user-select: all; }
+.rk-cli-free { font-size: 12.5px; color: var(--rk-ink-2); line-height: 1.45; }
+.rk-cli-none { grid-column: 1 / -1; }
+/* Select (ClaudeBascule's): a soft button and a floating list */
+.rk-dd { position: relative; width: 100%; }
+.rk-dd-btn { font: inherit; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 14px; border: 0; border-radius: 14px;
+  background: var(--rk-soft); color: var(--rk-ink); cursor: pointer; text-align: left; transition: background .15s; }
+.rk-dd-btn:hover:not(:disabled) { background: var(--rk-soft-2); }
+.rk-dd-btn:disabled { opacity: .45; cursor: default; }
+.rk-dd-v { display: grid; gap: 1px; min-width: 0; }
+.rk-dd-v span { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-dd-v small, .rk-dd-opt small { color: var(--rk-ink-3); font-size: 12px; line-height: 1.35; }
+.rk-dd-chev { width: 8px; height: 8px; flex: none; border-right: 1.8px solid var(--rk-ink-3); border-bottom: 1.8px solid var(--rk-ink-3); transform: rotate(45deg) translate(-2px, -2px); }
+.rk-dd-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px); max-height: 340px; overflow: auto; background: var(--rk-card); border-radius: 16px; box-shadow: var(--rk-pop); padding: 6px; }
+.rk-dd-opt { font: inherit; display: grid; gap: 1px; width: 100%; padding: 9px 12px; border: 0; background: none; border-radius: 10px; cursor: pointer; text-align: left; color: var(--rk-ink); }
+.rk-dd-opt span { font-weight: 500; font-size: 13.5px; }
+.rk-dd-opt:hover, .rk-dd-opt:focus-visible { background: var(--rk-soft); outline: none; }
+.rk-dd-opt.rk-sel { background: var(--rk-accent-soft); }
+.rk-dd-opt.rk-sel span { color: var(--rk-accent); }
+
+/* Folded lists (providers, plans): closed by default, the bulk controls stay above */
+.rk-fold { margin: -4px 0 0; }
+.rk-fold > summary { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 10px; border-radius: 999px; background: var(--rk-soft);
+  color: var(--rk-ink-2); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; user-select: none; transition: background .15s, color .15s; }
+.rk-fold > summary::-webkit-details-marker { display: none; }
+.rk-fold > summary::before { content: ""; width: 7px; height: 7px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; transform: rotate(-45deg); margin: 0 3px 0 4px; transition: transform .2s; }
+.rk-fold[open] > summary::before { transform: rotate(45deg); margin-top: -3px; }
+.rk-fold > summary:hover { background: var(--rk-soft-2); color: var(--rk-ink); }
+
+
+/* Score and its detail */
+.rk-score { font: inherit; font-size: 14px; font-weight: 600; letter-spacing: -.01em; color: var(--rk-ink); background: var(--rk-soft); border: 0; border-radius: 999px;
+  height: 26px; min-width: 3.4em; padding: 0 10px; cursor: help; font-variant-numeric: tabular-nums; }
+.rk-score:hover, .rk-score[aria-expanded="true"] { background: var(--rk-ink); color: var(--rk-on-ink); }
+.rk-score--none { background: none; color: var(--rk-ink-3); font-weight: 500; }
+.rk-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--rk-ink-3); }
+.rk-dot--Élevée { background: var(--rk-go); } .rk-dot--Moyenne { background: var(--rk-caution); } .rk-dot--Faible { background: var(--rk-stop); }
+.rk-st-conf { margin-bottom: 6px; opacity: .85; }
+.rk-scoretip { position: fixed; z-index: 30; width: max-content; max-width: min(430px, calc(100vw - 16px)); background: var(--rk-ink); color: var(--rk-on-ink);
+  border-radius: 14px; padding: 12px 14px; box-shadow: var(--rk-pop); font-size: 12.5px; line-height: 1.45; text-align: left; white-space: normal; }
+.rk-scoretip b { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.rk-scoretip .rk-st-f, .rk-scoretip .rk-st-inh { opacity: .72; margin-bottom: 8px; }
+.rk-st-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; padding: 3px 0; align-items: baseline; }
+.rk-st-row span + span { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rk-st-row.rk-st-h { opacity: .55; font-size: 11.5px; }
+.rk-st-row.rk-st-off { opacity: .5; }
+.rk-scoretip .rk-st-foot { opacity: .55; font-size: 11.5px; margin-top: 8px; }
+
+/* Ranking */
+.rk-sechead { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+.rk-sechead-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.rk-tabs { position: relative; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 19px; background: var(--rk-soft); min-height: 38px; max-width: 100%; align-self: flex-start; }
+.rk-tabs button { font: inherit; font-size: 13px; font-weight: 500; flex: none; border: 0; background: none; color: var(--rk-ink-2); height: 30px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; transition: background .2s, color .2s; }
+.rk-tabs button:hover { color: var(--rk-ink); }
+
+.rk-sortbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.rk-inline { display: inline-flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 500; color: var(--rk-ink-2); }
+.rk-inline select { width: 9rem; }
+
+.rk-podium { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 20px; margin-bottom: 24px; min-height: 120px; padding-block: 4px; }
+.rk-card { --rk-medal: var(--rk-ink-3); position: relative; background: var(--rk-card-lo); border-radius: 24px; padding: 24px 24px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0;
+  transition: box-shadow .28s cubic-bezier(.2, .8, .2, 1); }
+.rk-card:hover { box-shadow: var(--lift-hover, none); }   /* no transform: it would anchor the fixed score tooltip to the card */
+.rk-card--1 { --rk-medal: #c9971c; background: var(--rk-card-hi); box-shadow: var(--rk-lift), inset 0 0 0 1.5px color-mix(in srgb, var(--rk-accent) 35%, transparent); }
+.rk-card--2 { --rk-medal: #8d939e; }
+.rk-card--3 { --rk-medal: #b5793f; }
+.rk-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.rk-medal { display: flex; align-items: baseline; gap: 10px; color: var(--rk-ink-3); font-size: 13px; }
+.rk-medal-n { font-size: 34px; font-weight: 600; letter-spacing: -.04em; line-height: 1; color: var(--rk-medal); }
+.rk-card-model { font-size: 18px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
+.rk-card-facts { color: var(--rk-ink-3); font-size: 12.5px; line-height: 1.55; }
+.rk-card-facts b { color: var(--rk-ink); font-weight: 600; }
+.rk-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.rk-chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; height: 26px; padding: 0 11px 0 9px; border-radius: 999px; background: var(--rk-soft); color: var(--rk-ink-2);
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.rk-chip i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; background: var(--rk-ink-3); }
+.rk-tag { display: inline-flex; align-items: center; height: 24px; font-size: 12px; font-weight: 500; padding: 0 10px; border-radius: 999px; white-space: nowrap; background: var(--rk-soft); color: var(--rk-ink-2); }
+.rk-tag--free { background: var(--rk-go-soft); color: var(--rk-go); }
+.rk-tag--plan { background: var(--rk-accent-soft); color: var(--rk-accent); }
+.rk-tag--quota, .rk-tag--repli { background: var(--rk-caution-soft); color: var(--rk-caution); }
+.rk-conf { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-size: 12.5px; color: var(--rk-ink-2); }
+.rk-conf i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.rk-conf--Élevée i { background: var(--rk-go); }
+.rk-conf--Moyenne i { background: var(--rk-caution); }
+.rk-conf--Faible i { background: var(--rk-stop); }
+
+.rk-tablewrap { overflow: auto; max-height: 78vh; border-radius: 24px; background: var(--rk-card); box-shadow: var(--rk-lift); padding: 0 10px 10px; min-height: 160px; }
+.rk-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.rk-table th { text-align: left; font-size: 12.5px; font-weight: 500; color: var(--rk-ink-3); padding: 16px 12px 10px; white-space: nowrap; position: sticky; top: 0; background: var(--rk-card); z-index: 1; }
+.rk-table td { padding: 11px 12px; vertical-align: middle; line-height: 1.45; }
+.rk-table tbody tr td:first-child { border-radius: 14px 0 0 14px; }
+.rk-table tbody tr td:last-child { border-radius: 0 14px 14px 0; }
+.rk-table tbody tr:hover td { background: var(--rk-hover); }
+.rk-table .rk-n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.rk-table td.rk-model { position: relative; min-width: 15rem; }
+.rk-mbox { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rk-mname { font-weight: 600; font-size: 14px; letter-spacing: -.01em; }
+.rk-table td.rk-price { min-width: 9rem; }
+.rk-pbox { display: flex; flex-direction: column; gap: 1px; }
+.rk-pmain { color: var(--rk-ink); font-weight: 500; white-space: nowrap; }
+.rk-psub { color: var(--rk-ink-3); font-size: 11.5px; line-height: 1.35; max-width: 15rem; }
+.rk-table td.rk-facts { min-width: 14rem; max-width: 24rem; color: var(--rk-ink-3); font-size: 12px; }
+.rk-factsbox { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.rk-factsbox.rk-open { display: block; }
+
+.rk-table td.rk-muted { color: var(--rk-ink-3); }
+.rk-table tr.rk-top .rk-mname::after { content: " ★"; color: #c9971c; }
+.rk-table td.rk-msg { text-align: center; color: var(--rk-ink-3); padding: 24px; }
+.rk-table tr.rk-grouprow td { background: var(--rk-card); color: var(--rk-ink-3); font-size: 12.5px; font-weight: 500; padding: 18px 12px 6px; position: sticky; top: 41px; z-index: 0; }
+.rk-table tr.rk-grouprow:hover td { background: var(--rk-card); }
+.rk-table td.rk-provcell { position: relative; }
+.rk-provs { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; max-width: 22rem; overflow: hidden; }
+.rk-provs .rk-chip { flex: none; }
+.rk-more { font: inherit; font-size: 12px; font-weight: 500; flex: none; height: 26px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--rk-soft-2); color: var(--rk-ink-2); cursor: pointer; white-space: nowrap; }
+.rk-more:hover { color: var(--rk-ink); }
+.rk-provtip { position: absolute; left: 12px; top: calc(100% - 8px); z-index: 3; display: flex; flex-wrap: wrap; gap: 4px; max-width: 18rem; min-width: 8rem;
+  background: var(--rk-card); box-shadow: var(--rk-pop); border-radius: 16px; padding: 8px; }
+.rk-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 14px; color: var(--rk-ink-3); font-size: 12.5px; }
+.rk-legend .rk-conf { color: var(--rk-ink-3); white-space: normal; align-items: baseline; }
+
+/* Reference tiers (Anthropic or OpenAI) */
+.rk-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 20px; min-height: 160px; align-items: stretch; }
+.rk-tier { position: relative; background: var(--rk-card-lo); border-radius: 24px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rk-tier-head { position: relative; background: var(--rk-card); border-radius: 18px; padding: 16px 18px 14px; display: grid; gap: 2px; box-shadow: var(--rk-lift); }
+.rk-tier-score { position: absolute; top: 14px; right: 14px; }
+.rk-tier-k { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--rk-accent); }
+.rk-tier-name { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.03em; line-height: 1.15; }
+.rk-tier-ref { color: var(--rk-ink-3); font-size: 12.5px; }
+.rk-tier-ref b { color: var(--rk-ink-2); font-weight: 600; }
+.rk-eq-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.rk-eq { display: flex; flex-direction: column; gap: 8px; padding: 14px 12px; border-radius: 16px; min-width: 0; position: relative; }
+.rk-eq:hover { background: var(--rk-hover); }
+.rk-eq-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rk-eq-head .rk-scorewrap { flex: none; margin-top: -2px; }
+.rk-eq-model { font-weight: 600; font-size: 14.5px; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.rk-eq-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.rk-provline { position: relative; min-width: 0; }
+.rk-provline .rk-provs { max-width: 100%; }
+.rk-eq-provs .rk-chip, .rk-eq-provs .rk-more { height: 22px; font-size: 11.5px; }
+.rk-eq-provs .rk-chip { padding: 0 9px 0 8px; }
+.rk-provline .rk-provtip { left: 0; top: calc(100% + 4px); }
+.rk-eq-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; }
+.rk-kv { display: grid; gap: 1px; min-width: 0; }
+.rk-kv small { font-size: 11px; color: var(--rk-ink-3); }
+.rk-kv b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rk-kv--price b { white-space: normal; }
+.rk-eq-sub { color: var(--rk-ink-3); font-size: 11.5px; line-height: 1.35; margin-top: -4px; }
+.rk-tier-more { font: inherit; font-size: 13px; font-weight: 500; align-self: stretch; flex: none; height: 38px; margin: auto 4px 4px; border: 0; border-radius: 14px;
+  background: var(--rk-soft); color: var(--rk-ink); cursor: pointer; transition: background .15s; }
+.rk-tier-more:hover { background: var(--rk-soft-2); }
+/* Modal (ClaudeBascule's) */
+.rk-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(20, 20, 20, .32); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 24px; animation: rk-fade .2s; }
+.rk-modal { width: min(720px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--rk-card); border-radius: 28px; box-shadow: var(--rk-pop); animation: rk-rise .25s cubic-bezier(.3, .7, .3, 1); color: var(--rk-ink); }
+.rk-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 22px 18px 10px 28px; }
+.rk-modal-t { display: grid; gap: 4px; }
+.rk-modal-t h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+.rk-modal-t small { color: var(--rk-ink-3); font-size: 13px; }
+.rk-modal-body { overflow: auto; overscroll-behavior: contain; padding: 4px 16px 20px; }
+.rk-modal-body .rk-eq { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "n head kv" "n tags kv" "n provs sub"; align-items: center; gap: 6px 16px; }
+.rk-modal-body .rk-eq-tags { grid-area: tags; }
+.rk-modal-body .rk-eq-rank { grid-area: n; color: var(--rk-ink-3); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.rk-modal-body .rk-eq-head { grid-area: head; justify-content: flex-start; }
+.rk-modal-body .rk-eq-provs { grid-area: provs; align-self: start; }
+.rk-modal-body .rk-eq-kv { grid-area: kv; }
+.rk-modal-body .rk-eq-sub { grid-area: sub; margin: 0; }
+.rk-x { position: relative; width: 14px; height: 14px; }
+.rk-x::before, .rk-x::after { content: ""; position: absolute; left: 6px; top: -1px; width: 1.8px; height: 16px; border-radius: 2px; background: currentColor; transform: rotate(45deg); }
+.rk-x::after { transform: rotate(-45deg); }
+@keyframes rk-fade { from { opacity: 0; } }
+@keyframes rk-rise { from { opacity: 0; transform: translateY(12px) scale(.97); } }
+@media (max-width: 640px) {
+  .rk-modal-body .rk-eq { grid-template-columns: 2em minmax(0, 1fr); grid-template-areas: "n head" "n tags" "n provs" "n kv" "n sub"; }
+  .rk-scrim { padding: 12px; }
+}
+
+/* Chart */
+.rk-note { margin: 6px 0 16px; color: var(--rk-ink-3); font-size: 13px; line-height: 1.55; }
+.rk-chart { position: relative; display: flex; flex-direction: column; gap: 4px; min-height: 200px; background: var(--rk-card-lo); border-radius: 24px; padding: 18px 20px; }
+.rk-brow { display: grid; grid-template-columns: minmax(120px, 15rem) minmax(0, 1fr); gap: 16px; align-items: center; padding: 6px 8px; border-radius: 12px; }
+.rk-brow:hover { background: var(--rk-hover); }
+.rk-blabel { display: flex; flex-direction: column; min-width: 0; }
+.rk-blabel b { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-blabel span { color: var(--rk-ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-btrack { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rk-bfill { height: 8px; border-radius: 999px; min-width: 6px; }
+.rk-bval { font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.rk-key { display: inline-flex; align-items: center; gap: 8px; }
+.rk-key i { width: 18px; height: 8px; border-radius: 999px; display: inline-block; }
+.rk-tip { position: absolute; pointer-events: none; z-index: 2; background: var(--rk-ink); color: var(--rk-on-ink); border-radius: 12px; padding: 8px 12px; font-size: 12.5px; font-weight: 500; max-width: 300px; line-height: 1.45; box-shadow: var(--rk-pop); }
+.rk-tip b { display: block; }
+.rk-tip span { opacity: .65; font-weight: 400; }
+
+/* Method, credits */
+.rk-details { background: var(--rk-card-lo); border-radius: 20px; padding: 16px 22px; }
+.rk-details summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 10px; }
+.rk-details summary::-webkit-details-marker { display: none; }
+.rk-details summary::before { content: ""; width: 7px; height: 7px; border-right: 1.8px solid var(--rk-ink-3); border-bottom: 1.8px solid var(--rk-ink-3); transform: rotate(-45deg); transition: transform .2s; }
+.rk-details[open] summary::before { transform: rotate(45deg); }
+.rk-details ul { margin: 12px 0 4px; padding-left: 1.2rem; line-height: 1.65; color: var(--rk-ink-2); font-size: 13px; }
+.rk-details li + li { margin-top: 4px; }
+#credits { text-align: center; font-size: 12px; max-width: none; margin-top: -8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rk-bfill { transition: width .6s cubic-bezier(.3, .7, .3, 1); }
+  .rk-switch input, .rk-switch input::after { transition: background .25s ease, transform .3s cubic-bezier(.34, 1.4, .64, 1); }
+}
+
+/* Small screens: the table becomes a list of cards */
+@media (max-width: 760px) {
+  .rk { gap: 28px; }
+  .rk-tablewrap { max-height: none; overflow: visible; background: transparent; box-shadow: none; padding: 0; min-height: 0; border-radius: 0; }
+  .rk-table, .rk-table tbody { display: block; }
+  .rk-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rk-table tbody { display: flex; flex-direction: column; gap: 10px; }
+  .rk-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; padding: 16px 18px; background: var(--rk-card-lo); border-radius: 20px; }
+  .rk-table td { display: contents; }
+  .rk-table td::before { content: attr(data-label); color: var(--rk-ink-3); font-size: 12px; padding-top: 2px; }
+  .rk-table td > * { min-width: 0; }
+  .rk-table td.rk-model, .rk-table td.rk-facts, .rk-table td.rk-n, .rk-table td.rk-price { display: contents; }
+  .rk-table .rk-cell { min-width: 0; text-align: left; white-space: normal; }
+  .rk-table td[hidden] { display: none; }
+  .rk-table td.rk-msg { display: block; }
+  .rk-table td.rk-msg::before { content: none; }
+  .rk-table td.rk-provcell { display: block; position: relative; grid-column: 1 / -1; }
+  .rk-table td.rk-provcell::before { content: none; }
+  .rk-provs { max-width: 100%; }
+  .rk-table tr.rk-grouprow { display: block; padding: 10px 4px 0; background: transparent; }
+  .rk-table tr.rk-grouprow td { display: block; position: static; background: transparent; padding: 0; font-size: 15px; font-weight: 600; color: var(--rk-ink); }
+  .rk-table tr.rk-grouprow td::before { content: none; }
+  .rk-table tbody tr:hover td { background: transparent; }
+  .rk-table tr.rk-top .rk-mname::after { content: none; }
+  .rk-table tr { position: relative; }
+  .rk-table td.rk-facts { max-width: none; }
+  .rk-table tr.rk-top { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #c9971c 45%, transparent); }
+  .rk-group, .rk-tier, .rk-card { padding: 20px; border-radius: 20px; }
+  .rk-chart { padding: 12px; }
+  .rk-brow { grid-template-columns: 1fr; gap: 4px; }
+  .rk-prov { grid-template-columns: 1fr; gap: 8px; }
+  .rk-rows:has(.rk-prov), .rk-rows--plans { grid-template-columns: minmax(0, 1fr); }
+  .rk-head { align-items: flex-start; }
+  .rk-set { position: static; }
+  .rk-set-pop { left: 0; right: auto; }
+  .rk-prov .rk-seg { justify-self: start; }
+}
+</style>
+
+<div class="rk">
+  <header id="intro">
+    <div class="rk-head">
+      <div class="rk-brand">
+        <span class="rk-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="12" width="6" height="9" rx="1.6"/><rect x="9" y="5" width="6" height="16" rx="1.6"/><rect x="16" y="9" width="6" height="12" rx="1.6"/></svg></span>
+        <h1 class="rk-title"><span lang="fr">Modèles pour coder en agent dans une CLI</span><span lang="en">Models for agentic coding in a CLI</span></h1>
+      </div>
+      <div class="rk-tools">
+        <div class="rk-seg" id="rk-lang" data-seg-key="lang" role="group" aria-label="Langue · Language">
+          <span class="rk-seg-ind" aria-hidden="true"></span>
+          <button type="button" data-lang="fr" aria-pressed="true" title="Français">FR</button>
+          <button type="button" data-lang="en" aria-pressed="false" title="English">EN</button>
+        </div>
+        <div class="rk-set">
+          <button type="button" class="rk-iconbtn" id="rk-set-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="rk-set-pop" title="Réglages · Settings" aria-label="Réglages · Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <div class="rk-set-pop" id="rk-set-pop" role="dialog" aria-label="Réglages · Settings" hidden>
+            <div class="rk-set-h"><span lang="fr">Apparence</span><span lang="en">Appearance</span></div>
+            <div class="rk-set-row">
+              <div class="rk-set-l"><span lang="fr">Thème</span><span lang="en">Theme</span></div>
+              <div class="rk-seg rk-seg--sm" id="rk-theme" data-seg-key="theme" role="group" aria-label="Thème · Theme">
+                <span class="rk-seg-ind" aria-hidden="true"></span>
+                <button type="button" data-theme-v="system" aria-pressed="true"><span lang="fr">Système</span><span lang="en">System</span></button>
+                <button type="button" data-theme-v="light" aria-pressed="false"><span lang="fr">Clair</span><span lang="en">Light</span></button>
+                <button type="button" data-theme-v="dark" aria-pressed="false"><span lang="fr">Sombre</span><span lang="en">Dark</span></button>
+              </div>
+            </div>
+            <div class="rk-set-row rk-set-row--stack">
+              <div class="rk-set-l"><span lang="fr">Couleur d’accent</span><span lang="en">Accent colour</span></div>
+              <div class="rk-swatches" id="rk-accents" role="radiogroup" aria-label="Couleur d’accent · Accent colour">
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="coral" style="--sw-l:#e0532d;--sw-d:#ff8a65" aria-label="Corail · Coral" title="Corail · Coral"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="amber" style="--sw-l:#c27a0a;--sw-d:#f2b44f" aria-label="Ambre · Amber" title="Ambre · Amber"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="rose" style="--sw-l:#d83c79;--sw-d:#ff7fae" aria-label="Rose · Rose" title="Rose · Rose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="violet" style="--sw-l:#7055f0;--sw-d:#a594ff" aria-label="Violet · Violet" title="Violet · Violet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="blue" style="--sw-l:#3f63f0;--sw-d:#86a0ff" aria-label="Bleu · Blue" title="Bleu · Blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="teal" style="--sw-l:#0d8c9c;--sw-d:#43c8d6" aria-label="Sarcelle · Teal" title="Sarcelle · Teal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="emerald" style="--sw-l:#11905e;--sw-d:#4fcf93" aria-label="Émeraude · Emerald" title="Émeraude · Emerald"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            <button type="button" class="rk-swatch" role="radio" aria-checked="false" data-accent="graphite" style="--sw-l:#1d1d1f;--sw-d:#ededeb" aria-label="Graphite · Graphite" title="Graphite · Graphite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="rk-lede"><span lang="fr">Avec tes réglages, le mieux classé est </span><span lang="en">With your settings, the top-ranked model is </span><span class="dash-skeleton" data-draw="lead-all">—</span>. <span lang="fr">Le meilleur modèle sans frais pour toi est </span><span lang="en">The best model that costs you nothing is </span><span class="dash-skeleton" data-draw="lead-free">—</span>.</p>
+    <p class="rk-sub"><span lang="fr">Modèles texte capables d’appeler des outils chez </span><span lang="en">Tool-calling text models from </span><b class="dash-skeleton" data-draw="n-fournisseurs" data-source="resume" data-field="fournisseurs" data-row="0">—</b><span lang="fr"> fournisseurs, soit </span><span lang="en"> providers: </span><b class="dash-skeleton" data-draw="n-lignes" data-source="resume" data-field="lignes" data-row="0">—</b><span lang="fr"> lignes, dont </span><span lang="en"> rows, </span><b class="dash-skeleton" data-draw="n-classes" data-source="resume" data-field="classes" data-row="0">—</b><span lang="fr"> classées. Relevé du __DATE_FR__, avec plus de poids pour l’agentique. Un modèle disponible chez plusieurs fournisseurs apparaît une fois par fournisseur.</span><span lang="en"> of them ranked. Collected on __DATE_EN__, with extra weight on agentic work. A model offered by several providers appears once per provider.</span></p>
+  </header>
+
+  <section class="rk-panel" id="reglages" aria-label="Réglages · Settings">
+    <div class="rk-group" id="filtre-acces">
+      <div class="rk-group-head">
+        <h2 class="rk-h3"><span lang="fr">Fournisseurs affichés</span><span lang="en">Providers shown</span></h2>
+        <div class="rk-group-tools">
+          <div class="rk-seg" id="rk-all" data-seg-key="all" role="group" aria-label="Régler tous les fournisseurs · Set every provider">
+            <span class="rk-seg-ind" aria-hidden="true"></span>
+            <button type="button" data-all="tous" aria-pressed="false"><span lang="fr">Tout afficher</span><span lang="en">Show all</span></button>
+            <button type="button" data-all="gratuits" aria-pressed="false"><span lang="fr">Gratuits ou inclus</span><span lang="en">Free or included</span></button>
+          </div>
+          <button type="button" class="rk-iconbtn rk-fold-x" data-fold="fold-fournisseurs" aria-label="Réduire · Collapse" title="Réduire · Collapse"><span class="rk-chev-up" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <p class="rk-hint"><span lang="fr">« Gratuits ou inclus » garde les modèles gratuits et ceux couverts par un plan actif dont le quota n’est pas atteint.</span><span lang="en">“Free or included” keeps free models and those covered by an active plan whose quota is not reached.</span></p>
+      <details class="rk-fold" id="fold-fournisseurs">
+        <summary><span lang="fr">Régler chaque fournisseur</span><span lang="en">Set each provider</span></summary>
+        <div class="rk-rows" data-draw="provider-filters" data-source="ranking"></div>
+        <button type="button" class="rk-fold-close" data-fold="fold-fournisseurs"><span class="rk-chev-up" aria-hidden="true"></span><span lang="fr">Réduire</span><span lang="en">Collapse</span></button>
+      </details>
+    </div>
+
+    <div class="rk-group" id="mes-plans">
+      <div class="rk-group-head">
+        <h2 class="rk-h3"><span lang="fr">Mes plans</span><span lang="en">My plans</span></h2>
+        <div class="rk-group-tools">
+          <label class="rk-switch"><input type="checkbox" id="rk-plans-on" checked><span lang="fr">Prendre en compte mes plans</span><span lang="en">Take my plans into account</span></label>
+          <button type="button" class="rk-iconbtn rk-fold-x" data-fold="fold-plans" aria-label="Réduire · Collapse" title="Réduire · Collapse"><span class="rk-chev-up" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <p class="rk-hint"><span lang="fr">Un plan au quota restant fait passer en « Inclus » les seuls modèles qu’il couvre. Personne d’autre ne voit tes plans. Les fournisseurs sans abonnement facturent à l’usage et n’apparaissent pas ici.</span><span lang="en">A plan with quota left marks as “Included” only the models it covers. Nobody else sees your plans. Providers without a subscription bill per use and are not listed here.</span></p>
+      <p class="rk-hint rk-hint--ok" id="rk-saved-account" hidden><span lang="fr">Enregistré dans ton compte : tu retrouveras tes plans sur tous tes appareils.</span><span lang="en">Saved to your account: your plans follow you on every device.</span></p>
+      <p class="rk-hint" id="rk-saved-local" hidden><span lang="fr">Enregistré dans ce navigateur seulement.</span><span lang="en">Saved in this browser only.</span></p>
+      <p class="rk-hint rk-hint--bad" id="rk-saved-fail" hidden><span lang="fr">Tes plans n’ont pas pu être enregistrés : ils seront perdus en quittant la page.</span><span lang="en">Your plans could not be saved: they will be lost when you leave the page.</span></p>
+      <details class="rk-fold" id="fold-plans">
+        <summary><span lang="fr">Choisir mes plans</span><span lang="en">Choose my plans</span></summary>
+        <div class="rk-rows rk-rows--plans" data-draw="plan-list" data-source="plans"></div>
+        <button type="button" class="rk-fold-close" data-fold="fold-plans"><span class="rk-chev-up" aria-hidden="true"></span><span lang="fr">Réduire</span><span lang="en">Collapse</span></button>
+      </details>
+    </div>
+
+    <div class="rk-group" id="mes-cli">
+      <div class="rk-group-head">
+        <h2 class="rk-h3"><span lang="fr">Mes CLI</span><span lang="en">My CLIs</span></h2>
+        <div class="rk-group-tools">
+          <label class="rk-switch"><input type="checkbox" id="rk-cli-on" checked><span lang="fr">Prendre en compte mes CLI</span><span lang="en">Take my CLIs into account</span></label>
+          <button type="button" class="rk-iconbtn rk-fold-x" data-fold="fold-cli" aria-label="Réduire · Collapse" title="Réduire · Collapse"><span class="rk-chev-up" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <p class="rk-hint"><span lang="fr">Marque les CLI que tu as installées : leur plan gratuit compte comme actif, et un modèle gratuit utilisable seulement dans une CLI (ceux d’OpenCode, par exemple) ne compte comme gratuit que si elle est installée.</span><span lang="en">Mark the CLIs you have installed: their free plan counts as active, and a free model usable only in a CLI (OpenCode’s, for example) counts as free only when that CLI is installed.</span></p>
+      <p class="rk-hint rk-hint--ok" id="rk-cli-saved-account" hidden><span lang="fr">Enregistré dans ton compte.</span><span lang="en">Saved to your account.</span></p>
+      <p class="rk-hint" id="rk-cli-saved-local" hidden><span lang="fr">Enregistré dans ce navigateur seulement.</span><span lang="en">Saved in this browser only.</span></p>
+      <p class="rk-hint rk-hint--bad" id="rk-cli-saved-fail" hidden><span lang="fr">Tes CLI n’ont pas pu être enregistrées.</span><span lang="en">Your CLIs could not be saved.</span></p>
+      <details class="rk-fold" id="fold-cli">
+        <summary><span lang="fr">Choisir mes CLI</span><span lang="en">Choose my CLIs</span></summary>
+        <div class="rk-rows rk-rows--plans" data-draw="cli-list" data-source="clis"></div>
+        <button type="button" class="rk-fold-close" data-fold="fold-cli"><span class="rk-chev-up" aria-hidden="true"></span><span lang="fr">Réduire</span><span lang="en">Collapse</span></button>
+      </details>
+    </div>
+  </section>
+
+  <section id="equivalents">
+    <div class="rk-sechead">
+      <div class="rk-sechead-row">
+        <h2 class="rk-h2"><span lang="fr">Équivalents des modèles </span><span data-draw="ref-name">—</span><span lang="en"> model equivalents</span></h2>
+        <div class="rk-inline"><span lang="fr">Référentiel</span><span lang="en">Reference</span>
+          <div class="rk-seg rk-seg--sm" id="rk-ref" data-seg-key="ref" role="group" data-draw="ref" aria-label="Référentiel · Reference"></div>
+        </div>
+      </div>
+      <p class="rk-hint"><span lang="fr">Pour chaque palier, les modèles d’autres familles de niveau comparable, selon tes fournisseurs affichés et tes plans. Quand il en manque, le tableau complète avec les plus proches (« repli »), pour au moins trois modèles par palier. Les équivalents sont classés par rapport qualité-prix, les replis ensuite, du plus proche au plus éloigné : trois par palier, tous les équivalents dans « Voir les … équivalents ». Chaque modèle liste tous les fournisseurs qui le proposent ; « +N » montre ceux qui ne tiennent pas sur la ligne. Le badge donne le score du modèle, comme dans le tableau.</span><span lang="en">For each tier, models from other families at a comparable level, given your shown providers and your plans. When there are too few, the closest models fill in (“fallback”), for at least three models per tier. Equivalents are sorted by value for money, fallbacks after them, from closest to farthest: three per tier, every equivalent under “See all … equivalents”. Each model lists every provider offering it; “+N” shows those that do not fit on the line. The badge gives the model’s score, as in the table.</span></p>
+    </div>
+    <div class="rk-tiers" data-draw="tiers" data-source="paliers equivalents"></div>
+  </section>
+
+  <section id="classement">
+    <div class="rk-sechead">
+      <h2 class="rk-h2"><span lang="fr">Classement</span><span lang="en">Ranking</span></h2>
+      <div class="rk-tabs" data-seg-key="tabs" role="group" aria-label="Classer en global ou par fournisseur · Overall or per provider" data-draw="tabs" data-source="ranking"></div>
+      <div class="rk-sortbar" id="tri">
+        <div class="rk-seg" id="rk-tri" data-seg-key="tri" role="group" aria-label="Trier le classement · Sort the ranking">
+          <span class="rk-seg-ind" aria-hidden="true"></span>
+          <button type="button" data-tri="perf" aria-pressed="true">Performance</button>
+          <button type="button" data-tri="qp" aria-pressed="false"><span lang="fr">Qualité-prix</span><span lang="en">Value for money</span></button>
+        </div>
+        <div class="rk-inline"><span lang="fr">Effort</span><span lang="en">Effort</span>
+          <div class="rk-seg rk-seg--sm" id="rk-effort" data-seg-key="effort" role="group" aria-label="Niveau d’effort · Effort level">
+            <span class="rk-seg-ind" aria-hidden="true"></span>
+            <button type="button" data-effort="max" aria-pressed="true">Max</button>
+            <button type="button" data-effort="xhigh" aria-pressed="false">Xhigh</button>
+            <button type="button" data-effort="high" aria-pressed="false">High</button>
+            <button type="button" data-effort="medium" aria-pressed="false">Medium</button>
+            <button type="button" data-effort="low" aria-pressed="false">Low</button>
+            <button type="button" data-effort="minimal" aria-pressed="false">Minimal</button>
+            <button type="button" data-effort="none" aria-pressed="false"><span lang="fr">Sans raisonnement</span><span lang="en">No reasoning</span></button>
+          </div>
+        </div>
+        <label class="rk-inline"><span lang="fr">Niveau minimum</span><span lang="en">Minimum level</span>
+          <div class="rk-seg rk-seg--sm" id="rk-niveau" data-seg-key="niveau" role="group" data-draw="niveau" aria-label="Niveau minimum · Minimum level"></div>
+        </label>
+      </div>
+      <p class="rk-hint"><span lang="fr">Qualité-prix : points d’indice par dollar, sur un prix mixte de 3 tokens d’entrée pour 1 de sortie. Un modèle gratuit compte au prix de sa version payante, qui reflète le coût que son fournisseur lui attribue. Le niveau minimum écarte du classement qualité-prix les modèles sous le palier choisi de la famille de référence (Anthropic ou OpenAI, à choisir au-dessus des équivalents). Effort : le score de chaque modèle à ce niveau de raisonnement ; un modèle qui ne le propose pas prend le niveau supérieur le plus proche, sinon son plus haut. Les benchmarks sans niveau d’effort comptent tels quels.</span><span lang="en">Value for money: index points per dollar, on a blended price of 3 input tokens for 1 output token. A free model counts at the price of its paid version, which reflects the cost its provider assigns to it. The minimum level leaves models below the chosen tier of the reference family (Anthropic or OpenAI, chosen above the equivalents) out of the value ranking. Effort: each model’s score at that reasoning level; a model without it uses the nearest higher level it has, else its highest. Benchmarks without an effort level count as they are.</span></p>
+    </div>
+    <div class="rk-podium" id="podium" data-draw="podium"></div>
+    <div class="rk-tablewrap">
+      <table class="rk-table" id="table-classement" data-source="ranking" data-row-key="id">
+        <thead>
+          <tr>
+            <th class="rk-col-g rk-n" data-source="ranked" data-field="global_rank"><span lang="fr">Rang</span><span lang="en">Rank</span></th>
+            <th class="rk-col-p rk-n" data-source="ranked" data-field="provider_rank" hidden><span lang="fr">Rang</span><span lang="en">Rank</span></th>
+            <th class="rk-col-q rk-n" data-source="ranked" data-field="value_rank" hidden><span lang="fr">Rang</span><span lang="en">Rank</span></th>
+            <th data-field="model"><span lang="fr">Modèle et fournisseurs</span><span lang="en">Model and providers</span></th>
+            <th data-source="ranked" data-field="effective_access"><span lang="fr">Accès</span><span lang="en">Access</span></th>
+            <th class="rk-n" data-source="mesures" data-field="perf">Score</th>
+            <th data-field="price"><span lang="fr">Prix / M tokens</span><span lang="en">Price / M tokens</span></th>
+            <th class="rk-n" data-source="ranked" data-field="value"><span lang="fr">Qualité-prix</span><span lang="en">Value</span></th>
+            <th data-field="facts"><span lang="fr">Repères</span><span lang="en">Notes</span></th>
+          </tr>
+        </thead>
+        <tbody data-draw="rows"></tbody>
+      </table>
+    </div>
+    <div class="rk-legend">
+      <span class="rk-conf rk-conf--Élevée"><i></i><span lang="fr">Confiance élevée : indice Artificial Analysis mesuré</span><span lang="en">High confidence: measured Artificial Analysis index</span></span>
+      <span class="rk-conf rk-conf--Moyenne"><i></i><span lang="fr">Moyenne : indice estimé par AA ou classement de benchmark indépendant</span><span lang="en">Medium: index estimated by AA, or independent benchmark leaderboard</span></span>
+      <span class="rk-conf rk-conf--Faible"><i></i><span lang="fr">Faible : chiffres de l’éditeur seulement, ou aucune mesure</span><span lang="en">Low: vendor figures only, or no measurement</span></span>
+    </div>
+    <p class="rk-hint rk-scorehint"><span lang="fr">Score : notre indice, à l’échelle de l’indice Artificial Analysis v5.0.2 ; sa pastille donne la confiance. Survole ou touche un score pour voir les mesures publiées qui l’ont déterminé et le calcul. Prix en dollars par million de tokens, entrée · sortie ; qualité-prix en points de score par dollar.</span><span lang="en">Score: our index, on the Artificial Analysis Index v5.0.2 scale; its dot gives the confidence. Hover or tap a score to see the published measurements behind it and how it is computed. Prices in dollars per million tokens, input · output; value in score points per dollar.</span></p>
+  </section>
+
+  <section id="indice-aa">
+    <h2 class="rk-h2"><span lang="fr">Les 30 meilleurs scores</span><span lang="en">Top 30 scores</span></h2>
+    <p class="rk-note"><span lang="fr">Le score est l’indice Artificial Analysis v5.0.2 quand AA a mesuré le modèle : il pèse autant le code, le travail de bureau, les sciences et la culture générale, et les épreuves d’agent (terminal, code multi-fichiers, automatisation) en font environ 45 %. Sinon, il vient des autres mesures publiées, converties à la même échelle. Le graphique suit tes réglages, avec une barre par modèle.</span><span lang="en">The score is the Artificial Analysis Index v5.0.2 when AA measured the model: it weighs coding, office work, science and general knowledge equally, and agentic tasks (terminal, multi-file coding, automation) make up about 45% of it. Otherwise it comes from the other published measurements, converted to the same scale. The chart follows your settings, with one bar per model.</span></p>
+    <div class="rk-legend" style="margin: 0 0 var(--cds-gap-md);">
+      <span class="rk-key"><i data-draw="key-free"></i><span lang="fr">Sans frais pour toi</span><span lang="en">No cost to you</span></span>
+      <span class="rk-key"><i data-draw="key-paid"></i><span lang="fr">Payant</span><span lang="en">Paid</span></span>
+    </div>
+    <div class="rk-chart" id="chart-aa" data-draw="aa-chart" data-source="mesures" role="img" aria-label="Les 30 meilleurs scores, en barres horizontales, modèles sans frais et payants en deux couleurs"></div>
+  </section>
+
+  <details class="rk-details" id="methode">
+    <summary><span lang="fr">Méthode et réserves</span><span lang="en">Method and caveats</span></summary>
+    <ul lang="fr">
+      <li>Ordre : d’abord l’indice Artificial Analysis v5.0.2, la version courante. Un modèle sans score v5.0.2 est placé d’après son score v5.0.1, sinon v4.3.2, converti à l’échelle v5.0.2 à partir des modèles notés dans les deux versions. Sans indice AA, il est placé d’après Terminal-Bench ou DeepSWE, convertis de la même façon, et seuls les chiffres d’un éditeur sont plafonnés à la médiane des modèles mesurés par AA. Le résultat est le score affiché ; au survol, chaque mesure publiée, sa valeur convertie, celles qui comptent et le calcul.</li>
+      <li>Pour chaque modèle, le score retenu est le meilleur niveau d’effort mesuré par AA. La v5.0.2 vient de l’API officielle d’Artificial Analysis ; v4.3.2 et v5.0.1, qu’elle ne sert plus, viennent des pages publiques archivées (28 octobre et 24 novembre 2026).</li>
+      <li>Les modèles sans aucune mesure publiée sont regroupés en fin de tableau, dans « Non classé ».</li>
+      <li>OpenRouter : tout son catalogue de modèles texte avec appel d’outils, variantes gratuites comprises. Les variantes « batch » (asynchrones), les modèles qui produisent des images ou du son et les classifieurs de sécurité sont exclus.</li>
+      <li>Prix en dollars par million de tokens, tarif standard, relevés le __DATE_FR__ sur les pages officielles. Un prix publié dans une autre devise reste dans sa devise. « Non relevé » : prix introuvable sur une source officielle.</li>
+      <li>Paliers : la famille de référence est Anthropic (Fable, Opus, Sonnet, Haiku) ou OpenAI (Astra, Sol, Terra, Luna) ; la référence de chaque palier est son modèle le mieux placé, et les paliers sont classés par score. Un palier s’étend jusqu’à mi-chemin des paliers voisins sur l’indice d’ordre. Les modèles de la famille de référence ne sont pas proposés comme équivalents.</li>
+      <li>Qualité-prix : indice d’ordre divisé par le prix mixte (3 parts d’entrée, 1 de sortie). Les modèles sans prix en dollars relevé n’ont pas de rang qualité-prix.</li>
+      <li>« Mes plans » : chaque plan ne couvre que les modèles listés par son éditeur. L’usage d’un abonnement dans une CLI tierce dépend des conditions du fournisseur, indiquées sous chaque plan.</li>
+    </ul>
+    <ul lang="en">
+      <li>Order: first the Artificial Analysis Index v5.0.2, the current version. A model without a v5.0.2 score is placed from its v5.0.1 score, else v4.3.2, converted to the v5.0.2 scale using the models scored in both versions. Without an AA index, it is placed from Terminal-Bench or DeepSWE, converted the same way, and vendor figures alone are capped at the median of AA-measured models. The result is the score shown; hovering it shows each published measurement, its converted value, which ones count and the calculation.</li>
+      <li>For each model, the score kept is AA’s best measured effort level. v5.0.2 comes from the official Artificial Analysis API; v4.3.2 and v5.0.1, which it no longer serves, come from archived public pages (28 October and 24 November 2026).</li>
+      <li>Models without any published measurement are grouped at the end of the table, under “Unranked”.</li>
+      <li>OpenRouter: its whole catalogue of tool-calling text models, free variants included. “Batch” (asynchronous) variants, models that output images or audio, and safety classifiers are excluded.</li>
+      <li>Prices in dollars per million tokens, standard rate, collected on __DATE_EN__ from official pages. A price published in another currency stays in that currency. “Not found”: no official source gives the price.</li>
+      <li>Tiers: the reference family is Anthropic (Fable, Opus, Sonnet, Haiku) or OpenAI (Astra, Sol, Terra, Luna); each tier’s reference is its best-placed model, and tiers are sorted by score. A tier extends halfway to the neighbouring tiers on the ordering index. Models of the reference family are not offered as equivalents.</li>
+      <li>Value for money: ordering index divided by the blended price (3 parts input, 1 part output). Models without a dollar price have no value rank.</li>
+      <li>“My plans”: each plan covers only the models its vendor lists. Using a subscription in a third-party CLI depends on the provider’s terms, shown under each plan.</li>
+    </ul>
+  </details>
+  <p class="rk-hint" id="credits"><span lang="fr">Indices d’intelligence : </span><span lang="en">Intelligence indices: </span><a href="https://artificialanalysis.ai/" target="_blank" rel="noopener noreferrer">Artificial Analysis</a>. <span lang="fr">Benchmarks : Terminal-Bench, SWE-bench, SWE-bench Pro (Scale), DeepSWE (Datacurve). Catalogue : OpenRouter et pages officielles des fournisseurs.</span><span lang="en">Benchmarks: Terminal-Bench, SWE-bench, SWE-bench Pro (Scale), DeepSWE (Datacurve). Catalogue: OpenRouter and the providers’ official pages.</span></p>
+</div>
+
+<script>
+/* Language: per viewer (this browser), French or English; the data carry both
+   (ranking = French, mesures.facts_en / price_en and plans.plan_en / price_en = English). */
+(function () {
+  window.rkState = window.rkState || {};
+  if (window.rkState.lang === 'fr' || window.rkState.lang === 'en') return;
+  var saved = null;
+  try { saved = localStorage.getItem('rk-lang-v1'); } catch (e) { saved = null; }
+  var nav = (typeof navigator !== 'undefined' && navigator && navigator.language) || 'fr';
+  window.rkState.lang = saved === 'fr' || saved === 'en' ? saved : (/^fr\b/i.test(nav) ? 'fr' : 'en');
+})();
+/* Appearance, per viewer (this browser), as in ClaudeBascule: theme (system, light, dark) and accent colour. */
+(function () {
+  var get = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  var t = get('rk-theme-v1'), a = get('rk-accent-v1');
+  window.rkState.theme = ['system', 'light', 'dark'].indexOf(t) >= 0 ? t : (window.rkState.theme || 'system');
+  window.rkState.accent = a || window.rkState.accent || 'coral';
+})();
+window.rkL = function (fr, en) { return window.rkState.lang === 'en' ? en : fr; };
+window.rkI18n = {
+  fr: {
+    'Gratuit': 'Gratuit', 'Payant': 'Payant', 'Inclus dans ton plan': 'Inclus (plan)', 'Quota du plan atteint': 'Quota atteint',
+    'Élevée': 'Élevée', 'Moyenne': 'Moyenne', 'Faible': 'Faible', 'conf': 'Confiance ',
+    'oui': 'oui', 'non': 'non', 'partiel': 'partiel', 'Non relevé': 'Non relevé',
+    'models': ' modèles', 'model': ' modèle', 'show-all': 'Tous', 'show-free': 'Gratuits ou inclus', 'show-none': 'Masqué', 'display': 'Affichage ',
+    'providers-error': 'Les fournisseurs n’ont pas pu être chargés.', 'plans-error': 'Les plans n’ont pas pu être chargés.',
+    'no-plan': 'Pas de plan', 'quota-left': ' — quota restant', 'quota-hit': ' — quota atteint', 'plan': 'Plan ',
+    'cli': 'CLI tierce : ', 'source': 'source', 'no-source': 'source non relevée', 'plans-offered': ' plans proposés',
+    'at': ' chez ', 'none-settings': 'aucun avec ces réglages',
+    'podium-error': 'Le podium n’a pas pu être chargé.', 'podium-qp-empty': 'Aucun modèle avec un prix relevé à ce niveau.', 'podium-empty': 'Aucun modèle classé avec ces réglages.',
+    'in-qp': 'en qualité-prix', 'at-prov': 'chez ', 'in-global': 'au classement global', 'also-at': 'Aussi chez ',
+    'rows-error': 'Le classement n’a pas pu être chargé.', 'rows-empty': 'Aucun modèle avec ces réglages : change les fournisseurs affichés.',
+    'out-qp': 'Hors classement qualité-prix : sans prix en dollars relevé, ou sous le niveau minimum', 'unranked': 'Non classé, pas de mesure publiée',
+    'Rang': 'Rang', 'Rang qualité-prix': 'Rang qualité-prix', 'Modèle': 'Modèle', 'Fournisseur': 'Fournisseur', 'Accès': 'Accès', 'Prix': 'Prix',
+    'Qualité-prix (pts/$)': 'Qualité-prix (pts/$)', 'Confiance': 'Confiance', 'Repères': 'Repères', 'prefix': ' : ',
+    'tiers-error': 'Les équivalents n’ont pas pu être calculés.', 'tier': 'Niveau ', 'tier-after': '', 'reference': '',
+    'tier-empty': 'Aucun modèle avec ces réglages.', 'repli': 'Repli', 'gap': 'Écart ',
+    'chart-error': 'Le graphique n’a pas pu être chargé.', 'chart-empty': 'Aucun modèle classé avec ces réglages.',
+    'free-short': 'Sans frais · ', 'paid-short': 'Payant · ', 'free-at': 'Sans frais chez ', 'paid-at': 'Payant chez ',
+    'chart-label': 'Les 30 meilleurs scores, en barres horizontales, modèles sans frais et payants en deux couleurs',
+    'aucun': 'Aucun', 'st-measure': 'Mesure publiée', 'st-published': 'Valeur', 'st-converted': 'Échelle v5.0.2', 'pct': ' %',
+    'score-foot': 'En grisé : publié mais non retenu dans le score.',
+    'seg-all': 'Tous', 'seg-free': 'Gratuits', 'seg-hidden': 'Masqué', 'q-left': 'Quota restant', 'q-hit': 'Quota atteint',
+    'more-facts': 'Afficher tout', 'pts': ' pts/$',
+    'CLI requise': 'Gratuit avec sa CLI', 'cli-installed': 'Installée', 'cli-free-plan': 'Plan gratuit : ', 'cli-only': 'Ses modèles gratuits ne marchent que dans cette CLI.',
+    'cli-none': 'Sans CLI officielle relevée : ', 'clis-error': 'Les CLI n’ont pas pu être chargées.', 'auto-plan': 'Actif : la CLI est installée', 'cli-count': ' CLI',
+    'tier-k': 'Niveau', 'gap-k': 'Écart', 'val-k': 'Qualité-prix', 'price-k': 'Prix', 'see-all': 'Voir les {n} équivalents',
+    'modal-title': 'Équivalents du niveau {t}', 'modal-sub': '{n} modèles de niveau comparable à {m}, classés par qualité-prix', 'close': 'Fermer'
+  },
+  en: {
+    'Gratuit': 'Free', 'Payant': 'Paid', 'Inclus dans ton plan': 'Included (plan)', 'Quota du plan atteint': 'Quota reached',
+    'Élevée': 'High', 'Moyenne': 'Medium', 'Faible': 'Low', 'conf': 'Confidence: ',
+    'oui': 'yes', 'non': 'no', 'partiel': 'partial', 'Non relevé': 'not found',
+    'models': ' models', 'model': ' model', 'show-all': 'All', 'show-free': 'Free or included', 'show-none': 'Hidden', 'display': 'Display ',
+    'providers-error': 'The providers could not be loaded.', 'plans-error': 'The plans could not be loaded.',
+    'no-plan': 'No plan', 'quota-left': ' — quota left', 'quota-hit': ' — quota reached', 'plan': 'Plan ',
+    'cli': 'Third-party CLI: ', 'source': 'source', 'no-source': 'source not found', 'plans-offered': ' plans offered',
+    'at': ' at ', 'none-settings': 'none with these settings',
+    'podium-error': 'The podium could not be loaded.', 'podium-qp-empty': 'No model with a known price at this level.', 'podium-empty': 'No ranked model with these settings.',
+    'in-qp': 'for value for money', 'at-prov': 'at ', 'in-global': 'overall', 'also-at': 'Also at ',
+    'rows-error': 'The ranking could not be loaded.', 'rows-empty': 'No model with these settings: change the providers shown.',
+    'out-qp': 'Outside the value ranking: no dollar price found, or below the minimum level', 'unranked': 'Unranked: no published measurement',
+    'Rang': 'Rank', 'Rang qualité-prix': 'Value rank', 'Modèle': 'Model', 'Fournisseur': 'Provider', 'Accès': 'Access', 'Prix': 'Price',
+    'Qualité-prix (pts/$)': 'Value (pts/$)', 'Confiance': 'Confidence', 'Repères': 'Notes', 'prefix': ': ',
+    'tiers-error': 'The equivalents could not be computed.', 'tier': '', 'tier-after': ' tier', 'reference': '',
+    'tier-empty': 'No model with these settings.', 'repli': 'Fallback', 'gap': 'Gap ',
+    'chart-error': 'The chart could not be loaded.', 'chart-empty': 'No ranked model with these settings.',
+    'free-short': 'No cost · ', 'paid-short': 'Paid · ', 'free-at': 'No cost at ', 'paid-at': 'Paid at ',
+    'chart-label': 'Top 30 scores, horizontal bars, no-cost and paid models in two colours',
+    'aucun': 'None', 'st-measure': 'Published measurement', 'st-published': 'Value', 'st-converted': 'v5.0.2 scale', 'pct': '%',
+    'score-foot': 'Greyed out: published but not counted in the score.',
+    'seg-all': 'All', 'seg-free': 'Free', 'seg-hidden': 'Hidden', 'q-left': 'Quota left', 'q-hit': 'Quota reached',
+    'more-facts': 'Show all', 'pts': ' pts/$',
+    'CLI requise': 'Free with its CLI', 'cli-installed': 'Installed', 'cli-free-plan': 'Free plan: ', 'cli-only': 'Its free models only work in this CLI.',
+    'cli-none': 'No official CLI found: ', 'clis-error': 'The CLIs could not be loaded.', 'auto-plan': 'Active: the CLI is installed', 'cli-count': ' CLIs',
+    'tier-k': 'Tier', 'gap-k': 'Gap', 'val-k': 'Value', 'price-k': 'Price', 'see-all': 'See all {n} equivalents',
+    'modal-title': '{t} tier equivalents', 'modal-sub': '{n} models at a level comparable to {m}, sorted by value for money', 'close': 'Close'
+  }
+};
+window.rkT = function (k) {
+  var d = window.rkI18n[window.rkState.lang === 'en' ? 'en' : 'fr'];
+  if (Object.prototype.hasOwnProperty.call(d, k)) return d[k];
+  return Object.prototype.hasOwnProperty.call(window.rkI18n.fr, k) ? window.rkI18n.fr[k] : k;
+};
+
+/* Score of a mesures row at an effort level (dash param `effort`, default max): mesures.perf_e, built by
+   tools/compile.py (a model without the level uses the nearest higher one it has, else its highest). */
+window.rkEfforts = ['max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'none'];
+window.rkEffort = function () { var e = String(dash.params().effort || 'max'); return window.rkEfforts.indexOf(e) >= 0 ? e : 'max'; };
+window.rkPerfOf = function (m, eff) {
+  if (!m) return null;
+  var v = m.perf;
+  if (eff && eff !== 'max' && m.perf_e) {
+    try { var pe = typeof m.perf_e === 'string' ? JSON.parse(m.perf_e) : m.perf_e; if (pe && eff in pe) v = pe[eff]; } catch (e) { v = m.perf; }
+  }
+  return v === null || v === undefined || v === '' ? null : Number(v);
+};
+window.rkDetailOf = function (m, eff) {
+  if (!m) return null;
+  if (eff && eff !== 'max' && m.detail_e) {
+    try { var de = typeof m.detail_e === 'string' ? JSON.parse(m.detail_e) : m.detail_e; if (de && de[eff]) return de[eff]; } catch (e) { /* default below */ }
+  }
+  return m.detail || null;
+};
+
+/* Reference family for the tiers (param `ref`): its tier names are the fixed reference the user chose;
+   their order and bands come from the scores. A tier's reference is the family's best model of that name. */
+window.rkFamilies = {
+  anthropic: { label: 'Anthropic', name: 'Claude', tiers: ['Fable', 'Opus', 'Sonnet', 'Haiku'],
+    of: function (model, tier) { return new RegExp('^Claude ' + tier + '\\b').test(model); }, member: function (model) { return /^Claude /.test(model); } },
+  openai: { label: 'OpenAI', name: 'GPT', tiers: ['Astra', 'Sol', 'Terra', 'Luna'],
+    of: function (model, tier) { return new RegExp('^GPT-[0-9.]+ ' + tier + '$').test(model); }, member: function (model) { return /^GPT-/.test(model); } }
+};
+window.rkRef = function () { var r = String(dash.params().ref || 'anthropic'); return window.rkFamilies[r] ? r : 'anthropic'; };
+
+dash.calc('paliers', {
+  inputs: ['ranking', 'mesures'],
+  title: window.rkL('Paliers de référence', 'Reference tiers'),
+  description: window.rkL('Pour chaque palier de la famille de référence choisie (Anthropic : Fable, Opus, Sonnet, Haiku ; OpenAI : Astra, Sol, Terra, Luna), son meilleur modèle et sa bande de niveau sur le score (échelle AA v5.0.2) : jusqu’à mi-chemin des paliers voisins, paliers classés par score.',
+    'For each tier of the chosen reference family (Anthropic: Fable, Opus, Sonnet, Haiku; OpenAI: Astra, Sol, Terra, Luna), its best model and its level band on the score (AA v5.0.2 scale): halfway to the neighbouring tiers, tiers sorted by score.'),
+  fn: (ranking, mesures) => {
+    const perf = {}, eff = window.rkEffort();
+    mesures.forEach((m) => { const v = window.rkPerfOf(m, eff); if (v !== null) perf[m.id] = v; });
+    const fam = window.rkFamilies[window.rkRef()];
+    const refs = fam.tiers.map((nom) => {
+      let best = null;
+      ranking.forEach((r) => {
+        if (!fam.of(r.model, nom) || !(r.id in perf)) return;
+        if (!best || perf[r.id] > perf[best.id] || (perf[r.id] === perf[best.id] && r.model.length < best.model.length)) best = r;
+      });
+      return best ? { palier: nom, id: best.id, model: best.model, perf: perf[best.id] } : null;
+    }).filter(Boolean).sort((a, b) => b.perf - a.perf);
+    const r1 = (x) => Math.round(x * 10) / 10;
+    return refs.map((x, i) => {
+      const haut = refs[i - 1] ? r1((refs[i - 1].perf + x.perf) / 2) : null;
+      const demi = refs[i + 1] ? (x.perf - refs[i + 1].perf) / 2 : (refs[i - 1] ? (refs[i - 1].perf - x.perf) / 2 : 5);
+      return { palier: x.palier, id: x.id, model: x.model, perf: x.perf, bas: r1(x.perf - demi), haut: haut };
+    });
+  }
+});
+
+dash.calc('ranked', {
+  inputs: ['ranking', 'plans', 'mesures', 'paliers'],
+  title: window.rkL('Rangs, accès et qualité-prix selon tes réglages', 'Ranks, access and value for money for your settings'),
+  description: window.rkL('Rang global, rang chez chaque fournisseur, accès effectif (gratuit, inclus dans ton plan, quota atteint, payant), qualité-prix (indice d’ordre par dollar de prix mixte 3:1) et rang qualité-prix au-dessus du niveau minimum choisi, recalculés selon les fournisseurs affichés et tes plans. Un même modèle présent plusieurs fois d’affilée (fournisseurs, prix ou accès différents) partage un rang (ex aequo). Un plan ne rend « Inclus » que les modèles qu’il couvre.',
+    'Overall rank, rank at each provider, effective access (free, included in your plan, plan quota reached, paid), value for money (ordering index per dollar of 3:1 blended price) and value rank above the chosen minimum level, recomputed for the shown providers and your plans. The same model several times in a row (different providers, prices or access) shares one rank (tie). A plan marks as included only the models it covers.'),
+  fn: (ranking, plans, mesures, paliers) => {
+    const p = dash.params();
+    const liste = (v) => String(v || '').split(',').filter(Boolean);
+    const gratuitsSeulement = liste(p.gratuits);
+    const masques = liste(p.masques);
+    const plansActifs = p.plans_actifs !== 'non';
+    const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const cle = (pl) => pl.provider_key + '.' + slug(pl.plan);
+    const couverture = (pl) => {
+      let c = pl.covers;
+      if (typeof c === 'string') { try { c = JSON.parse(c); } catch (e) { c = c.split(/[,|]/).map((x) => x.trim()); } }
+      return c === 'tous' ? ['tous'] : (Array.isArray(c) ? c : []);
+    };
+    const choisis = {}, aucun = {};
+    if (plansActifs) {
+      liste(p.plans).forEach((x) => {
+        const [k, etat] = x.split(':');
+        if (etat === 'none') { aucun[k] = true; return; }
+        const pl = k.indexOf('.') >= 0 ? plans.find((q) => cle(q) === k) : plans.find((q) => q.provider_key === k);
+        if (pl && (etat === 'ok' || etat === 'quota')) choisis[pl.provider_key] = { pl: pl, etat: etat };
+      });
+    }
+    // Installed CLIs: a CLI's free plan counts as active unless another plan (or "no plan") was chosen;
+    // a free model usable only through a CLI (mesures.via_cli) is free only when that CLI is installed.
+    const clisOn = p.clis_actifs !== 'non';
+    const mesClis = liste(p.clis);
+    if (clisOn) plans.forEach((pl) => {
+      if (pl.cli && mesClis.indexOf(pl.cli) >= 0 && !choisis[pl.provider_key] && !aucun[pl.provider_key]) choisis[pl.provider_key] = { pl: pl, etat: 'ok' };
+    });
+    const acces = (r) => {
+      if (r.access === 'Gratuit') {
+        const vc = (mes[r.id] || {}).via_cli;
+        return vc && clisOn && mesClis.indexOf(vc) < 0 ? 'CLI requise' : 'Gratuit';
+      }
+      const ch = choisis[r.provider_key];
+      if (ch) {
+        const c = couverture(ch.pl);
+        if (c.indexOf('tous') >= 0 || c.indexOf(r.id) >= 0) return ch.etat === 'ok' ? 'Inclus dans ton plan' : 'Quota du plan atteint';
+      }
+      return 'Payant';
+    };
+    const mes = {};
+    mesures.forEach((m) => { mes[m.id] = m; });
+    const nombre = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const palier = paliers.find((x) => String(x.palier).toLowerCase() === String(p.niveau || 'aucun'));
+    const seuil = palier ? Number(palier.bas) : null;
+    const eff = window.rkEffort();
+    const perfOf = (r) => window.rkPerfOf(mes[r.id], eff);
+    const classe = (r) => r.order !== null && r.order !== undefined && r.order !== '' && perfOf(r) !== null;
+    const lignes = ranking
+      .filter((r) => masques.indexOf(r.provider_key) < 0)
+      .filter((r) => gratuitsSeulement.indexOf(r.provider_key) < 0 || ['Gratuit', 'Inclus dans ton plan'].indexOf(acces(r)) >= 0)
+      .slice()
+      .sort((a, b) => {
+        if (classe(a) !== classe(b)) return classe(a) ? -1 : 1;
+        if (classe(a)) return (eff === 'max' ? 0 : perfOf(b) - perfOf(a)) || Number(a.order) - Number(b.order);
+        return String(a.model).localeCompare(String(b.model), 'fr') || String(a.provider).localeCompare(String(b.provider), 'fr');
+      });
+    // The same model several times in a row (any provider, price or access): ex aequo, one rank,
+    // and the next model follows without a gap. A reduced offer (much smaller context) ranks on its own.
+    const egal = (r) => String(r.model) + ((mes[r.id] || {}).reduit ? '␟réduit' : '');
+    const parFournisseur = {}, dernierParFournisseur = {};
+    let rang = 0, dernier = null;
+    const out = lignes.map((r) => {
+      const m = mes[r.id] || {};
+      const perf = window.rkPerfOf(m, eff), prix = nombre(m.prix_mixte);
+      const value = perf !== null && prix !== null && prix > 0 ? Math.round(perf / prix * 10) / 10 : null;
+      const e = egal(r);
+      const o = { id: r.id, global_rank: null, provider_rank: null, effective_access: acces(r), value: value, value_rank: null, _perf: perf, _eq: e };
+      if (classe(r)) {
+        if (e !== dernier) rang += 1;
+        dernier = e;
+        if (dernierParFournisseur[r.provider_key] !== e) parFournisseur[r.provider_key] = (parFournisseur[r.provider_key] || 0) + 1;
+        dernierParFournisseur[r.provider_key] = e;
+        o.global_rank = rang;
+        o.provider_rank = parFournisseur[r.provider_key];
+      }
+      return o;
+    });
+    let rangQp = 0, dernierQp = null;
+    out.filter((o) => o.value !== null && o.global_rank !== null && (seuil === null || o._perf >= seuil))
+      .sort((a, b) => b.value - a.value || (a._eq < b._eq ? -1 : a._eq > b._eq ? 1 : 0))
+      .forEach((o) => { if (o._eq !== dernierQp) rangQp += 1; dernierQp = o._eq; o.value_rank = rangQp; });
+    return out.map((o) => ({ id: o.id, global_rank: o.global_rank, provider_rank: o.provider_rank, effective_access: o.effective_access, value: o.value, value_rank: o.value_rank }));
+  }
+});
+
+dash.calc('equivalents', {
+  inputs: ['ranked', 'ranking', 'mesures', 'paliers'],
+  title: window.rkL('Équivalents des paliers de référence', 'Reference tier equivalents'),
+  description: window.rkL('Pour chaque palier de la famille de référence, tous les modèles d’autres familles dont l’indice d’ordre tombe dans la bande du palier, classés par qualité-prix, parmi les lignes visibles avec tes réglages : une entrée par modèle (sa ligne la plus accessible pour toi, et toutes ses lignes visibles, chez tous ses fournisseurs). S’il y en a moins de 3, les plus proches de la référence complètent en « repli », après eux. La page en montre 3 par palier, le reste dans « Voir tout ». Écart : indice du modèle moins indice de la référence du palier.',
+    'For each tier of the reference family, every model from other families whose ordering index falls in the tier band, sorted by value for money, among the rows visible with your settings: one entry per model (its most accessible row for you, and all its visible rows, at every provider). With fewer than 3, the models closest to the reference follow as fallbacks. The page shows 3 per tier, the rest under “See all”. Gap: model index minus the tier reference index.'),
+  fn: (ranked, ranking, mesures, paliers) => {
+    const R = {};
+    ranking.forEach((r) => { R[r.id] = r; });
+    const M = {};
+    mesures.forEach((m) => { M[m.id] = m; });
+    const ordre = { 'Inclus dans ton plan': 0, 'Gratuit': 1, 'CLI requise': 2, 'Payant': 2, 'Quota du plan atteint': 3 };
+    const eff = window.rkEffort();
+    const parModele = {}, lignes = {};
+    ranked.forEach((k) => {
+      const r = R[k.id], m = M[k.id];
+      if (!r || !m || window.rkPerfOf(m, eff) === null || window.rkFamilies[window.rkRef()].member(r.model)) return;
+      (lignes[r.model] = lignes[r.model] || []).push(k.id);
+      const c = { id: k.id, model: r.model, perf: window.rkPerfOf(m, eff), acces: k.effective_access, valeur: k.value === null || k.value === undefined ? null : Number(k.value) };
+      const cur = parModele[r.model];
+      if (!cur || ordre[c.acces] < ordre[cur.acces] || (ordre[c.acces] === ordre[cur.acces] && (c.valeur || 0) > (cur.valeur || 0))) parModele[r.model] = c;
+    });
+    const cands = Object.keys(parModele).map((k) => parModele[k]);
+    const out = [];
+    paliers.forEach((pl) => {
+      const bas = Number(pl.bas), ref = Number(pl.perf);
+      const haut = pl.haut === null || pl.haut === undefined || pl.haut === '' ? Infinity : Number(pl.haut);
+      // In-band models are equivalent by definition: rank them by value for money (no price last, then closest).
+      const val = (c) => (c.valeur === null || c.valeur === undefined ? -1 : c.valeur);
+      const dans = cands.filter((c) => c.perf >= bas && c.perf < haut)
+        .sort((a, b) => val(b) - val(a) || Math.abs(a.perf - ref) - Math.abs(b.perf - ref));
+      const repli = cands.filter((c) => dans.indexOf(c) < 0)
+        .sort((a, b) => Math.abs(a.perf - ref) - Math.abs(b.perf - ref)).slice(0, Math.max(0, 3 - dans.length));
+      dans.map((c) => [c, 'équivalent']).concat(repli.map((c) => [c, 'repli'])).forEach((x, i) => {
+        out.push({ palier: pl.palier, rang: i + 1, id: x[0].id, statut: x[1], ecart: Math.round((x[0].perf - ref) * 10) / 10, valeur: x[0].valeur,
+          lignes: (lignes[x[0].model] || [x[0].id]).join(',') });
+      });
+    });
+    return out;
+  }
+});
+
+dash.calc('resume', {
+  inputs: ['ranking'],
+  title: window.rkL('Taille du catalogue', 'Catalogue size'),
+  description: window.rkL('Nombre de fournisseurs, de lignes (un modèle chez un fournisseur) et de lignes classées dans le catalogue compilé.',
+    'Number of providers, rows (one model at one provider) and ranked rows in the compiled catalogue.'),
+  fn: (ranking) => [{
+    fournisseurs: new Set(ranking.map((r) => r.provider_key)).size,
+    lignes: ranking.length,
+    classes: ranking.filter((r) => r.order !== null && r.order !== undefined && r.order !== '').length
+  }]
+});
+
+(function () {
+  window.rkState = window.rkState || {};
+  if (typeof window.rkState.view !== 'string') window.rkState.view = '';
+
+  /* ---------- Helpers ---------- */
+  window.rkEl = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  window.rkMark = function (e, source, field, id) {
+    e.setAttribute('data-source', source);
+    e.setAttribute('data-field', field);
+    e.setAttribute('data-where', 'id=' + encodeURIComponent(id));
+    return e;
+  };
+  /* Provider colour: hue derived from its key, stable across refreshes. */
+  window.rkHue = function (key) {
+    var h = 0, s = String(key || '');
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return 'hsl(' + ((h * 137) % 360) + ' 62% 50%)';
+  };
+  window.rkChip = function (r) {
+    var c = window.rkEl('span', 'rk-chip');
+    var dot = document.createElement('i');
+    dot.style.background = window.rkHue(r.provider_key);
+    c.appendChild(dot);
+    c.appendChild(document.createTextNode(r.provider));
+    return c;
+  };
+  window.rkSlug = function (s) {
+    return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  };
+  window.rkPlanKey = function (pl) { return pl.provider_key + '.' + window.rkSlug(pl.plan); };
+  window.rkIsFree = function (r) { var a = r._a || r.access; return a === 'Gratuit' || a === 'Inclus dans ton plan'; };
+  window.rkRanked = function (r) { return r._g !== null && r._g !== undefined; };
+  window.rkTag = function (r) {
+    var a = r._a || r.access;
+    var cls = a === 'Gratuit' ? 'rk-tag--free' : a === 'Inclus dans ton plan' ? 'rk-tag--plan' : (a === 'Quota du plan atteint' || a === 'CLI requise') ? 'rk-tag--quota' : 'rk-tag--paid';
+    return window.rkEl('span', 'rk-tag ' + cls, window.rkT(a));
+  };
+  window.rkConf = function (r, long) {
+    var c = window.rkEl('span', 'rk-conf rk-conf--' + r.confidence);
+    c.appendChild(document.createElement('i'));
+    var lab = window.rkT(String(r.confidence));
+    c.appendChild(document.createTextNode(long ? window.rkT('conf') + lab.toLowerCase() : lab));
+    return c;
+  };
+  window.rkFmt = function (v) {
+    if (v === null || v === undefined || v === '') return '—';
+    return Number(v).toLocaleString(window.rkLocale(), { maximumFractionDigits: 1 });
+  };
+  window.rkLocale = function () { return window.rkState.lang === 'en' ? 'en-US' : 'fr-FR'; };
+  window.rkEn = function () { return window.rkState.lang === 'en'; };
+  /* English texts of a ranking row live in mesures (facts_en, price_en). */
+  window.rkMesById = function () {
+    var m = dash.data('mesures'), out = {};
+    if (m.status === 'ok' && Array.isArray(m.data)) m.data.forEach(function (x) { out[x.id] = x; });
+    return out;
+  };
+  window.rkText = function (r, field, mes) {
+    var m = mes && mes[r.id];
+    return window.rkEn() && m && m[field + '_en'] ? m[field + '_en'] : r[field];
+  };
+  /* The score, with its detail on hover, focus or tap: each published measurement, its value on the
+     base scale, which ones count, and the calculation (mesures.detail, built by tools/compile.py). */
+  window.rkScore = function (r) {
+    var wrap = window.rkEl('span', 'rk-scorewrap');
+    if (r._perf === null || r._perf === undefined) { wrap.appendChild(window.rkEl('span', 'rk-score rk-score--none', '—')); return wrap; }
+    var b = window.rkMark(window.rkEl('button', 'rk-score'), 'mesures', 'perf', r.id);
+    b.type = 'button';
+    b.appendChild(window.rkEl('i', 'rk-dot rk-dot--' + r.confidence));
+    b.appendChild(document.createTextNode(window.rkFmt(r._perf)));
+    b.setAttribute('aria-expanded', 'false');
+    var tip = null, L = window.rkEn() ? 'en' : 'fr';
+    function line(cls, cells) {
+      var row = window.rkEl('div', 'rk-st-row' + (cls ? ' ' + cls : ''));
+      cells.forEach(function (c) { row.appendChild(window.rkEl('span', null, c)); });
+      return row;
+    }
+    function build() {
+      var d = {};
+      try { d = (typeof r._detail === 'string' ? JSON.parse(r._detail || '{}') : r._detail) || {}; } catch (e) { d = {}; }
+      tip = window.rkEl('div', 'rk-scoretip');
+      tip.setAttribute('role', 'tooltip');
+      tip.appendChild(window.rkEl('b', null, 'Score ' + window.rkFmt(r._perf)));
+      var cf = window.rkEl('div', 'rk-st-conf');
+      cf.appendChild(window.rkEl('i', 'rk-dot rk-dot--' + r.confidence));
+      cf.appendChild(document.createTextNode(window.rkT('conf') + window.rkT(String(r.confidence)).toLowerCase()));
+      tip.appendChild(cf);
+      if (d.eff) tip.appendChild(window.rkEl('div', 'rk-st-inh', d.eff[L]));
+      if (d.inh) tip.appendChild(window.rkEl('div', 'rk-st-inh', d.inh[L]));
+      if (d.f) tip.appendChild(window.rkEl('div', 'rk-st-f', d.f[L]));
+      var parts = Array.isArray(d.p) ? d.p : [];
+      if (parts.length) {
+        tip.appendChild(line('rk-st-h', [window.rkT('st-measure'), window.rkT('st-published'), window.rkT('st-converted')]));
+        parts.forEach(function (x) {
+          tip.appendChild(line(x.used ? '' : 'rk-st-off', [x.l && x.l[L] ? x.l[L] : '', window.rkFmt(x.v) + (x.u === '%' ? window.rkT('pct') : ''), x.s === null || x.s === undefined ? '—' : window.rkFmt(x.s)]));
+        });
+        if (parts.some(function (x) { return !x.used; })) tip.appendChild(window.rkEl('div', 'rk-st-foot', window.rkT('score-foot')));
+      }
+      tip.hidden = true;
+      wrap.appendChild(tip);
+    }
+    function place() {
+      var rc = b.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      var left = Math.min(Math.max(8, rc.right - w), window.innerWidth - w - 8);
+      var top = rc.bottom + 6;
+      if (top + h > window.innerHeight - 8) top = Math.max(8, rc.top - h - 6);
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
+    }
+    function hide() { if (tip) tip.hidden = true; b.setAttribute('aria-expanded', 'false'); }
+    function show() {
+      if (!tip) build();
+      tip.hidden = false;
+      b.setAttribute('aria-expanded', 'true');
+      place();
+      window.addEventListener('scroll', hide, { capture: true, once: true });
+    }
+    b.addEventListener('mouseenter', show);
+    b.addEventListener('mouseleave', hide);
+    b.addEventListener('focus', show);
+    b.addEventListener('blur', hide);
+    b.addEventListener('click', function () { if (tip && !tip.hidden) hide(); else show(); });
+    b.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(); });
+    wrap.appendChild(b);
+    return wrap;
+  };
+  /* Price shown as [main, condition] in the page's language (mesures.price_parts), the text price as fallback. */
+  window.rkPriceParts = function (m, fallback) {
+    try { var pp = JSON.parse(m.price_parts); var x = pp[window.rkEn() ? 'en' : 'fr']; if (x && x[0]) return x; } catch (e) { /* fallback below */ }
+    return [fallback, ''];
+  };
+  window.rkPriceBox = function (pp) {
+    var box = window.rkEl('span', 'rk-pbox');
+    box.appendChild(window.rkEl('span', 'rk-pmain', pp[0]));
+    if (pp[1]) box.appendChild(window.rkEl('span', 'rk-psub', pp[1]));
+    return box;
+  };
+  /* Providers on one line: as many chips as fit, then "+N" with the others listed on hover, focus or tap. */
+  window.rkProvLine = function (rows, cls) {
+    var line = window.rkEl('div', 'rk-provline' + (cls ? ' ' + cls : ''));
+    var wrap = window.rkEl('span', 'rk-provs');
+    rows.forEach(function (r) { wrap.appendChild(window.rkChip(r)); });
+    line.appendChild(wrap);
+    if (rows.length > 1) {
+      var more = window.rkEl('button', 'rk-more');
+      more.type = 'button';
+      more.hidden = true;
+      var tip = window.rkEl('span', 'rk-provtip');
+      tip.hidden = true;
+      tip.setAttribute('role', 'tooltip');
+      var show = function (on) { tip.hidden = !on || !tip.childNodes.length; more.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+      more.addEventListener('mouseenter', function () { show(true); });
+      more.addEventListener('mouseleave', function () { show(false); });
+      more.addEventListener('focus', function () { show(true); });
+      more.addEventListener('blur', function () { show(false); });
+      more.addEventListener('click', function () { show(tip.hidden); });
+      wrap.appendChild(more);
+      line.appendChild(tip);
+    }
+    return line;
+  };
+  window.rkFitProvs = function (root) {
+    var GAP = 4;
+    var lines = Array.prototype.slice.call(root.querySelectorAll('.rk-provline')).filter(function (l) { return l.querySelector('.rk-more'); });
+    var m = lines.map(function (l) {
+      var wrap = l.querySelector('.rk-provs'), more = l.querySelector('.rk-more'), chips = Array.prototype.slice.call(wrap.querySelectorAll('.rk-chip'));
+      chips.forEach(function (c) { c.hidden = false; });
+      more.hidden = false;
+      more.textContent = '+' + (chips.length - 1);
+      return { l: l, wrap: wrap, more: more, tip: l.querySelector('.rk-provtip'), chips: chips, w: chips.map(function (c) { return c.offsetWidth; }), avail: l.clientWidth, mw: more.offsetWidth };
+    });
+    m.forEach(function (x) {
+      var n = x.chips.length, total = 0, shown = 0;
+      var all = x.w.reduce(function (a, b) { return a + b; }, 0) + GAP * (n - 1);
+      if (x.avail > 0 && all <= x.avail) shown = n;
+      else for (var i = 0; i < n; i++) {
+        var need = total + (i ? GAP : 0) + x.w[i] + GAP + x.mw;
+        if (i === 0 || need <= x.avail) { total += (i ? GAP : 0) + x.w[i]; shown = i + 1; } else break;
+      }
+      x.chips.forEach(function (c, i) { c.hidden = i >= shown; });
+      var rest = x.chips.slice(shown);
+      x.more.hidden = !rest.length;
+      x.more.textContent = '+' + rest.length;
+      x.more.setAttribute('aria-label', window.rkT('also-at') + rest.map(function (c) { return c.textContent; }).join(', '));
+      x.tip.replaceChildren();
+      rest.forEach(function (c) { var k = c.cloneNode(true); k.hidden = false; x.tip.appendChild(k); });
+    });
+  };
+  /* data-source/data-field marks of a text that comes from mesures in English. */
+  window.rkMarkText = function (e, field, id) {
+    return window.rkEn() ? window.rkMark(e, 'mesures', field + '_en', id) : window.rkMark(e, 'ranking', field, id);
+  };
+  window.rkColors = function () { return { free: dash.colors[1] || dash.colors[0], paid: dash.colors[0] }; };
+  /* Providers present in the data, largest first. */
+  window.rkProviders = function () {
+    var d = dash.data('ranking');
+    if (d.status !== 'ok') return null;
+    var m = {};
+    d.data.forEach(function (r) {
+      if (!m[r.provider_key]) m[r.provider_key] = { key: r.provider_key, name: r.provider, n: 0 };
+      m[r.provider_key].n += 1;
+    });
+    return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name, 'fr'); });
+  };
+  window.rkView = function () {
+    var d = dash.data('ranking');
+    var c = dash.data('ranked');
+    if (d.status !== 'ok') return { status: d.status, rows: [] };
+    if (c.status !== 'ok' || !Array.isArray(c.data)) return { status: c.status === 'error' ? 'error' : 'loading', rows: [] };
+    var byId = {}, mes = window.rkMesById();
+    d.data.forEach(function (r) { byId[r.id] = r; });
+    var rows = c.data.map(function (k) {
+      var r = byId[k.id];
+      if (!r) return null;
+      var o = Object.assign({}, r);
+      o._g = k.global_rank;
+      o._p = k.provider_rank;
+      o._a = k.effective_access;
+      o._v = k.value;
+      o._q = k.value_rank;
+      var eff = window.rkEffort();
+      o._perf = window.rkPerfOf(mes[k.id], eff);
+      o._detail = window.rkDetailOf(mes[k.id], eff);
+      o._pp = window.rkPriceParts(mes[k.id], r.price);
+      o._red = mes[k.id] ? !!mes[k.id].reduit : false;
+      o._priceFr = r.price;
+      o.price = window.rkText(r, 'price', mes);
+      o.facts = window.rkText(r, 'facts', mes);
+      return o;
+    }).filter(Boolean);
+    return { status: 'ok', rows: rows };
+  };
+  window.rkInView = function (r) { return !window.rkState.view || r.provider_key === window.rkState.view; };
+
+  /* Every setting goes through here: always send every value,
+     so one setting never wipes another. */
+  window.rkSet = function (partial) {
+    var p = dash.params();
+    var next = {
+      gratuits: String(p.gratuits || ''),
+      masques: String(p.masques || ''),
+      plans: String(p.plans || ''),
+      plans_actifs: p.plans_actifs === 'non' ? 'non' : 'oui',
+      tri: p.tri === 'qp' ? 'qp' : 'perf',
+      ref: window.rkRef(),
+      niveau: window.rkNiveau(),
+      effort: window.rkEffort(),
+      clis: String(p.clis || ''),
+      clis_actifs: p.clis_actifs === 'non' ? 'non' : 'oui'
+    };
+    Object.keys(partial).forEach(function (k) { next[k] = partial[k]; });
+    dash.setParams(next);
+  };
+  window.rkRedraw = function () {
+    ['tabs', 'rows', 'podium', 'aa-chart', 'lead-all', 'lead-free', 'tiers'].forEach(function (n) { dash.draw(n); });
+  };
+  /* Segmented control with a sliding pill (ClaudeBascule's tabs and segmented controls). The pill goes under the
+     button marked aria-pressed="true"; its last place is kept per control (data-seg-key), so a control that a
+     drawing rebuilds still slides from where it was. Static controls carry their .rk-seg-ind in the HTML. */
+  window.rkState.segPos = window.rkState.segPos || {};
+  window.rkSeg = function (box, tries) {
+    if (!box) return;
+    var key = box.getAttribute('data-seg-key');
+    var ind = null;
+    for (var i = 0; i < box.children.length; i++) if (box.children[i].classList.contains('rk-seg-ind')) ind = box.children[i];
+    if (!ind) return;
+    var cur = null;
+    for (var j = 0; j < box.children.length; j++) if (box.children[j].getAttribute('aria-pressed') === 'true') cur = box.children[j];
+    if (!cur) { ind.style.opacity = '0'; if (key) delete window.rkState.segPos[key]; return; }
+    if (!cur.offsetWidth) { if ((tries || 0) < 30) requestAnimationFrame(function () { window.rkSeg(box, (tries || 0) + 1); }); return; }
+    var to = { x: cur.offsetLeft, y: cur.offsetTop, w: cur.offsetWidth, h: cur.offsetHeight };
+    var from = key ? window.rkState.segPos[key] : null;
+    var put = function (q) { ind.style.width = q.w + 'px'; ind.style.height = q.h + 'px'; ind.style.transform = 'translate(' + q.x + 'px, ' + q.y + 'px)'; };
+    if (key) window.rkState.segPos[key] = to;
+    box.classList.add('rk-still');
+    if (from && (from.x !== to.x || from.y !== to.y || from.w !== to.w || from.h !== to.h)) {
+      put(from);
+      ind.style.opacity = '1';
+      void ind.offsetWidth;
+      box.classList.remove('rk-still');
+      put(to);
+    } else {
+      put(to);
+      ind.style.opacity = '1';
+      requestAnimationFrame(function () { box.classList.remove('rk-still'); });
+    }
+  };
+  /* A new indicator for a control a drawing builds. */
+  window.rkSegInd = function (box) {
+    var ind = window.rkEl('span', 'rk-seg-ind');
+    ind.setAttribute('aria-hidden', 'true');
+    box.insertBefore(ind, box.firstChild);
+    return box;
+  };
+  window.rkSegAll = function () { document.querySelectorAll('.rk-seg, .rk-tabs').forEach(function (b) { window.rkSeg(b); }); };
+  var resizeT = null;
+  window.addEventListener('resize', function () {
+    window.rkSegAll();
+    clearTimeout(resizeT);
+    resizeT = setTimeout(function () { dash.draw('tiers'); }, 150);   // refit the one-line provider lists
+  });
+  document.querySelectorAll('.rk-fold').forEach(function (d) { d.addEventListener('toggle', function () { window.rkSegAll(); }); });
+  document.querySelectorAll('[data-fold]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('#' + b.getAttribute('data-fold')).forEach(function (d) { d.open = false; });
+      var g = b.closest('.rk-group');
+      if (g && g.getBoundingClientRect().top < 0) g.scrollIntoView({ block: 'start' });
+    });
+  });
+
+  /* Appearance: theme and accent on the page root (class and style), mirrored on <html> by the standalone runtime. */
+  var ACCENTS = { coral: ['#e0532d', '#ff8a65'], amber: ['#c27a0a', '#f2b44f'], rose: ['#d83c79', '#ff7fae'], violet: ['#7055f0', '#a594ff'],
+    blue: ['#3f63f0', '#86a0ff'], teal: ['#0d8c9c', '#43c8d6'], emerald: ['#11905e', '#4fcf93'], graphite: ['#1d1d1f', '#ededeb'] };
+  function applyAppearance() {
+    var t = window.rkState.theme, c = ACCENTS[window.rkState.accent] || ACCENTS.coral;
+    document.querySelectorAll('.rk').forEach(function (el) {
+      el.classList.toggle('rk--light', t === 'light');
+      el.classList.toggle('rk--dark', t === 'dark');
+      el.style.setProperty('--rk-acc-l', c[0]);
+      el.style.setProperty('--rk-acc-d', c[1]);
+    });
+    document.querySelectorAll('#rk-theme [data-theme-v]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-theme-v') === t ? 'true' : 'false'); });
+    document.querySelectorAll('#rk-accents [data-accent]').forEach(function (b) { b.setAttribute('aria-checked', b.getAttribute('data-accent') === window.rkState.accent ? 'true' : 'false'); });
+    document.querySelectorAll('#rk-theme').forEach(function (b) { window.rkSeg(b); });
+  }
+  applyAppearance();
+  var store = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* this browser keeps no setting */ } };
+  document.querySelectorAll('#rk-theme [data-theme-v]').forEach(function (b) {
+    b.addEventListener('click', function () { window.rkState.theme = b.getAttribute('data-theme-v'); store('rk-theme-v1', window.rkState.theme); applyAppearance(); });
+  });
+  document.querySelectorAll('#rk-accents [data-accent]').forEach(function (b) {
+    b.addEventListener('click', function () { window.rkState.accent = b.getAttribute('data-accent'); store('rk-accent-v1', window.rkState.accent); applyAppearance(); });
+  });
+  /* Settings popover: opens under the gear, closes on a click elsewhere or Escape. */
+  function setOpen(on) {
+    document.querySelectorAll('#rk-set-pop').forEach(function (p) { p.hidden = !on; });
+    document.querySelectorAll('#rk-set-btn').forEach(function (b) { b.setAttribute('aria-expanded', on ? 'true' : 'false'); });
+    if (on) window.rkSegAll();
+  }
+  document.querySelectorAll('#rk-set-btn').forEach(function (b) {
+    b.addEventListener('click', function () { setOpen(b.getAttribute('aria-expanded') !== 'true'); });
+  });
+  document.addEventListener('click', function (e) { if (!(e.target && e.target.closest && e.target.closest('.rk-set'))) setOpen(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setOpen(false); });
+
+  /* Language switch: the root class shows one version of the static texts; drawings are redrawn. */
+  function applyLang() {
+    var en = window.rkEn();
+    document.querySelectorAll('.rk').forEach(function (el) { el.classList.toggle('rk--en', en); });
+    document.querySelectorAll('#rk-lang [data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-lang') === window.rkState.lang ? 'true' : 'false'); });
+    document.querySelectorAll('#chart-aa').forEach(function (el) { el.setAttribute('aria-label', window.rkT('chart-label')); });
+    window.rkSegAll();
+  }
+  applyLang();
+  document.querySelectorAll('#rk-lang [data-lang]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var lang = b.getAttribute('data-lang') === 'en' ? 'en' : 'fr';
+      if (lang === window.rkState.lang) return;
+      window.rkState.lang = lang;
+      try { localStorage.setItem('rk-lang-v1', lang); } catch (e) { /* this browser keeps no setting */ }
+      applyLang();
+      window.rkRedraw();
+      ['provider-filters', 'plan-list', 'cli-list', 'niveau', 'ref', 'ref-name', 'n-fournisseurs', 'n-lignes', 'n-classes'].forEach(function (n) { dash.draw(n); });
+    });
+  });
+  window.rkQp = function () { return dash.params().tri === 'qp'; };
+  /* Minimum level: 'aucun' or a tier of the reference family (lower-case); default its lowest tier. */
+  window.rkNiveau = function () {
+    var p = dash.params(), fam = window.rkFamilies[window.rkRef()];
+    var ok = ['aucun'].concat(fam.tiers.map(function (t) { return t.toLowerCase(); }));
+    if (ok.indexOf(String(p.niveau)) >= 0) return String(p.niveau);
+    var pal = dash.data('paliers');
+    var low = pal.status === 'ok' && pal.data && pal.data.length ? pal.data[pal.data.length - 1].palier : fam.tiers[fam.tiers.length - 1];
+    return String(low).toLowerCase();
+  };
+  function applyView() {
+    var v = window.rkState.view, qp = window.rkQp();
+    document.querySelectorAll('.rk-col-g').forEach(function (th) { th.hidden = !!v || qp; });
+    document.querySelectorAll('.rk-col-p').forEach(function (th) { th.hidden = !v || qp; });
+    document.querySelectorAll('.rk-col-q').forEach(function (th) { th.hidden = !qp; });
+    document.querySelectorAll('#tri [data-tri]').forEach(function (b) { b.setAttribute('aria-pressed', (b.getAttribute('data-tri') === 'qp') === qp ? 'true' : 'false'); });
+    var provs = window.rkProviders() || [], l = accessLists();
+    var all = !l.g.length && !l.m.length ? 'tous'
+      : (provs.length && !l.m.length && provs.every(function (x) { return l.g.indexOf(x.key) >= 0; }) ? 'gratuits' : null);
+    document.querySelectorAll('#filtre-acces [data-all]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-all') === all ? 'true' : 'false'); });
+    var eff = window.rkEffort();
+    document.querySelectorAll('#rk-effort [data-effort]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-effort') === eff ? 'true' : 'false'); });
+    document.querySelectorAll('#rk-tri, #rk-all, #rk-effort').forEach(function (b) { window.rkSeg(b); });
+  }
+  applyView();
+  dash.onData(applyView);
+  document.querySelectorAll('#tri [data-tri]').forEach(function (b) {
+    b.addEventListener('click', function () { window.rkSet({ tri: b.getAttribute('data-tri') }); });
+  });
+  document.querySelectorAll('#rk-effort [data-effort]').forEach(function (b) {
+    b.addEventListener('click', function () { window.rkSet({ effort: b.getAttribute('data-effort') }); });
+  });
+  /* Minimum level for value for money: pills, active only in the value sort. */
+  dash.draw('niveau', function (el) {
+    var p = dash.params(), qp = window.rkQp();
+    var cur = window.rkNiveau();
+    var pal = dash.data('paliers'), fam = window.rkFamilies[window.rkRef()];
+    var tiers = pal.status === 'ok' && Array.isArray(pal.data) && pal.data.length ? pal.data.map(function (x) { return x.palier; }) : fam.tiers.slice();
+    el.replaceChildren();
+    window.rkSegInd(el);
+    el.classList.toggle('rk-seg--off', !qp);
+    [['aucun', window.rkT('aucun')]].concat(tiers.slice().reverse().map(function (t) { return [t.toLowerCase(), t]; })).forEach(function (o) {
+      var b = window.rkEl('button', null, o[1]);
+      b.type = 'button';
+      b.disabled = !qp;
+      b.setAttribute('aria-pressed', cur === o[0] ? 'true' : 'false');
+      b.addEventListener('click', function () { if (cur !== o[0]) window.rkSet({ niveau: o[0] }); });
+      el.appendChild(b);
+    });
+    window.rkSeg(el);
+  });
+
+  /* Reference family (Anthropic / OpenAI): changes the tiers, their equivalents and the minimum level. */
+  dash.draw('ref', function (el) {
+    var cur = window.rkRef();
+    el.replaceChildren();
+    window.rkSegInd(el);
+    Object.keys(window.rkFamilies).forEach(function (k) {
+      var b = window.rkEl('button', null, window.rkFamilies[k].label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', cur === k ? 'true' : 'false');
+      b.addEventListener('click', function () { if (cur !== k) window.rkSet({ ref: k, niveau: '' }); });
+      el.appendChild(b);
+    });
+    window.rkSeg(el);
+  });
+  dash.draw('ref-name', function (el) { el.textContent = window.rkFamilies[window.rkRef()].name; });
+
+  /* ---------- Tabs: global or one provider ---------- */
+  dash.draw('tabs', function (el) {
+    var provs = window.rkProviders();
+    el.replaceChildren();
+    window.rkSegInd(el);
+    function tab(key, label) {
+      var b = window.rkEl('button', null, label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', window.rkState.view === key ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        window.rkState.view = key;
+        applyView();
+        window.rkRedraw();
+      });
+      el.appendChild(b);
+    }
+    tab('', 'Global');
+    if (!provs) { window.rkSeg(el); return; }
+    if (window.rkState.view && !provs.some(function (x) { return x.key === window.rkState.view; })) { window.rkState.view = ''; applyView(); }
+    provs.forEach(function (x) { tab(x.key, x.name); });
+    window.rkSeg(el);
+  });
+
+  /* ---------- Shown providers: one row each, a three-way pill (all, free or included, hidden) ---------- */
+  function accessLists() {
+    var p = dash.params();
+    return { g: String(p.gratuits || '').split(',').filter(Boolean), m: String(p.masques || '').split(',').filter(Boolean) };
+  }
+  function setAccess(pk, mode) {
+    var l = accessLists();
+    var g = l.g.filter(function (k) { return k !== pk; }), m = l.m.filter(function (k) { return k !== pk; });
+    if (mode === 'gratuits') g.push(pk);
+    if (mode === 'masque') m.push(pk);
+    window.rkSet({ gratuits: g.join(','), masques: m.join(',') });
+  }
+  dash.draw('provider-filters', function (el) {
+    var provs = window.rkProviders();
+    el.replaceChildren();
+    if (!provs) { el.appendChild(window.rkEl('p', 'rk-hint', dash.data('ranking').status === 'error' ? window.rkT('providers-error') : '—')); return; }
+    var l = accessLists();
+    provs.forEach(function (x) {
+      var row = window.rkEl('div', 'rk-prov');
+      var name = window.rkEl('span', 'rk-prov-name');
+      name.appendChild(window.rkChip({ provider_key: x.key, provider: x.name }));
+      name.appendChild(window.rkEl('small', null, x.n.toLocaleString(window.rkLocale()) + window.rkT(x.n > 1 ? 'models' : 'model')));
+      row.appendChild(name);
+      var mode = l.m.indexOf(x.key) >= 0 ? 'masque' : (l.g.indexOf(x.key) >= 0 ? 'gratuits' : 'tous');
+      var seg = window.rkSegInd(window.rkEl('div', 'rk-seg rk-seg--sm'));
+      seg.setAttribute('data-seg-key', 'pv-' + x.key);
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', window.rkT('display') + x.name);
+      [['tous', 'seg-all'], ['gratuits', 'seg-free'], ['masque', 'seg-hidden']].forEach(function (o) {
+        var b = window.rkEl('button', null, window.rkT(o[1]));
+        b.type = 'button';
+        b.setAttribute('aria-pressed', mode === o[0] ? 'true' : 'false');
+        b.addEventListener('click', function () { if (mode !== o[0]) setAccess(x.key, o[0]); });
+        seg.appendChild(b);
+      });
+      row.appendChild(seg);
+      el.appendChild(row);
+      window.rkSeg(seg);
+    });
+  });
+  document.querySelectorAll('#filtre-acces [data-all]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var provs = window.rkProviders() || [];
+      var free = b.getAttribute('data-all') === 'gratuits';
+      window.rkSet({ gratuits: free ? provs.map(function (x) { return x.key; }).join(',') : '', masques: '' });
+    });
+  });
+
+  /* ---------- My plans (persisted) ---------- */
+  var planToggles = document.querySelectorAll('#rk-plans-on');
+  var planGroups = document.querySelectorAll('#mes-plans');
+  var LOCAL_KEY = 'rk-mes-plans-v1';
+  var accountDoc = null;
+  function showSaved(which) {
+    ['rk-saved-account', 'rk-saved-local', 'rk-saved-fail'].forEach(function (id) {
+      document.querySelectorAll('#' + id).forEach(function (el) { el.hidden = id !== which; });
+    });
+  }
+  function applyToggle(on) {
+    planToggles.forEach(function (t) { t.checked = on; });
+    planGroups.forEach(function (g) { g.classList.toggle('rk-group--off', !on); });
+  }
+  function readLocal() {
+    try { var raw = localStorage.getItem(LOCAL_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function writeLocal(state) {
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
+  }
+  function currentPlans() {
+    var p = dash.params();
+    return { plans: String(p.plans || ''), plans_actifs: p.plans_actifs === 'non' ? 'non' : 'oui' };
+  }
+  /* Saves {plans, plans_actifs}: page settings, this browser, and the account when signed in. */
+  function persistPlans(state) {
+    applyToggle(state.plans_actifs !== 'non');
+    window.rkSet(state);
+    var local = writeLocal(state);
+    if (accountDoc) {
+      accountDoc.set({ plans: state.plans, plans_actifs: state.plans_actifs }).then(function () {
+        showSaved('rk-saved-account');
+      }).catch(function () {
+        showSaved(local ? 'rk-saved-local' : 'rk-saved-fail');
+      });
+    } else {
+      showSaved(local ? 'rk-saved-local' : 'rk-saved-fail');
+    }
+  }
+  planToggles.forEach(function (t) {
+    t.addEventListener('change', function () {
+      var s = currentPlans();
+      s.plans_actifs = t.checked ? 'oui' : 'non';
+      persistPlans(s);
+    });
+  });
+
+  /* A setting saved before plan keys existed holds the bare provider key
+     ("anthropic:ok"): it applies to that provider's first plan. */
+  function chosenPlans(plans) {
+    var p = dash.params();
+    var out = {};
+    String(p.plans || '').split(',').filter(Boolean).forEach(function (x) {
+      var parts = x.split(':');
+      var k = parts[0], etat = parts[1];
+      var pl = k.indexOf('.') >= 0
+        ? plans.find(function (q) { return window.rkPlanKey(q) === k; })
+        : plans.find(function (q) { return q.provider_key === k; });
+      if (pl && (etat === 'ok' || etat === 'quota')) out[pl.provider_key] = { pl: pl, etat: etat };
+    });
+    // A CLI marked as installed activates its free plan, unless another plan or "no plan" was chosen.
+    var none = {};
+    String(p.plans || '').split(',').filter(Boolean).forEach(function (x) { var q = x.split(':'); if (q[1] === 'none') none[q[0]] = true; });
+    if (p.clis_actifs !== 'non') {
+      var mine = String(p.clis || '').split(',').filter(Boolean);
+      plans.forEach(function (pl) {
+        if (pl.cli && mine.indexOf(pl.cli) >= 0 && !out[pl.provider_key] && !none[pl.provider_key]) out[pl.provider_key] = { pl: pl, etat: 'ok', auto: true };
+      });
+    }
+    return out;
+  }
+  /* One provider's plan changes; the others keep theirs (written in the current key format). */
+  function setPlan(plans, pk, key, etat) {
+    var chosen = chosenPlans(plans);
+    var list = [];
+    Object.keys(chosen).forEach(function (k) { if (k !== pk && !chosen[k].auto) list.push(window.rkPlanKey(chosen[k].pl) + ':' + chosen[k].etat); });
+    String(dash.params().plans || '').split(',').forEach(function (x) { var q = x.split(':'); if (q[1] === 'none' && q[0] !== pk) list.push(x); });
+    // "No plan" is kept explicitly when a CLI would otherwise activate a free plan for this provider.
+    list.push(key ? key + ':' + etat : pk + ':none');
+    var s = currentPlans();
+    s.plans = list.join(',');
+    persistPlans(s);
+  }
+  function closeDropdowns() {
+    document.querySelectorAll('.rk-dd-list').forEach(function (l) { l.hidden = true; });
+    document.querySelectorAll('.rk-dd-btn').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+  }
+  document.addEventListener('click', function (e) { if (!(e.target && e.target.closest && e.target.closest('.rk-dd'))) closeDropdowns(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDropdowns(); });
+
+  dash.draw('plan-list', function (el) {
+    var d = dash.data('plans');
+    el.replaceChildren();
+    if (d.status !== 'ok') { el.appendChild(window.rkEl('p', 'rk-hint', d.status === 'error' ? window.rkT('plans-error') : '—')); return; }
+    var on = dash.params().plans_actifs !== 'non';
+    applyToggle(on);
+    var chosen = chosenPlans(d.data);
+    var names = {};
+    var r = dash.data('ranking');
+    if (r.status === 'ok') r.data.forEach(function (x) { names[x.provider_key] = x.provider; });
+    var byProv = {}, order = [];
+    d.data.forEach(function (pl) {
+      if (!byProv[pl.provider_key]) { byProv[pl.provider_key] = []; order.push(pl.provider_key); }
+      byProv[pl.provider_key].push(pl);
+    });
+    order.sort(function (a, b) { return String(names[a] || a).localeCompare(String(names[b] || b), 'fr'); });
+    var en = window.rkEn();
+    var label = function (pl) { return en && pl.plan_en ? pl.plan_en : pl.plan; };
+    var price = function (pl) { return en && pl.price_en ? pl.price_en : pl.price; };
+    order.forEach(function (pk) {
+      var plans = byProv[pk], ch = chosen[pk];
+      var box = window.rkEl('div', 'rk-plan' + (ch ? ' rk-plan--on' : ''));
+      box.appendChild(window.rkChip({ provider_key: pk, provider: names[pk] || pk }));
+      /* Plan picker: a button and its list (ClaudeBascule's select), no native dropdown. */
+      var dd = window.rkEl('div', 'rk-dd');
+      var btn = window.rkEl('button', 'rk-dd-btn');
+      btn.type = 'button';
+      btn.disabled = !on;
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.setAttribute('aria-label', window.rkT('plan') + (names[pk] || pk));
+      var sv = window.rkEl('span', 'rk-dd-v');
+      sv.appendChild(window.rkEl('span', null, ch ? label(ch.pl) : window.rkT('no-plan')));
+      sv.appendChild(window.rkEl('small', null, ch ? price(ch.pl) : plans.length + window.rkT('plans-offered')));
+      btn.appendChild(sv);
+      btn.appendChild(window.rkEl('span', 'rk-dd-chev'));
+      var list = window.rkEl('div', 'rk-dd-list');
+      list.setAttribute('role', 'listbox');
+      list.hidden = true;
+      function opt(text, sub, selected, fn) {
+        var o = window.rkEl('button', 'rk-dd-opt' + (selected ? ' rk-sel' : ''));
+        o.type = 'button';
+        o.setAttribute('role', 'option');
+        o.setAttribute('aria-selected', selected ? 'true' : 'false');
+        o.appendChild(window.rkEl('span', null, text));
+        if (sub) o.appendChild(window.rkEl('small', null, sub));
+        o.addEventListener('click', function () { closeDropdowns(); fn(); });
+        list.appendChild(o);
+      }
+      opt(window.rkT('no-plan'), '', !ch, function () { if (ch) setPlan(d.data, pk, null); });
+      plans.forEach(function (pl) {
+        var k = window.rkPlanKey(pl);
+        opt(label(pl), price(pl), !!ch && window.rkPlanKey(ch.pl) === k, function () { setPlan(d.data, pk, k, ch ? ch.etat : 'ok'); });
+      });
+      btn.addEventListener('click', function () {
+        var open = list.hidden;
+        closeDropdowns();
+        list.hidden = !open;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      dd.appendChild(btn);
+      dd.appendChild(list);
+      box.appendChild(dd);
+      if (ch && ch.auto) box.appendChild(window.rkEl('div', 'rk-plan-meta rk-plan-auto', window.rkT('auto-plan')));
+      if (ch) {
+        var seg = window.rkSegInd(window.rkEl('div', 'rk-seg rk-seg--sm'));
+        seg.setAttribute('data-seg-key', 'q-' + pk);
+        seg.setAttribute('role', 'group');
+        [['ok', 'q-left'], ['quota', 'q-hit']].forEach(function (o) {
+          var b = window.rkEl('button', null, window.rkT(o[1]));
+          b.type = 'button';
+          b.disabled = !on;
+          b.setAttribute('aria-pressed', ch.etat === o[0] ? 'true' : 'false');
+          b.addEventListener('click', function () { if (ch.etat !== o[0]) setPlan(d.data, pk, window.rkPlanKey(ch.pl), o[0]); });
+          seg.appendChild(b);
+        });
+        box.appendChild(seg);
+      }
+      var shown = ch ? ch.pl : (plans.length === 1 ? plans[0] : null);
+      if (shown) {
+        var meta = window.rkEl('div', 'rk-plan-meta');
+        meta.appendChild(document.createTextNode(window.rkT('cli') + window.rkT(String(shown.cli_ok || 'Non relevé')) + ' · '));
+        var src = String(shown.source || '');
+        if (/^https?:\/\//.test(src)) {
+          var a = window.rkEl('a', null, window.rkT('source'));
+          a.href = src; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          meta.appendChild(a);
+        } else {
+          meta.appendChild(document.createTextNode(window.rkT('no-source')));
+        }
+        box.appendChild(meta);
+      }
+      el.appendChild(box);
+      box.querySelectorAll('.rk-seg').forEach(function (b) { window.rkSeg(b); });
+    });
+  });
+
+  /* ---------- My CLIs (persisted like the plans) ---------- */
+  var cliToggles = document.querySelectorAll('#rk-cli-on');
+  var cliGroups = document.querySelectorAll('#mes-cli');
+  var CLI_KEY = 'rk-mes-cli-v1';
+  var accountCliDoc = null;
+  function applyCliToggle(on) {
+    cliToggles.forEach(function (t) { t.checked = on; });
+    cliGroups.forEach(function (g) { g.classList.toggle('rk-group--off', !on); });
+  }
+  function showCliSaved(which) {
+    ['rk-cli-saved-account', 'rk-cli-saved-local', 'rk-cli-saved-fail'].forEach(function (id) {
+      document.querySelectorAll('#' + id).forEach(function (el) { el.hidden = id !== which; });
+    });
+  }
+  function readCliLocal() { try { var raw = localStorage.getItem(CLI_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+  function writeCliLocal(state) { try { localStorage.setItem(CLI_KEY, JSON.stringify(state)); return true; } catch (e) { return false; } }
+  function currentClis() {
+    var p = dash.params();
+    return { clis: String(p.clis || ''), clis_actifs: p.clis_actifs === 'non' ? 'non' : 'oui' };
+  }
+  function persistClis(state) {
+    applyCliToggle(state.clis_actifs !== 'non');
+    window.rkSet(state);
+    var local = writeCliLocal(state);
+    if (accountCliDoc) {
+      accountCliDoc.set({ clis: state.clis, clis_actifs: state.clis_actifs }).then(function () { showCliSaved('rk-cli-saved-account'); })
+        .catch(function () { showCliSaved(local ? 'rk-cli-saved-local' : 'rk-cli-saved-fail'); });
+    } else {
+      showCliSaved(local ? 'rk-cli-saved-local' : 'rk-cli-saved-fail');
+    }
+  }
+  cliToggles.forEach(function (t) {
+    t.addEventListener('change', function () { var s = currentClis(); s.clis_actifs = t.checked ? 'oui' : 'non'; persistClis(s); });
+  });
+  function setCli(key, on) {
+    var s = currentClis();
+    var l = s.clis.split(',').filter(function (k) { return k && k !== key; });
+    if (on) l.push(key);
+    s.clis = l.join(',');
+    persistClis(s);
+  }
+  dash.draw('cli-list', function (el) {
+    var d = dash.data('clis');
+    el.replaceChildren();
+    if (d.status !== 'ok') { el.appendChild(window.rkEl('p', 'rk-hint', d.status === 'error' ? window.rkT('clis-error') : '—')); return; }
+    var p = dash.params(), on = p.clis_actifs !== 'non';
+    applyCliToggle(on);
+    var mine = String(p.clis || '').split(',').filter(Boolean);
+    var names = {}, r = dash.data('ranking');
+    if (r.status === 'ok') r.data.forEach(function (x) { names[x.provider_key] = x.provider; });
+    var en = window.rkEn();
+    var rows = d.data.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'fr'); });
+    rows.forEach(function (c) {
+      var box = window.rkEl('div', 'rk-plan rk-cli' + (mine.indexOf(c.key) >= 0 ? ' rk-plan--on' : ''));
+      var head = window.rkEl('div', 'rk-cli-head');
+      var nm = window.rkEl('div', 'rk-cli-name');
+      nm.appendChild(window.rkEl('b', null, c.name));
+      nm.appendChild(window.rkChip({ provider_key: c.provider_key, provider: names[c.provider_key] || c.provider_key }));
+      head.appendChild(nm);
+      var lab = window.rkEl('label', 'rk-switch');
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = mine.indexOf(c.key) >= 0;
+      cb.disabled = !on;
+      cb.setAttribute('aria-label', window.rkT('cli-installed') + ' · ' + c.name);
+      cb.addEventListener('change', function () { setCli(c.key, cb.checked); });
+      lab.appendChild(cb);
+      lab.appendChild(window.rkEl('span', null, window.rkT('cli-installed')));
+      head.appendChild(lab);
+      box.appendChild(head);
+      if (c.install) box.appendChild(window.rkEl('code', 'rk-cli-cmd', c.install));
+      var fu = en && c.free_use_en ? c.free_use_en : c.free_use;
+      if (fu) box.appendChild(window.rkEl('div', 'rk-cli-free', fu));
+      if (c.free_plan) {
+        var pl = (dash.data('plans').data || []).find(function (q) { return q.provider_key === c.provider_key && q.plan === c.free_plan; });
+        box.appendChild(window.rkEl('div', 'rk-plan-meta', window.rkT('cli-free-plan') + (pl && en && pl.plan_en ? pl.plan_en : c.free_plan)));
+      }
+      if (c.free_cli_only === true || c.free_cli_only === 'true') box.appendChild(window.rkEl('div', 'rk-plan-meta', window.rkT('cli-only')));
+      var meta = window.rkEl('div', 'rk-plan-meta');
+      [['url', c.url], ['source', c.source]].forEach(function (x, i) {
+        if (!/^https?:\/\//.test(String(x[1] || ''))) return;
+        if (i && meta.childNodes.length) meta.appendChild(document.createTextNode(' · '));
+        var a = window.rkEl('a', null, i ? window.rkT('source') : String(x[1]).replace(/^https?:\/\//, '').replace(/\/$/, ''));
+        a.href = x[1]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        meta.appendChild(a);
+      });
+      if (meta.childNodes.length) box.appendChild(meta);
+      el.appendChild(box);
+    });
+    /* Providers of the catalogue without an official CLI in the data. */
+    var withCli = {};
+    d.data.forEach(function (c) { withCli[c.provider_key] = true; });
+    var without = Object.keys(names).filter(function (k) { return !withCli[k]; }).map(function (k) { return names[k]; }).sort(function (a, b) { return a.localeCompare(b, 'fr'); });
+    if (without.length) el.appendChild(window.rkEl('p', 'rk-hint rk-cli-none', window.rkT('cli-none') + without.join(', ') + '.'));
+  });
+
+  /* On load: this browser first, then the account when available. */
+  (function restorePlans() {
+    var p = dash.params();
+    var fromParams = { plans: String(p.plans || ''), plans_actifs: p.plans_actifs === 'non' ? 'non' : 'oui' };
+    var local = readLocal();
+    var start = (local && !fromParams.plans) ? local : fromParams;
+    applyToggle(start.plans_actifs !== 'non');
+    if (local && !fromParams.plans) window.rkSet({ plans: String(local.plans || ''), plans_actifs: local.plans_actifs === 'non' ? 'non' : 'oui' });
+    Promise.all([claude.use('db'), claude.use('user')]).then(function (res) {
+      var db = res[0], user = res[1];
+      if (!db || !user) return null;
+      return user.id().then(function (id) {
+        if (!id) return null;
+        accountDoc = db.doc('data/users/' + id + '/plans');
+        accountCliDoc = db.doc('data/users/' + id + '/clis');
+        accountCliDoc.get().then(function (snap) {
+          if (!snap || !snap.exists) return;
+          var saved = snap.data() || {};
+          var state = { clis: String(saved.clis || ''), clis_actifs: saved.clis_actifs === 'non' ? 'non' : 'oui' };
+          applyCliToggle(state.clis_actifs !== 'non');
+          writeCliLocal(state);
+          window.rkSet(state);
+        }).catch(function () {});
+        return accountDoc.get();
+      });
+    }).then(function (snap) {
+      if (!snap || !snap.exists) return;
+      var saved = snap.data() || {};
+      var state = { plans: String(saved.plans || ''), plans_actifs: saved.plans_actifs === 'non' ? 'non' : 'oui' };
+      applyToggle(state.plans_actifs !== 'non');
+      writeLocal(state);
+      window.rkSet(state);
+    }).catch(function () {});
+  })();
+  (function restoreClis() {
+    var p = dash.params(), local = readCliLocal();
+    if (local && !String(p.clis || '')) {
+      applyCliToggle(local.clis_actifs !== 'non');
+      window.rkSet({ clis: String(local.clis || ''), clis_actifs: local.clis_actifs === 'non' ? 'non' : 'oui' });
+    } else applyCliToggle(p.clis_actifs !== 'non');
+  })();
+
+  /* ---------- Drawings ---------- */
+  dash.draw('key-free', function (el) { el.style.background = window.rkColors().free; });
+  dash.draw('key-paid', function (el) { el.style.background = window.rkColors().paid; });
+
+  function count(name, field) {
+    dash.draw(name, function (el) {
+      var c = dash.data('resume');
+      if (c.status === 'loading') { el.textContent = '—'; return; }
+      el.classList.remove('dash-skeleton');
+      el.textContent = c.status === 'ok' && c.data && c.data[0] ? Number(c.data[0][field]).toLocaleString(window.rkLocale()) : '—';
+    });
+  }
+  count('n-fournisseurs', 'fournisseurs');
+  count('n-lignes', 'lignes');
+  count('n-classes', 'classes');
+
+  function lead(name, freeOnly) {
+    dash.draw(name, function (el) {
+      var v = window.rkView();
+      if (v.status === 'loading') { el.textContent = '—'; return; }
+      el.classList.remove('dash-skeleton');
+      el.replaceChildren();
+      if (v.status !== 'ok') { el.textContent = '—'; return; }
+      var r = v.rows.find(function (x) { return window.rkRanked(x) && window.rkInView(x) && (!freeOnly || window.rkIsFree(x)); });
+      if (!r) { el.textContent = freeOnly ? window.rkT('none-settings') : '—'; return; }
+      el.appendChild(window.rkMark(window.rkEl('b', null, r.model), 'ranking', 'model', r.id));
+      el.appendChild(document.createTextNode(window.rkT('at')));
+      el.appendChild(window.rkMark(window.rkEl('b', null, r.provider), 'ranking', 'provider', r.id));
+    });
+  }
+  lead('lead-all', false);
+  lead('lead-free', true);
+
+  dash.draw('podium', function (el) {
+    var v = window.rkView();
+    el.replaceChildren();
+    if (v.status !== 'ok') {
+      if (v.status === 'error') el.appendChild(window.rkEl('p', 'rk-note', window.rkT('podium-error')));
+      return;
+    }
+    var prov = window.rkState.view;
+    var qp = window.rkQp();
+    var seen = {};
+    var rows = [];
+    var pool = v.rows.filter(function (r) { return window.rkInView(r) && (qp ? r._q !== null && r._q !== undefined : window.rkRanked(r)); });
+    if (qp) pool.sort(function (a, b) { return a._q - b._q; });
+    pool.forEach(function (r) {
+      if (seen[r.model]) { seen[r.model].others.push(r.provider); return; }
+      if (rows.length >= 3) return;
+      var o = Object.assign({}, r, { others: [] });
+      seen[r.model] = o;
+      rows.push(o);
+    });
+    if (!rows.length) { el.appendChild(window.rkEl('p', 'rk-note', window.rkT(qp ? 'podium-qp-empty' : 'podium-empty'))); return; }
+    var field = qp ? 'value_rank' : (prov ? 'provider_rank' : 'global_rank');
+    rows.forEach(function (r, i) {
+      var card = window.rkEl('article', 'rk-card rk-card--' + (i + 1));
+      var medal = window.rkEl('div', 'rk-medal');
+      medal.appendChild(window.rkMark(window.rkEl('span', 'rk-medal-n', String(qp ? r._q : (prov ? r._p : r._g))), 'ranked', field, r.id));
+      medal.appendChild(window.rkEl('span', null, qp ? window.rkT('in-qp') : (prov ? (window.rkT('at-prov') + r.provider) : window.rkT('in-global'))));
+      var top = window.rkEl('div', 'rk-card-top');
+      top.appendChild(medal);
+      top.appendChild(window.rkScore(r));
+      card.appendChild(top);
+      card.appendChild(window.rkMark(window.rkEl('div', 'rk-card-model', r.model), 'ranking', 'model', r.id));
+      var meta = window.rkEl('div', 'rk-row');
+      meta.appendChild(window.rkMark(window.rkChip(r), 'ranking', 'provider', r.id));
+      meta.appendChild(window.rkMark(window.rkTag(r), 'ranked', 'effective_access', r.id));
+      card.appendChild(meta);
+      if (qp) {
+        var vq = window.rkEl('div', 'rk-card-facts');
+        vq.appendChild(window.rkMark(window.rkEl('b', null, window.rkFmt(r._v)), 'ranked', 'value', r.id));
+        vq.appendChild(document.createTextNode(window.rkT('pts') + ' · ' + r._pp[0]));
+        card.appendChild(vq);
+      }
+      if (r.others.length) card.appendChild(window.rkEl('div', 'rk-card-facts', window.rkT('also-at') + r.others.join(', ')));
+      card.appendChild(window.rkMarkText(window.rkEl('div', 'rk-card-facts', r.facts), 'facts', r.id));
+      el.appendChild(card);
+    });
+  });
+
+  dash.draw('rows', function (tb) {
+    var v = window.rkView();
+    tb.replaceChildren();
+    function message(text, cls) {
+      var tr = document.createElement('tr');
+      if (cls) tr.className = cls;
+      var td = window.rkEl('td', cls ? null : 'rk-msg', text);
+      td.colSpan = 9;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    }
+    if (v.status !== 'ok') { message(v.status === 'error' ? window.rkT('rows-error') : '—'); return; }
+    var prov = window.rkState.view;
+    var rows = v.rows.filter(window.rkInView);
+    if (!rows.length) { message(window.rkT('rows-empty')); return; }
+    function cell(cls, label, content) {
+      var td = window.rkEl('td', cls);
+      td.setAttribute('data-label', label);
+      var span = window.rkEl('span', 'rk-cell');
+      if (typeof content === 'string') span.textContent = content; else span.appendChild(content);
+      td.appendChild(span);
+      return td;
+    }
+    var qp = window.rkQp();
+    var has = function (x) { return x !== null && x !== undefined; };
+    if (qp) {
+      var withQ = rows.filter(function (r) { return has(r._q); }).sort(function (a, b) { return a._q - b._q; });
+      var noQ = rows.filter(function (r) { return !has(r._q) && window.rkRanked(r); });
+      rows = withQ.concat(noQ, rows.filter(function (r) { return !window.rkRanked(r); }));
+    }
+    /* Consecutive rows of the same model with the same shown rank, price, access and scores: one row,
+       providers grouped in the same cell; provider-specific notes are kept, prefixed by the provider. */
+    var sig = function (r) {
+      // Only the rank shown in the current view counts (provider ranks differ by construction).
+      var shown = qp ? r._q : (prov ? r._p : r._g);
+      return [r.model, r._red, r._a, r.price, r._perf, JSON.stringify(r._detail), r.confidence, r._v, shown, window.rkRanked(r), has(r._q)].join('␟');
+    };
+    /* Facts of a merged row: items shared by every provider, then each provider's own items, prefixed. */
+    var groupFacts = function (g) {
+      if (g.length === 1) return g[0].facts;
+      var parts = g.map(function (r) { return String(r.facts || '').split(' · ').filter(Boolean); });
+      var low = function (x) { return x.toLowerCase(); };
+      var common = parts[0].filter(function (p) { return parts.every(function (ps) { return ps.map(low).indexOf(low(p)) >= 0; }); });
+      var extra = [];
+      g.forEach(function (r, i) {
+        parts[i].forEach(function (p) {
+          if (common.map(low).indexOf(low(p)) < 0) extra.push(r.provider + window.rkT('prefix') + p.charAt(0).toLowerCase() + p.slice(1));
+        });
+      });
+      return common.concat(extra).join(' · ');
+    };
+    var groups = [];
+    rows.forEach(function (r) {
+      var last = groups[groups.length - 1];
+      if (last && sig(last[0]) === sig(r)) last.push(r); else groups.push([r]);
+    });
+    var span = function (a, b) { return a === b ? String(a) : a + '–' + b; };
+    var groupShown = false, qGroupShown = false;
+    var multi = [];
+    // A rank already shown on the line above is left blank: the reader knows it.
+    var lastShown = { g: null, p: null, q: null };
+    var rankText = function (kind, a, b) {
+      if (a === null || a === undefined) { lastShown[kind] = null; return '—'; }
+      var t = span(a, b);
+      if (lastShown[kind] === t) return '';
+      lastShown[kind] = t;
+      return t;
+    };
+    groups.forEach(function (g) {
+      var r = g[0], z = g[g.length - 1];
+      var ranked = window.rkRanked(r);
+      if (qp && ranked && !has(r._q) && !qGroupShown) { message(window.rkT('out-qp'), 'rk-grouprow'); qGroupShown = true; }
+      if (!ranked && !groupShown) { message(window.rkT('unranked'), 'rk-grouprow'); groupShown = true; }
+      var tr = document.createElement('tr');
+      tr.setAttribute('data-key', encodeURIComponent(r.id));
+      var top = qp ? (has(r._q) && r._q <= 3) : (ranked && (prov ? r._p : r._g) <= 3);
+      if (top) tr.className = 'rk-top';
+      var tg = cell('rk-n', window.rkT('Rang'), rankText('g', ranked ? r._g : null, z._g)); tg.hidden = !!prov || qp; tr.appendChild(tg);
+      var tp = cell('rk-n', window.rkT('Rang'), rankText('p', ranked ? r._p : null, z._p)); tp.hidden = !prov || qp; tr.appendChild(tp);
+      var tq = cell('rk-n', window.rkT('Rang qualité-prix'), rankText('q', has(r._q) ? r._q : null, z._q)); tq.hidden = !qp; tr.appendChild(tq);
+      var td = window.rkEl('td', 'rk-model');
+      td.setAttribute('data-label', window.rkT('Modèle'));
+      var mbox = window.rkEl('span', 'rk-cell rk-mbox');
+      mbox.appendChild(window.rkEl('span', 'rk-mname', r.model));
+      var wrap = window.rkEl('span', 'rk-provs');
+      g.forEach(function (x) { wrap.appendChild(window.rkChip(x)); });
+      mbox.appendChild(wrap);
+      td.appendChild(mbox);
+      if (g.length > 1) {
+        var more = window.rkEl('button', 'rk-more');
+        more.type = 'button';
+        more.hidden = true;
+        var tip = window.rkEl('span', 'rk-provtip');
+        tip.hidden = true;
+        tip.setAttribute('role', 'tooltip');
+        var show = function (on) { tip.hidden = !on || !tip.childNodes.length; more.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+        more.addEventListener('mouseenter', function () { show(true); });
+        more.addEventListener('mouseleave', function () { show(false); });
+        more.addEventListener('focus', function () { show(true); });
+        more.addEventListener('blur', function () { show(false); });
+        more.addEventListener('click', function () { show(tip.hidden); });
+        wrap.appendChild(more);
+        td.appendChild(tip);
+        multi.push({ wrap: wrap, more: more, tip: tip, group: g });
+      }
+      tr.appendChild(td);
+      tr.appendChild(cell('', window.rkT('Accès'), window.rkTag(r)));
+      tr.appendChild(cell('rk-n', 'Score', window.rkScore(r)));
+      tr.appendChild(cell('rk-price' + (r._priceFr === 'Non relevé' ? ' rk-muted' : ''), window.rkT('Prix'), window.rkPriceBox(r._pp)));
+      tr.appendChild(cell('rk-n', window.rkT('Qualité-prix (pts/$)'), window.rkFmt(r._v)));
+      var ft = groupFacts(g);
+      var fb = window.rkEl('span', 'rk-factsbox', ft);
+      if (ft) {
+        fb.title = ft;
+        fb.addEventListener('click', function () { fb.classList.toggle('rk-open'); });
+      }
+      tr.appendChild(cell('rk-facts', window.rkT('Repères'), fb));
+      tb.appendChild(tr);
+    });
+    /* Fit on one line: first provider, then those that fit, then "+N" with
+       the rest in a tooltip. All reads first, then all writes (one layout). */
+    var GAP = 4;
+    var measures = multi.map(function (m) {
+      m.more.textContent = '+' + (m.group.length - 1);
+      m.more.hidden = false;
+      var chips = Array.prototype.slice.call(m.wrap.querySelectorAll('.rk-chip'));
+      return { m: m, chips: chips, widths: chips.map(function (c) { return c.offsetWidth; }), avail: m.wrap.clientWidth, moreW: m.more.offsetWidth };
+    });
+    measures.forEach(function (x) {
+      var n = x.chips.length, total = 0, shown = 0;
+      var all = x.widths.reduce(function (a, w) { return a + w; }, 0) + GAP * (n - 1);
+      if (x.avail > 0 && all <= x.avail) shown = n;
+      else {
+        for (var i = 0; i < n; i++) {
+          var need = total + (i ? GAP : 0) + x.widths[i] + GAP + x.moreW;
+          if (i === 0 || need <= x.avail) { total += (i ? GAP : 0) + x.widths[i]; shown = i + 1; } else break;
+        }
+      }
+      x.chips.forEach(function (c, i) { c.hidden = i >= shown; });
+      var rest = x.m.group.slice(shown);
+      x.m.more.hidden = !rest.length;
+      x.m.more.textContent = '+' + rest.length;
+      x.m.more.setAttribute('aria-label', window.rkT('also-at') + rest.map(function (r) { return r.provider; }).join(', '));
+      x.m.tip.replaceChildren();
+      rest.forEach(function (r) { x.m.tip.appendChild(window.rkChip(r)); });
+    });
+  });
+
+  dash.draw('tiers', function (el) {
+    var pal = dash.data('paliers'), eq = dash.data('equivalents'), d = dash.data('ranking'), rk = dash.data('ranked');
+    el.replaceChildren();
+    var st = [pal.status, eq.status, d.status, rk.status];
+    if (st.indexOf('error') >= 0) { el.appendChild(window.rkEl('p', 'rk-note', window.rkT('tiers-error'))); return; }
+    if (st.some(function (x) { return x !== 'ok'; }) || !Array.isArray(pal.data) || !Array.isArray(eq.data)) { el.appendChild(window.rkEl('p', 'rk-note', '—')); return; }
+    var R = {}, K = {}, mes = window.rkMesById();
+    d.data.forEach(function (r) { R[r.id] = r; });
+    rk.data.forEach(function (k) { K[k.id] = k; });
+    var SHOWN = 3;
+    /* One entry: model and its best access (plus "fallback"), every provider offering it, then gap, value and price. */
+    function entry(x, pl, tag) {
+      var r = R[x.id];
+      if (!r) return null;
+      var k = K[x.id] || {};
+      var li = document.createElement(tag || 'li');
+      li.className = 'rk-eq';
+      var where = 'palier=' + encodeURIComponent(pl.palier) + '&rang=' + encodeURIComponent(x.rang);
+      /* Name, and the score badge of the table (confidence dot, detail on hover) at the top right. */
+      var head = window.rkEl('div', 'rk-eq-head');
+      head.appendChild(window.rkMark(window.rkEl('span', 'rk-eq-model', r.model), 'ranking', 'model', r.id));
+      var eff = window.rkEffort();
+      head.appendChild(window.rkScore(Object.assign({}, r, { _perf: window.rkPerfOf(mes[r.id], eff), _detail: window.rkDetailOf(mes[r.id], eff) })));
+      li.appendChild(head);
+      var tags = window.rkEl('div', 'rk-eq-tags');
+      if (k.effective_access && k.effective_access !== 'Payant') tags.appendChild(window.rkMark(window.rkTag({ _a: k.effective_access, access: r.access }), 'ranked', 'effective_access', r.id));
+      if (x.statut === 'repli') tags.appendChild(window.rkEl('span', 'rk-tag rk-tag--repli', window.rkT('repli')));
+      if (tags.childNodes.length) li.appendChild(tags);
+      var seen = {}, rows = [];
+      String(x.lignes || x.id).split(',').forEach(function (id) {
+        var row = R[id];
+        if (!row || seen[row.provider_key]) return;
+        seen[row.provider_key] = true;
+        rows.push(row);
+      });
+      li.appendChild(window.rkProvLine(rows, 'rk-eq-provs'));
+      var kv = window.rkEl('div', 'rk-eq-kv');
+      function stat(label, node) { var c = window.rkEl('div', 'rk-kv'); c.appendChild(window.rkEl('small', null, label)); c.appendChild(node); kv.appendChild(c); return c; }
+      var vv = window.rkEl('b', null, x.valeur === null || x.valeur === undefined ? '—' : window.rkFmt(x.valeur));
+      vv.setAttribute('data-source', 'equivalents'); vv.setAttribute('data-field', 'valeur'); vv.setAttribute('data-where', where);
+      stat(window.rkT('val-k'), vv);
+      var pp = window.rkPriceParts(mes[r.id], window.rkText(r, 'price', mes));
+      var pc = stat(window.rkT('price-k'), window.rkMarkText(window.rkEl('b', null, pp[0]), 'price', r.id));
+      pc.classList.add('rk-kv--price');
+      li.appendChild(kv);
+      if (pp[1]) li.appendChild(window.rkEl('div', 'rk-eq-sub', pp[1]));
+      return li;
+    }
+    pal.data.forEach(function (pl) {
+      var card = window.rkEl('article', 'rk-tier');
+      card.id = 'palier-' + window.rkSlug(pl.palier);
+      var head = window.rkEl('header', 'rk-tier-head');
+      var refRow = R[pl.id], effT = window.rkEffort();
+      if (refRow) {
+        var badge = window.rkScore(Object.assign({}, refRow, { _perf: window.rkPerfOf(mes[pl.id], effT), _detail: window.rkDetailOf(mes[pl.id], effT) }));
+        badge.classList.add('rk-tier-score');
+        head.appendChild(badge);
+      }
+      head.appendChild(window.rkEl('span', 'rk-tier-k', window.rkT('tier-k')));
+      head.appendChild(window.rkEl('h3', 'rk-tier-name', pl.palier));
+      var ref = window.rkEl('div', 'rk-tier-ref');
+      ref.appendChild(document.createTextNode(window.rkT('reference')));
+      var rm = window.rkEl('b', null, pl.model);
+      rm.setAttribute('data-source', 'paliers'); rm.setAttribute('data-field', 'model'); rm.setAttribute('data-where', 'palier=' + encodeURIComponent(pl.palier));
+      ref.appendChild(rm);
+      head.appendChild(ref);
+      card.appendChild(head);
+      var items = eq.data.filter(function (x) { return x.palier === pl.palier; });
+      if (!items.length) { card.appendChild(window.rkEl('p', 'rk-hint', window.rkT('tier-empty'))); el.appendChild(card); return; }
+      var ol = window.rkEl('ol', 'rk-eq-list');
+      items.slice(0, SHOWN).forEach(function (x) { var li = entry(x, pl); if (li) ol.appendChild(li); });
+      card.appendChild(ol);
+      /* More in-band models than shown: the full list (equivalents only, no fallbacks) in a modal. */
+      var all = items.filter(function (x) { return x.statut !== 'repli'; });
+      if (all.length > SHOWN) {
+        var more = window.rkEl('button', 'rk-tier-more', window.rkT('see-all').replace('{n}', all.length));
+        more.type = 'button';
+        more.addEventListener('click', function () {
+          var scrim = window.rkEl('div', 'rk-scrim');
+          var modal = window.rkEl('div', 'rk-modal');
+          modal.setAttribute('role', 'dialog');
+          modal.setAttribute('aria-modal', 'true');
+          var mh = window.rkEl('div', 'rk-modal-head');
+          var mt = window.rkEl('div', 'rk-modal-t');
+          mt.appendChild(window.rkEl('h3', null, window.rkT('modal-title').replace('{t}', pl.palier)));
+          mt.appendChild(window.rkEl('small', null, window.rkT('modal-sub').replace('{n}', all.length).replace('{m}', pl.model)));
+          mh.appendChild(mt);
+          var close = window.rkEl('button', 'rk-iconbtn');
+          close.type = 'button';
+          close.setAttribute('aria-label', window.rkT('close'));
+          close.appendChild(window.rkEl('span', 'rk-x'));
+          mh.appendChild(close);
+          modal.appendChild(mh);
+          var body = window.rkEl('ol', 'rk-modal-body rk-eq-list');
+          all.forEach(function (x, i) {
+            var li = entry(x, pl);
+            if (!li) return;
+            li.insertBefore(window.rkEl('span', 'rk-eq-rank', String(i + 1)), li.firstChild);
+            body.appendChild(li);
+          });
+          modal.appendChild(body);
+          scrim.appendChild(modal);
+          var shut = function () { scrim.remove(); document.removeEventListener('keydown', onKey); more.focus(); };
+          var onKey = function (e) { if (e.key === 'Escape') shut(); };
+          close.addEventListener('click', shut);
+          scrim.addEventListener('click', function (e) { if (e.target === scrim) shut(); });
+          document.addEventListener('keydown', onKey);
+          card.appendChild(scrim);
+          window.rkFitProvs(body);
+          close.focus();
+        });
+        card.appendChild(more);
+      }
+      el.appendChild(card);
+    });
+    window.rkFitProvs(el);
+  });
+
+  dash.draw('aa-chart', function (el) {
+    var v = window.rkView();
+    el.replaceChildren();
+    if (v.status !== 'ok') {
+      el.appendChild(window.rkEl('p', 'rk-note', v.status === 'error' ? window.rkT('chart-error') : '—'));
+      return;
+    }
+    var seen = {};
+    var groups = [];
+    v.rows.filter(window.rkInView).forEach(function (r) {
+      if (r._perf === null || r._perf === undefined) return;
+      if (!seen[r.model]) { seen[r.model] = { first: r, provs: [], free: false }; groups.push(seen[r.model]); }
+      if (seen[r.model].provs.indexOf(r.provider) < 0) seen[r.model].provs.push(r.provider);
+      if (window.rkIsFree(r)) seen[r.model].free = true;
+    });
+    groups.sort(function (a, b) { return b.first._perf - a.first._perf; });
+    groups = groups.slice(0, 30);
+    if (!groups.length) { el.appendChild(window.rkEl('p', 'rk-note', window.rkT('chart-empty'))); return; }
+    var max = d3.max(groups, function (g) { return g.first._perf; }) || 1;
+    var col = window.rkColors();
+    var tip = window.rkEl('div', 'rk-tip');
+    tip.hidden = true;
+    groups.forEach(function (g) {
+      var r = g.first;
+      var row = window.rkEl('div', 'rk-brow');
+      var lab = window.rkEl('div', 'rk-blabel');
+      lab.appendChild(window.rkEl('b', null, r.model));
+      lab.appendChild(window.rkEl('span', null, window.rkT(g.free ? 'free-short' : 'paid-short') + g.provs.join(', ')));
+      row.appendChild(lab);
+      var track = window.rkEl('div', 'rk-btrack');
+      var fill = window.rkEl('div', 'rk-bfill');
+      fill.style.width = (Math.max(0, r._perf) / max * 78) + '%';
+      fill.style.background = g.free ? col.free : col.paid;
+      track.appendChild(fill);
+      track.appendChild(window.rkMark(window.rkEl('span', 'rk-bval', window.rkFmt(r._perf)), 'mesures', 'perf', r.id));
+      row.appendChild(track);
+      row.addEventListener('pointermove', function (ev) {
+        tip.replaceChildren(
+          window.rkEl('b', null, r.model + window.rkT('prefix') + window.rkFmt(r._perf)),
+          window.rkEl('span', null, window.rkT(g.free ? 'free-at' : 'paid-at') + g.provs.join(', '))
+        );
+        tip.hidden = false;
+        var box = el.getBoundingClientRect();
+        var x = ev.clientX - box.left + 12;
+        var y = ev.clientY - box.top + 12;
+        var w = tip.offsetWidth;
+        if (x + w > el.clientWidth) x = Math.max(0, el.clientWidth - w);
+        tip.style.left = x + 'px';
+        tip.style.top = y + 'px';
+      });
+      row.addEventListener('pointerleave', function () { tip.hidden = true; });
+      el.appendChild(row);
+    });
+    el.appendChild(tip);
+  });
+})();
+</script>

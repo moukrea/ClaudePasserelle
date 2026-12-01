@@ -10,3 +10,9 @@ config.toml
 hosts.toml
 models.json
 usage.jsonl
+
+# update-model-ranking skill: secrets and scratch
+.env
+.claude/skills/update-model-ranking/work/
+__pycache__/
+*.pyc

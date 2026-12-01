@@ -181,3 +181,32 @@ target/debug/passerelle-app
 ## License
 
 MIT.
+
+## Model ranking
+
+The repo also carries the `update-model-ranking` Claude Code skill and its data: a bilingual
+(French/English) ranking of the models that can drive a coding agent in a CLI — OpenRouter catalogue with
+tool calling and direct providers, official prices, free offers, subscription plans (models covered, use
+allowed in a third-party CLI), the providers' official CLIs (free use, free plan), Artificial Analysis
+scores (per reasoning effort) and agentic benchmarks (Terminal-Bench, SWE-bench, DeepSWE), merged into one
+score detailed on hover. It is meant to feed Passerelle's provider and free-tier choices.
+
+- `.claude/skills/update-model-ranking/`: the skill (`SKILL.md`, `references/`, `tools/` in Python 3
+  without dependencies and Node, `config/` with manual decisions and the English translation memory,
+  `template/` for the page, `reports/`; `work/` is scratch, gitignored).
+- `data/state.json`: the persisted state (published datasets, raw sources, artifact documents, history).
+- `.env`: secrets (gitignored), template in `.env.example`; `ARTIFICIAL_ANALYSIS_API_KEY` enables the
+  Artificial Analysis API (without it, AA scores come from archived pages).
+
+View the dashboard (standalone page, independent of claude.ai, rebuilt from `data/state.json` on every
+request):
+
+```sh
+python3 -I .claude/skills/update-model-ranking/tools/serve.py                      # http://localhost:8730/
+python3 -I .claude/skills/update-model-ranking/tools/serve.py --host 0.0.0.0       # local network, no auth
+python3 -I .claude/skills/update-model-ranking/tools/serve.py --export ~/ranking   # static copy to host anywhere
+```
+
+Update it: start Claude Code in this repo and ask « mets à jour le classement » or "update the model
+ranking"; the skill answers in the language of the request and runs collection, compilation, report,
+state save (and the claude.ai artifact on request).

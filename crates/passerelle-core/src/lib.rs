@@ -8,6 +8,7 @@ pub mod control;
 pub mod daemon;
 pub mod doctor;
 pub mod hosts;
+pub mod integrations;
 pub mod install;
 pub mod oauth;
 pub mod paths;

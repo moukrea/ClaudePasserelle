@@ -370,6 +370,26 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 .collect();
             Ok(json!(presets))
         }
+        "integrations.list" => {
+            let integrations: Vec<Value> = crate::integrations::INTEGRATIONS
+                .iter()
+                .map(|integration| {
+                    json!({
+                        "key": integration.key,
+                        "label": integration.label,
+                        "section": integration.section,
+                        "kind": integration.kind,
+                        "auth": integration.auth,
+                        "base_url": integration.base_url,
+                        "cache": integration.cache,
+                        "invalidators": integration.invalidators,
+                        "status": integration.status,
+                        "note": integration.note,
+                    })
+                })
+                .collect();
+            Ok(json!(integrations))
+        }
         "hosts.add" => {
             // A preset key ("groq", "zai", …) fills in the kind, base URL and
             // credential header, so adding a provider is one call.

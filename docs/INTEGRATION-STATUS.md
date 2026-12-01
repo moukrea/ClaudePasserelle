@@ -1,0 +1,62 @@
+# Intégrations — statut
+
+Document généré depuis `crates/passerelle-core/src/integrations/registry.rs`.
+Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critères sont remplis.
+
+## Légende
+
+- **Verified** — testé en réel (auth + requête + cache).
+- **Untested** — code écrit, non testable sans compte/abonnement.
+- **Blocked** — pas d'endpoint HTTP, ou refus documenté.
+
+## Providers API (25)
+
+| Clé | Auth | Cache | Invalideurs | Statut | Note |
+|---|---|---|---|---|---|
+| `alibaba-qwen` | api_key | unknown | — | **untested** | Endpoint not reachable from this machine yet. |
+| `anthropic` | cli_session | explicit | model | **verified** | Native passthrough; cache_control blocks survive byte for byte. |
+| `baidu` | api_key | unknown | — | **untested** | Endpoint answers 403 without a key. |
+| `byteplus` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `cerebras` | api_key | unknown | — | **untested** | Endpoint answers 403; no public model list without a key. |
+| `codebuddy` | device_code | unknown | — | **untested** | State handshake verified; token polling not testable without an account. |
+| `cohere` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `deepseek` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `github-copilot` | device_code | unknown | — | **untested** | Catalog syncs; chat needs a plan with model access. |
+| `google` | api_key | automatic | model | **untested** | OpenAI-compatible endpoint; implicit caching. |
+| `groq` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `meta` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `microsoft-foundry` | api_key | unknown | — | **untested** | Base URL needs a deployment suffix; not reachable as-is. |
+| `minimax` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `mistral` | api_key | automatic | model | **verified** | Automatic caching measured; changing effort keeps the prefix warm. |
+| `moonshot` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `nvidia` | api_key | unknown | — | **verified** | Public model list, no key needed to browse. |
+| `openai` | api_key | automatic | model | **verified** | prompt_cache_key sent from the Claude Code session id. |
+| `opencode` | api_key | unknown | — | **verified** | Public catalog; free tier is a per-IP daily quota. |
+| `reflection` | api_key | unknown | — | **blocked** | Base URL answers 404; no public OpenAI-compatible endpoint found. |
+| `stepfun` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `tencent` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+| `xai` | api_key | unknown | — | **untested** | API key path; the CLI uses a separate subscription proxy. |
+| `xiaomi` | api_key | unknown | — | **blocked** | Hostname does not resolve; base URL unknown. |
+| `zai` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
+
+## CLI (17)
+
+| Clé | Auth | Cache | Invalideurs | Statut | Note |
+|---|---|---|---|---|---|
+| `antigravity-cli` | cli_session | unknown | — | **verified** | Code Assist envelope; keyring session + OAuth refresh. |
+| `claude-code` | cli_session | explicit | model, prompt_change | **verified** | This is the reference client. |
+| `codex-cli` | browser_pkce | unknown | — | **untested** | PKCE + Responses adapter implemented; live validation missing. |
+| `copilot-cli` | device_code | unknown | — | **untested** | Free 0x models need the CLI's own sign-in. |
+| `gemini-cli` | cli_session | unknown | — | **blocked** | No public OpenAI-compatible endpoint identified yet. |
+| `grok-build` | device_code | unknown | — | **verified** | Responses API behind the subscription proxy; refresh persists. |
+| `kimi-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
+| `mimo-code` | cli_session | unknown | — | **blocked** | CLI only; provider hostname does not resolve. |
+| `minimax-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
+| `mirror` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `mistral-vibe` | cli_session | unknown | — | **blocked** | CLI only; no separate endpoint. |
+| `muse-code` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `opencode-cli` | api_key | unknown | — | **verified** | Same endpoint as the Zen host. |
+| `ori` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `qwen-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
+| `step-code` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `zcode` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |

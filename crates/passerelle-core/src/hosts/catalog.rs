@@ -45,6 +45,14 @@ pub fn find(key: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|preset| preset.key == key)
 }
 
+/// Every preset, as a stable JSON shape for the UI.
+pub fn all() -> Vec<(&'static str, &'static str, HostKind, Option<&'static str>)> {
+    PRESETS
+        .iter()
+        .map(|p| (p.key, p.label, p.kind, p.base_url))
+        .collect()
+}
+
 /// A host configured from a preset, ready to upsert.
 pub fn host_for(preset: &Preset, label: &str) -> Host {
     let mut host = Host::new(preset.kind, label);

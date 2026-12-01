@@ -191,7 +191,8 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
             })
             .collect();
         if !declarations.is_empty() {
-            let mut config = json!({"functionDeclarations": declarations});
+            body.insert("tools".into(), Value::Array(vec![json!({"functionDeclarations": declarations})]));
+            // Code Assist names this `toolConfig`, not `tool_choice`.
             if let Some(mode) = original
                 .get("tool_choice")
                 .and_then(|choice| choice.get("type"))
@@ -202,15 +203,17 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
                     "none" => "NONE",
                     _ => "AUTO",
                 };
-                config["functionCallingConfig"] = json!({"mode": mode});
+                body.insert("toolConfig".into(), json!({"functionCallingConfig": {"mode": mode}}));
             }
-            body.insert("tools".into(), Value::Array(vec![config]));
         }
     }
 
-    // `model` is carried in the URL path by the caller; keep the id for parity.
-    body.insert("model".into(), json!(upstream_id));
-    Ok(Value::Object(body))
+    // `v1internal` is the Code Assist envelope, not the public shape: the
+    // request fields live under `request`, alongside the model resource name.
+    Ok(json!({
+        "model": format!("models/{upstream_id}"),
+        "request": Value::Object(body)
+    }))
 }
 
 fn translate_message(message: &Value, out: &mut Vec<Value>) -> Result<()> {
@@ -512,14 +515,16 @@ mod tests {
             "tool_choice": {"type": "any"}
         });
         let out = translate_request(&original, "gemini-4-hydrogen").unwrap();
-        assert_eq!(out["systemInstruction"]["parts"][0]["text"], "You are Claude Code.");
-        assert_eq!(out["contents"][0]["role"], "user");
-        assert_eq!(out["contents"][1]["role"], "model");
-        assert_eq!(out["contents"][1]["parts"][0]["functionCall"]["name"], "Read");
-        assert_eq!(out["contents"][2]["parts"][0]["functionResponse"]["name"], "t1");
-        assert_eq!(out["tools"][0]["functionDeclarations"][0]["name"], "Read");
-        assert_eq!(out["tools"][0]["functionCallingConfig"]["mode"], "ANY");
-        assert_eq!(out["generationConfig"]["maxOutputTokens"], 64);
+        assert_eq!(out["model"], "models/gemini-4-hydrogen");
+        let request = &out["request"];
+        assert_eq!(request["systemInstruction"]["parts"][0]["text"], "You are Claude Code.");
+        assert_eq!(request["contents"][0]["role"], "user");
+        assert_eq!(request["contents"][1]["role"], "model");
+        assert_eq!(request["contents"][1]["parts"][0]["functionCall"]["name"], "Read");
+        assert_eq!(request["contents"][2]["parts"][0]["functionResponse"]["name"], "t1");
+        assert_eq!(request["tools"][0]["functionDeclarations"][0]["name"], "Read");
+        assert_eq!(request["toolConfig"]["functionCallingConfig"]["mode"], "ANY");
+        assert_eq!(request["generationConfig"]["maxOutputTokens"], 64);
     }
 
     #[test]

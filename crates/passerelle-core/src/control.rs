@@ -1164,7 +1164,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     .cloned()
                     .with_context(|| format!("unknown host {}", model.host_id))?;
                 // OAuth hosts keep their credential under a separate key.
-                let key = if host.auth == "oauth" {
+                let key = if host.kind == HostKind::Antigravity {
+                    // Antigravity's credential lives outside the vault (env or
+                    // the CLI's keyring bundle), like the proxy uses it.
+                    crate::providers::antigravity::credential().ok()
+                } else if host.auth == "oauth" {
                     st.vault
                         .get(&format!("host:{}:oauth", host.id))
                         .map(str::to_string)
@@ -1300,6 +1304,57 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     .and_then(|calls| calls.first())
                     .and_then(|c| c.get("function"))
                     .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                json!({
+                    "ok": status.is_success(),
+                    "status": status.as_u16(),
+                    "tool": tool,
+                    "latency_ms": started.elapsed().as_millis() as u64,
+                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                })
+            } else if host.kind == HostKind::Antigravity {
+                // The cloudcode endpoint is POST-only and speaks generateContent.
+                let body = json!({
+                    "model": format!("models/{}", model.upstream_id),
+                    "request": {
+                        "contents": [{"role": "user", "parts": [{"text": "Call the probe_ping tool with ok=true. No explanation."}]}],
+                        "tools": [{
+                            "functionDeclarations": [{
+                                "name": "probe_ping",
+                                "description": "Probe that the model can call a tool.",
+                                "parameters": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+                            }]
+                        }],
+                        "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+                        "generationConfig": {"maxOutputTokens": 64}
+                    }
+                });
+                let mut req = client
+                    .post(host.messages_url()?)
+                    .header("content-type", "application/json")
+                    .json(&body);
+                if let Some(key) = api_key.as_deref() {
+                    req = req.bearer_auth(key);
+                }
+                for (name, value) in host.request_headers() {
+                    req = req.header(name, value);
+                }
+                let resp = req.send().await?;
+                let status = resp.status();
+                let value: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+                let tool = value
+                    .get("candidates")
+                    .and_then(Value::as_array)
+                    .and_then(|c| c.first())
+                    .and_then(|c| c.get("content"))
+                    .and_then(|c| c.get("parts"))
+                    .and_then(Value::as_array)
+                    .and_then(|parts| {
+                        parts.iter().find(|p| p.get("functionCall").is_some())
+                    })
+                    .and_then(|p| p.get("functionCall"))
+                    .and_then(|c| c.get("name"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 json!({

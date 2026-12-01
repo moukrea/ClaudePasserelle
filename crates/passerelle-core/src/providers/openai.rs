@@ -817,6 +817,8 @@ fn usage_numbers(usage: &Value, estimated_input: u64) -> (u64, u64, u64, u64) {
         .and_then(|v| v.get("cached_tokens"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    // OpenAI reports only `cached_tokens`; `cache_write_tokens` is not a field
+    // it emits, so a miss is simply the uncached part of the prompt.
     let written = usage
         .get("prompt_tokens_details")
         .and_then(|v| v.get("cache_write_tokens"))

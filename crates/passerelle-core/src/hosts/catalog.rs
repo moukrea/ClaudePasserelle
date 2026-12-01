@@ -33,7 +33,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { kind: HostKind::CustomOpenAI, key: "minimax", label: "MiniMax", base_url: Some("https://api.minimax.io/v1"), auth_header: None },
     Preset { kind: HostKind::CustomOpenAI, key: "moonshot", label: "Moonshot Kimi", base_url: Some("https://api.moonshot.ai/v1"), auth_header: None },
     Preset { kind: HostKind::CustomOpenAI, key: "nvidia", label: "NVIDIA NIM", base_url: Some("https://integrate.api.nvidia.com/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "reflection", label: "Reflection Beam", base_url: Some("https://api.reflection.ai/v1"), auth_header: None },
+    Preset { kind: HostKind::CustomOpenAI, key: "reflection", label: "Reflection Beam", base_url: Some("https://api.reflection.ai/openai/v1"), auth_header: None },
     Preset { kind: HostKind::CustomOpenAI, key: "stepfun", label: "StepFun", base_url: Some("https://api.stepfun.ai/v1"), auth_header: None },
     Preset { kind: HostKind::CustomOpenAI, key: "tencent", label: "Tencent Hunyuan", base_url: Some("https://api.hunyuan.cloud.tencent.com/v1"), auth_header: None },
     Preset { kind: HostKind::CustomOpenAI, key: "xai", label: "xAI Grok", base_url: Some("https://api.x.ai/v1"), auth_header: None },

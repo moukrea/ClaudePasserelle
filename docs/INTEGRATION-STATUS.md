@@ -13,7 +13,7 @@ Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critèr
 
 | Clé | Auth | Cache | Invalideurs | Statut | Note |
 |---|---|---|---|---|---|
-| `alibaba-qwen` | api_key | unknown | — | **untested** | Endpoint not reachable from this machine yet. |
+| `alibaba-qwen` | api_key | unknown | — | **untested** | OpenAI-compatible endpoint answers 401 without a key. |
 | `anthropic` | cli_session | explicit | model | **verified** | Native passthrough; cache_control blocks survive byte for byte. |
 | `baidu` | api_key | unknown | — | **untested** | Endpoint answers 403 without a key. |
 | `byteplus` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
@@ -25,18 +25,18 @@ Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critèr
 | `google` | api_key | automatic | model | **untested** | OpenAI-compatible endpoint; implicit caching. |
 | `groq` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 | `meta` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
-| `microsoft-foundry` | api_key | unknown | — | **untested** | Base URL needs a deployment suffix; not reachable as-is. |
+| `microsoft-foundry` | api_key | unknown | — | **untested** | Base URL needs a per-deployment suffix; not reachable as-is. |
 | `minimax` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 | `mistral` | api_key | automatic | model | **verified** | Automatic caching measured; changing effort keeps the prefix warm. |
 | `moonshot` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 | `nvidia` | api_key | unknown | — | **verified** | Public model list, no key needed to browse. |
 | `openai` | api_key | automatic | model | **verified** | prompt_cache_key sent from the Claude Code session id. |
 | `opencode` | api_key | unknown | — | **verified** | Public catalog; free tier is a per-IP daily quota. |
-| `reflection` | api_key | unknown | — | **blocked** | Base URL answers 404; no public OpenAI-compatible endpoint found. |
+| `reflection` | api_key | unknown | — | **untested** | OpenAI-compatible base is /openai/v1; answers 401 without a key. |
 | `stepfun` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 | `tencent` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 | `xai` | api_key | unknown | — | **untested** | API key path; the CLI uses a separate subscription proxy. |
-| `xiaomi` | api_key | unknown | — | **blocked** | Hostname does not resolve; base URL unknown. |
+| `xiaomi` | api_key | unknown | — | **blocked** | Hostname does not resolve from here; base URL unconfirmed. |
 | `zai` | api_key | unknown | — | **untested** | Endpoint answers 401 without a key. |
 
 ## CLI (17)

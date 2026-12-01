@@ -211,6 +211,53 @@ pub async fn run(state: SharedState) -> Result<Value> {
         }
     }
 
+    // Preset endpoints: a free provider is only useful if its /models answers.
+    // One line per preset, so a glance says which are usable right now.
+    for preset in crate::hosts::catalog::PRESETS {
+        let name = format!("preset {}", preset.key);
+        let url = match preset.base_url {
+            Some(base) => format!("{}/models", base.trim_end_matches('/')),
+            None => continue,
+        };
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .build()?;
+        match client
+            .get(&url)
+            .header("accept", "application/json")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+        {
+            Ok(response) => {
+                let status = response.status();
+                if status.is_success() {
+                    checks.push(Check::ok(name, format!("{url} répond")));
+                } else if status == reqwest::StatusCode::UNAUTHORIZED
+                    || status == reqwest::StatusCode::FORBIDDEN
+                {
+                    // The endpoint exists; only the credential is missing.
+                    checks.push(Check::warn(
+                        name,
+                        format!("{url} répond {status} (clé requise)"),
+                        "ajoute une clé API à cet hôte",
+                    ));
+                } else {
+                    checks.push(Check::warn(
+                        name,
+                        format!("{url} répond {status}"),
+                        "vérifie l'URL de base de ce fournisseur",
+                    ));
+                }
+            }
+            Err(e) => checks.push(Check::warn(
+                name,
+                format!("{url} injoignable: {e}"),
+                "vérifie le réseau ou l'URL de base",
+            )),
+        }
+    }
+
     let has_error = checks.iter().any(|c| c.status == "error");
     Ok(json!({
         "ok": !has_error,

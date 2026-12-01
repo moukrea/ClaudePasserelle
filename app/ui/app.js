@@ -87,6 +87,7 @@ let S = {
   pending: [],
   models: [],
   modelsLoaded: false,
+  presets: [],
   usage: null,
   usageLoading: false,
   doctor: null,
@@ -533,14 +534,15 @@ function copyText(text) {
 // ---------- data ----------
 async function refresh({ render = true } = {}) {
   try {
-    const [state, hosts, tiers, picker, preview, profiles] = await Promise.all([
-      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("profiles.list"),
+    const [state, hosts, tiers, picker, preview, profiles, presets] = await Promise.all([
+      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("profiles.list"), call("hosts.presets"),
     ]);
     S.state = state;
     S.hosts = hosts || [];
     S.tiers = tiers || {};
     S.picker = picker;
     S.preview = preview;
+    S.presets = presets || [];
     S.profiles = profiles.profiles || {};
     S.pending = profiles.pending || [];
     if (selectedProfile !== "*" && !S.profiles[selectedProfile] && !S.pending.includes(selectedProfile)) selectedProfile = "*";
@@ -865,8 +867,18 @@ function hostCard(h) {
   );
 }
 function addHostModal() {
-  let kind = "openrouter", name = "", base = "", key = "";
+  let kind = "openrouter", name = "", base = "", key = "", preset = "";
   const body = el("div", { class: "p-modal-form" },
+    field("Fournisseur", select({
+      value: preset,
+      options: [{ value: "", label: "— choisir un type —" }].concat((S.presets || []).map((p) => ({ value: p.key, label: p.label }))),
+      onChange: (v) => {
+        preset = v;
+        const found = (S.presets || []).find((p) => p.key === v);
+        if (found) { kind = found.kind; name = found.label; base = found.base_url || ""; }
+        renderPage();
+      },
+    })),
     field("Type", select({ value: kind, options: KINDS.map(([v, l]) => ({ value: v, label: l })), onChange: (v) => { kind = v; } })),
     field("Nom", el("input", { class: "p-input", type: "text", placeholder: "OpenRouter perso", oninput: (e) => { name = e.target.value; } })),
     field("Base URL (optionnel)", el("input", { class: "p-input", type: "text", placeholder: "https://openrouter.ai/api/v1", oninput: (e) => { base = e.target.value; } })),
@@ -880,7 +892,7 @@ function addHostModal() {
       { label: "Annuler" },
       { label: "Ajouter et synchroniser", primary: true, icon: "plus", onClick: async () => {
         if (!name.trim()) name = KINDS.find(([v]) => v === kind)?.[1] || "Hôte";
-        const out = await act(() => call("hosts.add", { kind, label: name.trim(), base_url: base.trim() || undefined, api_key: key.trim() || undefined }));
+        const out = await act(() => call("hosts.add", { kind, label: name.trim(), base_url: base.trim() || undefined, api_key: key.trim() || undefined, preset: preset || undefined }));
         if (!out) return false;
         if (out.sync && !out.sync.ok) toast(`Hôte ajouté, sync échouée : ${out.sync.error}`, "bad");
         else {

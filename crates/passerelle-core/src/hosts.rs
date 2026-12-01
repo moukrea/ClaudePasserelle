@@ -2,6 +2,8 @@
 //! the same kind are allowed (two OpenRouter keys, two OpenAI accounts, etc.).
 
 use anyhow::{bail, Context, Result};
+
+pub mod catalog;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;

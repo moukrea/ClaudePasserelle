@@ -131,12 +131,17 @@ enum AuthCmd {
 enum HostsCmd {
     List,
     Add {
+        #[arg(default_value = "custom_openai")]
         kind: String,
+        #[arg(default_value = "")]
         label: String,
         #[arg(long)]
         api_key: Option<String>,
         #[arg(long)]
         base_url: Option<String>,
+        /// Built-in provider key ("groq", "zai", "deepseek", …).
+        #[arg(long)]
+        preset: Option<String>,
     },
     Remove {
         id: String,
@@ -311,6 +316,7 @@ async fn run() -> Result<()> {
                 label,
                 api_key,
                 base_url,
+                preset,
             } => {
                 let out = passerelle_core::control::call(
                     &paths,
@@ -320,6 +326,7 @@ async fn run() -> Result<()> {
                         "label": label,
                         "api_key": api_key,
                         "base_url": base_url,
+                        "preset": preset,
                     }),
                 )
                 .await?;

@@ -355,22 +355,50 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             let hosts: Vec<Value> = st.hosts.hosts.iter().map(|h| public_host(&st, h)).collect();
             Ok(json!(hosts))
         }
+        "hosts.presets" => {
+            let presets: Vec<Value> = crate::hosts::catalog::PRESETS
+                .iter()
+                .map(|preset| {
+                    json!({
+                        "key": preset.key,
+                        "label": preset.label,
+                        "kind": preset.kind,
+                        "base_url": preset.base_url,
+                        "auth_header": preset.auth_header,
+                    })
+                })
+                .collect();
+            Ok(json!(presets))
+        }
         "hosts.add" => {
-            let kind: HostKind = serde_json::from_value(
-                params
-                    .get("kind")
-                    .cloned()
-                    .context("hosts.add needs kind")?,
-            )
-            .context("invalid host kind")?;
+            // A preset key ("groq", "zai", …) fills in the kind, base URL and
+            // credential header, so adding a provider is one call.
+            let preset = params
+                .get("preset")
+                .and_then(Value::as_str)
+                .and_then(crate::hosts::catalog::find);
+            let kind: HostKind = match preset {
+                Some(preset) => preset.kind,
+                None => serde_json::from_value(
+                    params
+                        .get("kind")
+                        .cloned()
+                        .context("hosts.add needs kind")?,
+                )
+                .context("invalid host kind")?,
+            };
             let label = params
                 .get("label")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| kind.label())
-                .to_string();
-            let mut host = Host::new(kind, label);
+                .map(str::to_string)
+                .or_else(|| preset.map(|preset| preset.label.to_string()))
+                .unwrap_or_else(|| kind.label().to_string());
+            let mut host = match preset {
+                Some(preset) => crate::hosts::catalog::host_for(preset, &label),
+                None => Host::new(kind, label),
+            };
             if let Some(base) = params
                 .get("base_url")
                 .and_then(Value::as_str)

@@ -1706,7 +1706,7 @@ async fn sync_antigravity_models(
     host: &Host,
 ) -> Result<HostCatalog> {
     let url = host.model_list_url()?;
-    let token = crate::providers::antigravity::credential()?;
+    let token = crate::providers::antigravity::credential(client).await?;
     // The cloudcode endpoint is POST-only: a GET answers 404, which is what
     // made this look like a wrong path rather than a wrong method.
     let resp = client

@@ -91,6 +91,9 @@ pub async fn start(state: SharedState) -> Result<ProxyHandle> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(connect_timeout.max(1)))
+        // The cloudcode endpoint gates on the client fingerprint and answers
+        // 403 to HTTP/2; the official CLI speaks HTTP/1.1.
+        .http1_only()
         .build()
         .context("build HTTP client")?;
 

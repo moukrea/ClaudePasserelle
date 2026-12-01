@@ -89,6 +89,11 @@ impl HostKind {
                 ("copilot-integration-id", crate::oauth::copilot::INTEGRATION_ID),
                 ("editor-version", "vscode/1.96.0"),
             ],
+            // The license gate reads the client identity.
+            HostKind::Antigravity => vec![(
+                "user-agent",
+                "antigravity/cli/1.5.21 (aidev_client; os_type=linux)",
+            )],
             // The subscription proxy answers HTTP 426 without these headers.
             HostKind::Grok => vec![
                 ("x-grok-client-version", crate::oauth::grok::CLIENT_VERSION),

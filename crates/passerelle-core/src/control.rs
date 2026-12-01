@@ -1151,6 +1151,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 .get("key")
                 .and_then(Value::as_str)
                 .context("catalog.probe needs key")?;
+            // Resolve Antigravity's credential first: it may refresh a token
+            // over the network, which cannot happen under the state lock.
+            let antigravity_key = {
+                let http = reqwest::Client::new();
+                crate::providers::antigravity::credential(&http).await.ok()
+            };
             let (model, host, api_key) = {
                 let st = state.read().expect("state lock");
                 let model = st
@@ -1165,9 +1171,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     .with_context(|| format!("unknown host {}", model.host_id))?;
                 // OAuth hosts keep their credential under a separate key.
                 let key = if host.kind == HostKind::Antigravity {
-                    // Antigravity's credential lives outside the vault (env or
-                    // the CLI's keyring bundle), like the proxy uses it.
-                    crate::providers::antigravity::credential().ok()
+                    antigravity_key.clone()
                 } else if host.auth == "oauth" {
                     st.vault
                         .get(&format!("host:{}:oauth", host.id))
@@ -1315,8 +1319,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 })
             } else if host.kind == HostKind::Antigravity {
                 // The cloudcode endpoint is POST-only and speaks generateContent.
+                let project = std::env::var("ANTIGRAVITY_PROJECT_ID")
+                    .unwrap_or_else(|_| "aicode-consumers".into());
                 let body = json!({
-                    "model": format!("models/{}", model.upstream_id),
+                    "model": model.upstream_id,
+                    "project": project,
                     "request": {
                         "contents": [{"role": "user", "parts": [{"text": "Call the probe_ping tool with ok=true. No explanation."}]}],
                         "tools": [{
@@ -1330,10 +1337,21 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         "generationConfig": {"maxOutputTokens": 64}
                     }
                 });
+                // Honour the same base override the proxy uses, so a capture
+                // proxy sees the probe too.
+                let probe_url = format!(
+                    "{}/v1internal:generateContent",
+                    crate::providers::antigravity::base_url()
+                );
                 let mut req = client
-                    .post(host.messages_url()?)
+                    .post(probe_url)
                     .header("content-type", "application/json")
+                    .header("accept", "application/json")
                     .json(&body);
+                // The license gate reads the client identity.
+                for (name, value) in host.request_headers() {
+                    req = req.header(name, value);
+                }
                 if let Some(key) = api_key.as_deref() {
                     req = req.bearer_auth(key);
                 }

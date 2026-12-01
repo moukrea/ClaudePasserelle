@@ -16,7 +16,74 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
+
+/// The CLI's OAuth client, used to refresh an expired access token. The
+/// credentials are not committed: set them in the environment (or in the
+/// systemd unit) so the repository stays free of client secrets.
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+fn client_credentials() -> Result<(String, String)> {
+    let id = std::env::var("ANTIGRAVITY_CLIENT_ID")
+        .context("ANTIGRAVITY_CLIENT_ID is not set")?;
+    let secret = std::env::var("ANTIGRAVITY_CLIENT_SECRET")
+        .context("ANTIGRAVITY_CLIENT_SECRET is not set")?;
+    Ok((id, secret))
+}
+
+/// The keyring bundle stores an absolute `expiry`; treat a token within a
+/// minute of it as expired.
+fn expired(expiry: Option<&str>) -> bool {
+    let Some(expiry) = expiry else { return false };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(expiry) else { return false };
+    parsed.timestamp() <= chrono::Utc::now().timestamp() + 60
+}
+
+/// Exchange the bundle's refresh token for a fresh access token.
+async fn refresh(client: &reqwest::Client, bundle: &Value) -> Result<String> {
+    let token = bundle.get("token").unwrap_or(bundle);
+    let refresh_token = token
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .context("Antigravity token bundle has no refresh_token")?;
+    let (client_id, client_secret) = client_credentials()?;
+    let response = client
+        .post(TOKEN_URL)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("refresh_token", refresh_token),
+        ])
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .context("Antigravity token refresh")?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        anyhow::bail!("Antigravity refresh HTTP {status}: {}", text.trim());
+    }
+    #[derive(Deserialize)]
+    struct Refreshed {
+        access_token: String,
+    }
+    Ok(serde_json::from_str::<Refreshed>(&text)
+        .context("parse Antigravity refresh response")?
+        .access_token)
+}
+
+/// Headers the official CLI sends, which the endpoint's license gate expects.
+fn host_headers() -> Vec<(&'static str, String)> {
+    vec![
+        // Version 1.5.21 is what the installed CLI reports.
+        (
+            "user-agent",
+            "antigravity/cli/1.5.21 (aidev_client; os_type=linux)".to_string(),
+        ),
+    ]
+}
 
 pub fn base_url() -> String {
     std::env::var("ANTIGRAVITY_BASE_URL")
@@ -39,20 +106,22 @@ pub async fn forward(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let body = translate_request(&original, upstream_id)?;
-    let token = credential()?;
+    let token = credential(client).await?;
     let method = if stream { ":streamGenerateContent" } else { ":generateContent" };
     let url = format!("{}/v1internal{method}?alt=sse", base_url());
 
-    let upstream = client
+    let mut request = client
         .post(&url)
         .header("content-type", "application/json")
         .header("accept", "text/event-stream")
         .header("accept-encoding", "identity")
         .bearer_auth(token)
-        .json(&body)
-        .send()
-        .await
-        .context("send Antigravity request")?;
+        .json(&body);
+    // The CLI identifies itself on every call; the license gate reads it.
+    for (name, value) in host_headers() {
+        request = request.header(name, value);
+    }
+    let upstream = request.send().await.context("send Antigravity request")?;
     let status = upstream.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         let text = upstream.text().await.unwrap_or_default();
@@ -87,7 +156,8 @@ pub async fn forward(
     Ok(out)
 }
 
-pub fn credential() -> Result<String> {
+/// Resolve a usable access token, refreshing the bundle when it expired.
+pub async fn credential(client: &reqwest::Client) -> Result<String> {
     if let Ok(token) = std::env::var("ANTIGRAVITY_TOKEN") {
         if !token.trim().is_empty() {
             return Ok(token.trim().to_string());
@@ -99,9 +169,28 @@ pub fn credential() -> Result<String> {
                 // The CLI's keyring entry is a JSON bundle, not a bare token:
                 // {"token": {"access_token": …, "refresh_token": …, "expiry": …}}
                 if let Ok(value) = serde_json::from_str::<Value>(text.trim()) {
-                    let access = value
-                        .get("token")
-                        .and_then(|t| t.get("access_token"))
+                    let token = value.get("token").unwrap_or(&value);
+                    if expired(token.get("expiry").and_then(Value::as_str)) {
+                        let fresh = refresh(client, &value).await?;
+                        // Persist the new access token, or every later call
+                        // would refresh again and the CLI's own session would
+                        // keep using the stale keyring copy.
+                        if let Ok(mut updated) = serde_json::from_str::<Value>(&text) {
+                            let write_back = match updated.get_mut("token") {
+                                Some(slot) => slot,
+                                None => &mut updated,
+                            };
+                            if let Some(object) = write_back.as_object_mut() {
+                                object.insert("access_token".into(), json!(fresh));
+                                if let Ok(saved) = serde_json::to_string(&updated) {
+                                    let _ = std::fs::write(&path, saved);
+                                }
+                            }
+                        }
+                        return Ok(fresh);
+                    }
+                    let access = token
+                        .get("access_token")
                         .or_else(|| value.get("access_token"))
                         .and_then(Value::as_str)
                         .context("Antigravity token bundle has no access_token")?;
@@ -210,8 +299,20 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
 
     // `v1internal` is the Code Assist envelope, not the public shape: the
     // request fields live under `request`, alongside the model resource name.
+    // `project_id` is required by the Code Assist envelope; without it the
+    // endpoint answers 403 "no valid license of this product" even though the
+    // account has a plan. Override it with ANTIGRAVITY_PROJECT_ID.
+    // `loadCodeAssist` reports `cloudaicompanionProject`; for consumer plans
+    // that is always `aicode-consumers`. Any other value answers 403
+    // "no valid license of this product".
+    let project = std::env::var("ANTIGRAVITY_PROJECT_ID")
+        .unwrap_or_else(|_| "aicode-consumers".into());
+    // The proto field is `ide_type` (json name `ideType`) and the CLI always
+    // sends ANTIGRAVITY; the license gate reads it.
     Ok(json!({
-        "model": format!("models/{upstream_id}"),
+        // The cloudcode endpoint wants the bare id: `models/…` is a 404.
+        "model": upstream_id,
+        "project": project,
         "request": Value::Object(body)
     }))
 }
@@ -515,7 +616,7 @@ mod tests {
             "tool_choice": {"type": "any"}
         });
         let out = translate_request(&original, "gemini-4-hydrogen").unwrap();
-        assert_eq!(out["model"], "models/gemini-4-hydrogen");
+        assert_eq!(out["model"], "gemini-4-hydrogen");
         let request = &out["request"];
         assert_eq!(request["systemInstruction"]["parts"][0]["text"], "You are Claude Code.");
         assert_eq!(request["contents"][0]["role"], "user");
@@ -541,5 +642,39 @@ mod tests {
         assert_eq!(out["usage"]["input_tokens"], 12);
         assert_eq!(out["usage"]["output_tokens"], 3);
         assert_eq!(out["content"][0]["text"], "ok");
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+
+    #[test]
+    fn client_credentials_come_from_the_environment() {
+        // The client secret must never be committed; the refresh path reads it
+        // from the environment instead.
+        std::env::set_var("ANTIGRAVITY_CLIENT_ID", "test-id");
+        std::env::set_var("ANTIGRAVITY_CLIENT_SECRET", "test-secret");
+        assert_eq!(
+            client_credentials().unwrap(),
+            ("test-id".to_string(), "test-secret".to_string())
+        );
+        std::env::remove_var("ANTIGRAVITY_CLIENT_ID");
+        std::env::remove_var("ANTIGRAVITY_CLIENT_SECRET");
+        assert!(client_credentials().is_err());
+    }
+
+    #[test]
+    fn parses_the_cli_expiry_timestamp() {
+        // The CLI writes nanosecond precision; a parse failure would silently
+        // treat an expired token as valid and 401 on every call.
+        let expiry = "2026-12-01T17:53:23.476486346+01:00";
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(expiry).is_ok(),
+            "chrono rejected the CLI timestamp"
+        );
+        assert!(expired(Some(expiry)));
+        assert!(!expired(Some("2099-01-01T00:00:00Z")));
+        assert!(!expired(None));
     }
 }

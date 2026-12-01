@@ -1,0 +1,235 @@
+{
+ "provider_name": {
+  "mistral": "Mistral",
+  "alibaba": "Alibaba (Qwen)",
+  "zai": "Z.ai",
+  "moonshot": "Moonshot (Kimi)",
+  "deepseek": "DeepSeek",
+  "minimax": "MiniMax",
+  "anthropic": "Anthropic",
+  "openai": "OpenAI",
+  "google": "Google AI Studio",
+  "meta": "Meta",
+  "microsoft": "Microsoft Foundry",
+  "xai": "xAI (SpaceXSI)",
+  "oc": "OpenCode",
+  "copilot": "GitHub Copilot",
+  "nvidia": "NVIDIA",
+  "reflection": "Reflection",
+  "xiaomi": "Xiaomi",
+  "tencent": "Tencent",
+  "baidu": "Baidu",
+  "cerebras": "Cerebras",
+  "groq": "Groq",
+  "cohere": "Cohere",
+  "stepfun": "StepFun",
+  "byteplus": "BytePlus (ByteDance Seed)"
+ },
+ "trial_only": [
+  "alibaba",
+  "tencent",
+  "byteplus",
+  "cerebras"
+ ],
+ "free_note": {
+  "google": "quota gratuit de l’API Gemini, limites par modèle affichées dans AI Studio",
+  "zai": "modèle gratuit sur l’API Z.ai",
+  "oc": "gratuit pour une durée limitée, utilisable depuis OpenCode seulement",
+  "nvidia": "API gratuite réservée au prototypage (NVIDIA Developer Program)",
+  "groq": "plan gratuit avec limites par modèle (ex. 30 req/min, 1 000 req/jour)",
+  "cohere": "clé d’essai gratuite : 1 000 appels/mois, usage non commercial",
+  "reflection": "API en bêta publique gratuite, limite quotidienne",
+  "or": "variante gratuite d'OpenRouter"
+ },
+ "price": {
+  "google|Gemini 4 Carbon": "2 $ · 10 $ jusqu’au 30/11, puis 4 $ · 20 $",
+  "google|Gemini 4 Argon": "2 $ · 10 $ jusqu’au 30/11, puis 4 $ · 20 $"
+ },
+ "display": {
+  "K2.8 Preview": "Kimi K2.8 Preview"
+ },
+ "plan_only": [
+  {
+   "pk": "zai",
+   "model": "GLM-5.4",
+   "price": "Plan uniquement",
+   "note": "disponible seulement avec le GLM Coding Plan",
+   "source": "https://docs.z.ai/devpack/overview"
+  },
+  {
+   "pk": "moonshot",
+   "model": "Kimi K2.8 Preview",
+   "price": "Plan uniquement",
+   "note": "modèle kimi-for-coding de Kimi Code, absent de l’API publique",
+   "source": "https://www.kimi.com/code/docs/en/kimi-code/models"
+  },
+  {
+   "pk": "meta",
+   "model": "Muse Wonder Full",
+   "price": "Plan uniquement",
+   "note": "réservé à l’abonnement Muse Code (paliers Power et Maximum)",
+   "source": "https://ai.meta.com/"
+  },
+  {
+   "pk": "alibaba",
+   "model": "deepseek-v4.1-flash",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "deepseek-v4.1-flash-1017",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "deepseek-v4-pro-0813",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "deepseek-v4-flash-0731",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "glm-5.3",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "glm-5.2",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "kimi-k2.5",
+   "note": "listé dans l’ancien Coding Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "glm-5",
+   "note": "listé dans l’ancien Coding Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "MiniMax-M2.5",
+   "note": "listé dans l’ancien Coding Plan d’Alibaba"
+  },
+  {
+   "pk": "oc",
+   "model": "GLM-5.2",
+   "price": "Plan Go uniquement",
+   "note": "listé dans OpenCode Go",
+   "source": "https://opencode.ai/docs/go"
+  },
+  {
+   "pk": "byteplus",
+   "model": "Dola-Seed-2.0-Code",
+   "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "byteplus",
+   "model": "GLM-5.3-Flash",
+   "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "byteplus",
+   "model": "GLM-5.2",
+   "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "byteplus",
+   "model": "DeepSeek-V4.1-Flash",
+   "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "byteplus",
+   "model": "DeepSeek-V4-Flash",
+   "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "byteplus",
+   "model": "DeepSeek-V4-Pro",
+   "note": "listé dans le Coding Plan BytePlus"
+  }
+ ],
+ "inherit": {},
+ "plan_covers": {
+  "google|Gemini Code Assist for individuals (gratuit)": [],
+  "google|Gemini Code Assist Standard": [],
+  "google|Gemini Code Assist Enterprise": [],
+  "byteplus|ModelArk Coding Plan Lite": [
+   "Dola-Seed-2.0-pro",
+   "Dola-Seed-2.0-lite",
+   "GLM-5.3-Flash",
+   "DeepSeek-V4.1-Flash",
+   "DeepSeek-V4-Flash",
+   "DeepSeek-V4-Pro"
+  ],
+  "byteplus|ModelArk Coding Plan Pro": [
+   "Dola-Seed-2.0-pro",
+   "Dola-Seed-2.0-lite",
+   "GLM-5.3-Flash",
+   "DeepSeek-V4.1-Flash",
+   "DeepSeek-V4-Flash",
+   "DeepSeek-V4-Pro"
+  ]
+ },
+ "legacy_first": {
+  "anthropic": "Pro",
+  "openai": "ChatGPT Plus",
+  "google": "Google AI Pro",
+  "meta": "Muse Code Everyday Usage",
+  "mistral": "Vibe Pro (ex-Le Chat Pro)",
+  "oc": "OpenCode Go"
+ },
+ "trial_note": {
+  "alibaba": "1 M de tokens offerts 90 jours aux nouveaux comptes (région Singapour)",
+  "tencent": "1 M de tokens offerts une fois par modèle aux nouveaux comptes",
+  "byteplus": "500 000 tokens offerts une fois par modèle aux nouveaux comptes",
+  "cerebras": "crédit d’essai unique de 5 $"
+ },
+ "same_model": {
+  "MiMo-V2.6-Pro-UltraSpeed": [
+   "MiMo-V2.6-Pro",
+   "même checkpoint servi bien plus vite, selon Xiaomi et OpenRouter",
+   "https://openrouter.ai/xiaomi/mimo-v2.6-pro-ultraspeed"
+  ],
+  "GLM 5.3 Prime": [
+   "GLM 5.3",
+   "variante à haut débit qui hérite de toutes les capacités de GLM-5.3, selon OpenRouter",
+   "https://openrouter.ai/z-ai/glm-5.3-prime"
+  ],
+  "Qwen3.8 Max Prime": [
+   "Qwen3.8 Max (0902)",
+   "variante à plus haut débit de Qwen3.8 Max, selon OpenRouter",
+   "https://openrouter.ai/qwen/qwen3.8-max-prime"
+  ],
+  "GLM 5.3 FlashX": [
+   "GLM 5.3 Flash",
+   "variante à haut débit de GLM-5.3-Flash, selon OpenRouter",
+   "https://openrouter.ai/z-ai/glm-5.3-flashx"
+  ],
+  "Iceman Contributor": [
+   "Iceman",
+   "même modèle en tarif Contributor",
+   "https://opencode.ai/docs/go"
+  ]
+ },
+ "source_alias": {
+  "Grok 4.20": [
+   "Grok 4.20 0309 v2",
+   "Grok 4.20 0309"
+  ],
+  "Grok 4.20 Reasoning": [
+   "Grok 4.20 0309 v2",
+   "Grok 4.20 0309"
+  ],
+  "Grok Build 0.1": [
+   "Grok Build 0.1 0616"
+  ]
+ },
+ "same_model_rejected": {
+  "Qwen3.8 Flash": "« basé sur » Qwen3.8-Flash-Next selon Alibaba : pas le même modèle"
+ }
+}

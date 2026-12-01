@@ -742,7 +742,12 @@ async fn forward_route(
                     ))
                 }
             };
-            if fresh.access_token != tokens.access_token {
+            // Persist whatever changed, including a first expiry: an unsaved
+            // refresh would 401 on the next call and refresh again forever.
+            if fresh.access_token != tokens.access_token
+                || fresh.expires_at != tokens.expires_at
+                || fresh.refresh_token != tokens.refresh_token
+            {
                 if let Ok(mut st) = proxy.state.write() {
                     st.vault.set(
                         format!("host:{}:oauth", route.host_id),

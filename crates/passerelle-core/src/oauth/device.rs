@@ -148,6 +148,26 @@ pub async fn poll(
     }
 }
 
+/// An unknown expiry is treated as expired: the CLI's device flow does not
+/// always report `expires_in`, and assuming validity turns every later call
+/// into a 401 instead of a silent refresh.
 pub fn is_expired(expires_at: Option<i64>) -> bool {
-    expires_at.map(|at| at <= now_secs() + 60).unwrap_or(false)
+    expires_at.map(|at| at <= now_secs() + 60).unwrap_or(true)
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    #[test]
+    fn reads_expires_in_from_a_refresh_response() {
+        // The x.ai token endpoint answers `expires_in: 21600`; a parse that
+        // drops it leaves the bundle with no expiry forever.
+        let raw = r#"{"access_token":"a","expires_in":21600,"refresh_token":"r"}"#;
+        let parsed: TokenResponse = serde_json::from_str(raw).expect("parse");
+        assert_eq!(parsed.expires_in, Some(21600));
+        assert!(parsed.access_token.is_some());
+        assert!(!is_expired(Some(now_secs() + 21600)));
+        assert!(is_expired(None));
+    }
 }

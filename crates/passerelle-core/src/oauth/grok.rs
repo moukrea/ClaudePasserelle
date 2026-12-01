@@ -7,7 +7,9 @@
 //! Endpoints and client id are the ones the official CLI uses.
 
 use anyhow::{bail, Context, Result};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::device::{self, DeviceConfig, DeviceStart, TokenSet};
 
@@ -66,6 +68,22 @@ pub struct GrokTokens {
     pub expires_at: Option<i64>,
 }
 
+fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Read `exp` from a JWT access token, the x.ai token's own expiry.
+fn jwt_exp(token: &str) -> Option<i64> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
+
 fn config() -> DeviceConfig {
     DeviceConfig {
         client_id: std::env::var("PASSERELLE_GROK_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.into()),
@@ -110,11 +128,26 @@ pub async fn refresh(client: &reqwest::Client, tokens: &GrokTokens) -> Result<Gr
     if !status.is_success() {
         bail!("Grok refresh HTTP {status}: {}", text.trim());
     }
-    let set: TokenSet = serde_json::from_str(&text).context("parse Grok refresh response")?;
+    // Parse the raw body: x.ai answers `expires_in`, and the access token is a
+    // JWT whose `exp` is authoritative when the field is absent.
+    #[derive(Deserialize)]
+    struct Refreshed {
+        access_token: String,
+        #[serde(default)]
+        refresh_token: Option<String>,
+        #[serde(default)]
+        expires_in: Option<i64>,
+    }
+    let parsed: Refreshed = serde_json::from_str(&text).context("parse Grok refresh response")?;
+    let expires_at = parsed
+        .expires_in
+        .map(|s| now_secs() + s)
+        .or_else(|| jwt_exp(&parsed.access_token))
+        .or(tokens.expires_at);
     Ok(GrokTokens {
-        access_token: set.access_token,
-        refresh_token: set.refresh_token.or(tokens.refresh_token.clone()),
-        expires_at: set.expires_at,
+        access_token: parsed.access_token,
+        refresh_token: parsed.refresh_token.or(tokens.refresh_token.clone()),
+        expires_at,
     })
 }
 

@@ -1202,6 +1202,68 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 let http = reqwest::Client::new();
                 crate::providers::antigravity::credential(&http).await.ok()
             };
+            // Grok and Copilot refresh an expired token the same way the proxy
+            // does; without this the probe 401s while real traffic works.
+            let refreshed_oauth: std::collections::BTreeMap<String, String> = {
+                let http = reqwest::Client::new();
+                let raw = {
+                    let st = state.read().expect("state lock");
+                    st.hosts
+                        .hosts
+                        .iter()
+                        .filter(|h| h.auth == "oauth")
+                        .filter_map(|h| {
+                            st.vault
+                                .get(&format!("host:{}:oauth", h.id))
+                                .map(|value| (h.id.clone(), h.kind, value.to_string()))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let mut out = std::collections::BTreeMap::new();
+                for (host_id, kind, value) in raw {
+                    match kind {
+                        HostKind::Grok => {
+                            if let Ok(tokens) =
+                                serde_json::from_str::<crate::oauth::grok::GrokTokens>(&value)
+                            {
+                                if let Ok(fresh) =
+                                    crate::oauth::grok::ensure_fresh(&http, &tokens).await
+                                {
+                                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                                        // Always persist: the bundle may gain an
+                                        // expiry it did not have, and a stale
+                                        // copy would 401 on the next call.
+                                        let mut st = state.write().expect("state lock");
+                                        st.vault
+                                            .set(format!("host:{host_id}:oauth"), saved.clone());
+                                        let _ = st.vault.save(&st.paths.vault_file());
+                                        out.insert(host_id, saved);
+                                    }
+                                }
+                            }
+                        }
+                        HostKind::Copilot => {
+                            if let Ok(tokens) =
+                                serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&value)
+                            {
+                                if let Ok(fresh) =
+                                    crate::oauth::copilot::ensure_fresh(&http, &tokens).await
+                                {
+                                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                                        let mut st = state.write().expect("state lock");
+                                        st.vault
+                                            .set(format!("host:{host_id}:oauth"), saved.clone());
+                                        let _ = st.vault.save(&st.paths.vault_file());
+                                        out.insert(host_id, saved);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                out
+            };
             let (model, host, api_key) = {
                 let st = state.read().expect("state lock");
                 let model = st
@@ -1218,9 +1280,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 let key = if host.kind == HostKind::Antigravity {
                     antigravity_key.clone()
                 } else if host.auth == "oauth" {
-                    st.vault
-                        .get(&format!("host:{}:oauth", host.id))
-                        .map(str::to_string)
+                    // Prefer the refreshed bundle resolved above.
+                    refreshed_oauth
+                        .get(&host.id)
+                        .cloned()
+                        .or_else(|| st.vault.get(&format!("host:{}:oauth", host.id)).map(str::to_string))
                         .and_then(|raw| match host.kind {
                             HostKind::Grok => serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
                                 .ok()

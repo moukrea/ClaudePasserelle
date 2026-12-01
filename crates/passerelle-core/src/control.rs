@@ -610,6 +610,51 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             st.rebuild_aliases();
             Ok(json!({"ok": true, "models": count}))
         }
+        "auth.antigravity.import" => {
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.antigravity.import needs host_id")?;
+            // The CLI keeps its OAuth bundle in the OS credential store; the
+            // user exports a copy to ANTIGRAVITY_TOKEN_FILE for the daemon.
+            let path = std::env::var("ANTIGRAVITY_TOKEN_FILE").unwrap_or_else(|_| {
+                std::env::var("HOME")
+                    .map(|h| format!("{h}/.config/passerelle/antigravity.token"))
+                    .unwrap_or_default()
+            });
+            if path.is_empty() || !std::path::Path::new(&path).exists() {
+                bail!("no Antigravity token file at {path:?}; export the CLI session first");
+            }
+            let client = reqwest::Client::new();
+            let token = crate::providers::antigravity::credential(&client).await?;
+            {
+                let mut st = state.write().expect("state lock");
+                st.vault.set(format!("host:{host_id}:oauth"), token.clone());
+                if let Some(host) = st.hosts.get_mut(host_id) {
+                    host.auth = "oauth".into();
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+            }
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts.get(host_id).cloned().context("unknown host")?
+            };
+            let client = reqwest::Client::new();
+            let count = match catalog::sync_host(&client, &host, Some(&token)).await {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    save_catalog(&mut st)?;
+                    count
+                }
+                Err(e) => return Ok(json!({"ok": false, "error": format!("{e:#}")})),
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "models": count}))
+        }
         "auth.grok.import" => {
             let host_id = params
                 .get("host_id")

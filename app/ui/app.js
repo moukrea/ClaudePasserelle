@@ -33,6 +33,11 @@ const KINDS = [
   ["openai", "OpenAI"],
   ["mistral", "Mistral"],
   ["ollama", "Ollama"],
+  ["open_code", "OpenCode Zen"],
+  ["copilot", "GitHub Copilot"],
+  ["grok", "Grok Build"],
+  ["codebuddy", "CodeBuddy Code"],
+  ["antigravity", "Antigravity"],
   ["custom_openai", "Custom OpenAI"],
 ];
 
@@ -185,6 +190,11 @@ function providerMeta(kind) {
     custom_openai: { icon: "plug", hue: "#0f766e" },
     custom_anthropic: { icon: "globe", hue: "#0f766e" },
     anthropic_native: { icon: "spark", hue: "#e0532d" },
+    open_code: { icon: "box", hue: "#3b82f6" },
+    copilot: { icon: "key", hue: "#24292f" },
+    grok: { icon: "spark", hue: "#1d9bf0" },
+    codebuddy: { icon: "box", hue: "#00b96b" },
+    antigravity: { icon: "globe", hue: "#4285f4" },
   }[kind] || { icon: "globe", hue: "#7055f0" };
 }
 function providerAvatar(kind) {
@@ -762,10 +772,22 @@ function renderOverview() {
 }
 
 // ---------- hosts ----------
+/// Hosts that sign in through a browser/device flow instead of an API key.
+/// `start`/`finish` are the control methods; `short` is the per-host button.
+const OAUTH_KINDS = {
+  openai: { short: "ChatGPT", start: "auth.openai", finish: null, label: "ChatGPT" },
+  copilot: { short: "GitHub", start: "auth.copilot.start", finish: "auth.copilot.finish", label: "GitHub Copilot" },
+  grok: { short: "x.ai", start: "auth.grok.start", finish: "auth.grok.finish", label: "x.ai (Grok)" },
+  codebuddy: { short: "CodeBuddy", start: "auth.codebuddy.start", finish: "auth.codebuddy.finish", label: "CodeBuddy" },
+  // Antigravity signs in through its own CLI; the host adopts that session.
+  antigravity: { short: "Google", start: "auth.antigravity.import", finish: null, label: "Google (Antigravity)" },
+};
+function oauthKind(kind) { return OAUTH_KINDS[kind] || null; }
+
 function renderHosts() {
   const actions = [
     el("button", { class: "btn flat", type: "button", onclick: () => addHostModal() }, icon("plus"), "Ajouter un hôte"),
-    el("button", { class: "btn flat", type: "button", onclick: () => addOpenAIOAuth() }, icon("key"), "ChatGPT OAuth"),
+    el("button", { class: "btn flat", type: "button", onclick: () => addOAuthHostModal() }, icon("key"), "Connexion OAuth"),
     el("button", { class: "btn flat", type: "button", onclick: () => syncAllHosts() }, icon("refresh"), "Synchroniser"),
   ];
   const cards = S.hosts.map(hostCard);
@@ -836,7 +858,7 @@ function hostCard(h) {
     el("div", { class: "c-foot" },
       el("span", { class: "muted", text: "sync " + fmtWhen(h.last_sync) }),
       el("div", { class: "p-actions" },
-        h.kind === "openai" ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthOpenAI(h.id) }, icon("key"), "ChatGPT") : null,
+        oauthKind(h.kind) ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(h) }, icon("key"), oauthKind(h.kind).short) : null,
         el("button", { class: "btn flat sm", type: "button", onclick: () => syncHost(h.id) }, icon("refresh"), "Synchroniser"),
       ),
     ),
@@ -882,7 +904,9 @@ function editHostModal(h) {
     field("Nom", el("input", { class: "p-input", type: "text", value: name, oninput: (e) => { name = e.target.value; } })),
     field("Base URL", el("input", { class: "p-input", type: "text", value: base, placeholder: "Défaut du fournisseur", oninput: (e) => { base = e.target.value; } })),
     canKey ? field(h.has_key ? "Nouvelle clé API (optionnel)" : "Clé API", el("input", { class: "p-input", type: "password", placeholder: h.has_key ? "Laisser vide pour conserver" : "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
-    el("div", { class: "p-modal-note", text: canKey ? "Les modèles et le profil interne sont conservés. Une clé vide laisse la clé actuelle en place." : "Ce compte est connecté par OAuth ; le jeton est géré depuis ChatGPT." }),
+    el("div", { class: "p-modal-note", text: canKey
+      ? "Les modèles et le profil interne sont conservés. Une clé vide laisse la clé actuelle en place."
+      : `Ce compte est connecté par OAuth ; le jeton est renouvelé automatiquement depuis ${oauthKind(h.kind)?.label || "le fournisseur"}.` }),
   );
   modal({
     title: "Modifier l'hôte",
@@ -947,25 +971,75 @@ async function removeHost(h) {
   });
   m.box._modal = true;
 }
-async function oauthOpenAI(id) {
+/// Run a browser/device login for any OAuth host, then sync its catalog.
+async function oauthHost(h) {
+  const kind = oauthKind(h.kind);
+  if (!kind) return;
+  if (!kind.start) {
+    return act(async () => {
+      toast(`${kind.label} utilise le login de son CLI : lance-le puis resynchronise.`);
+      await call("catalog.sync", { id: h.id });
+      await refresh();
+    });
+  }
   await act(async () => {
-    toast("Continue dans le navigateur pour te connecter à ChatGPT…");
-    const out = await call("auth.openai", { host_id: id });
-    toast(out.mode === "api_key" ? `ChatGPT connecté · ${out.models || 0} modèles` : `ChatGPT connecté via Codex Responses · ${out.models || 0} modèles`);
+    toast(`Continue dans le navigateur pour connecter ${kind.label}…`);
+    const out = await call(kind.start, { host_id: h.id });
+    // Two-step device flow: show the code, wait for the browser, then finish.
+    if (kind.finish) {
+      const url = out.verification_url || "";
+      const code = out.user_code || "";
+      if (url || code) {
+        const confirmed = await new Promise((resolve) => {
+          modal({
+            title: `Connexion ${kind.label}`,
+            body: el("div", { class: "p-modal-form" },
+              el("div", { class: "p-modal-note", text: "Ouvre cette page, valide le code, puis reviens cliquer sur Terminer." }),
+              url ? el("div", { class: "p-modal-note mono", text: url }) : null,
+              code ? el("div", { class: "p-modal-note mono", text: `Code : ${code}` }) : null,
+            ),
+            actions: [
+              { label: "Annuler", onClick: () => { resolve(false); return true; } },
+              { label: "Terminer", primary: true, onClick: () => { resolve(true); return true; } },
+            ],
+            onClose: () => resolve(false),
+          });
+        });
+        if (!confirmed) return;
+      }
+      const done = await call(kind.finish, { host_id: h.id, start: out.start });
+      toast(done.ok ? `${kind.label} connecté · ${done.models || 0} modèles` : (done.error || "connexion échouée"));
+    } else {
+      toast(out.mode === "api_key" ? `${kind.label} connecté · ${out.models || 0} modèles` : `${kind.label} connecté via OAuth · ${out.models || 0} modèles`);
+    }
     await refresh();
     await loadModels();
   });
 }
-async function addOpenAIOAuth() {
-  await act(async () => {
-    const created = await call("hosts.add", { kind: "openai", label: "ChatGPT" });
-    const id = created.host?.id;
-    if (!id) throw new Error("hôte OpenAI non créé");
-    toast("Continue dans le navigateur pour te connecter à ChatGPT…");
-    const out = await call("auth.openai", { host_id: id });
-    toast(out.mode === "api_key" ? `ChatGPT connecté · ${out.models || 0} modèles` : `ChatGPT connecté via Codex Responses · ${out.models || 0} modèles`);
-    await refresh();
-    await loadModels();
+
+/// Add a host and immediately offer its OAuth login when it has one.
+async function addOAuthHostModal() {
+  const kinds = Object.entries(OAUTH_KINDS)
+    .filter(([, k]) => k.start)
+    .map(([value, k]) => ({ value, label: k.label }));
+  let chosen = kinds[0]?.value;
+  modal({
+    title: "Connexion OAuth",
+    body: el("div", { class: "p-modal-form" },
+      el("div", { class: "p-modal-note", text: "Choisis le fournisseur. Un hôte est créé puis le login s'ouvre." }),
+      select({ value: chosen, options: kinds, onChange: (v) => { chosen = v; } }),
+    ),
+    actions: [
+      { label: "Annuler" },
+      { label: "Continuer", primary: true, onClick: async () => {
+        const created = await call("hosts.add", { kind: chosen, label: OAUTH_KINDS[chosen].label });
+        const id = created.host?.id;
+        if (!id) throw new Error("hôte non créé");
+        await refresh();
+        await oauthHost({ id, kind: chosen });
+        return true;
+      } },
+    ],
   });
 }
 

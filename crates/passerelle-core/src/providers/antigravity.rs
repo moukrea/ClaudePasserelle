@@ -386,7 +386,10 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
                 Some(json!({
                     "name": name,
                     "description": tool.get("description").and_then(Value::as_str).unwrap_or(""),
-                    "parameters": tool.get("input_schema").cloned().unwrap_or_else(|| json!({"type": "object"}))
+                    "parameters": tool
+                        .get("input_schema")
+                        .map(|schema| gemini_schema(schema, schema, 0))
+                        .unwrap_or_else(|| json!({"type": "object"}))
                 }))
             })
             .collect();
@@ -504,6 +507,132 @@ fn image_part(block: &Value) -> Option<Value> {
 // ---------------------------------------------------------------------------
 // Response translation
 // ---------------------------------------------------------------------------
+
+/// A JSON Schema cut down to the OpenAPI subset Gemini accepts for function
+/// parameters: it refuses `$schema`, `additionalProperties`, `$ref`, `const`,
+/// type lists and most string formats with HTTP 400.
+fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
+    let Some(object) = schema.as_object() else {
+        return json!({});
+    };
+    if depth > 24 {
+        return json!({"type": "object"});
+    }
+    if let Some(target) = object.get("$ref").and_then(Value::as_str) {
+        let resolved = target
+            .strip_prefix('#')
+            .and_then(|pointer| root.pointer(pointer))
+            .filter(|found| *found != schema);
+        return match resolved {
+            Some(found) => gemini_schema(found, root, depth + 1),
+            None => json!({"type": "object"}),
+        };
+    }
+    let mut out = serde_json::Map::new();
+    for (key, value) in object {
+        match key.as_str() {
+            "type" => match value {
+                Value::Array(types) => {
+                    let named: Vec<&Value> = types.iter().filter(|t| t.as_str() != Some("null")).collect();
+                    if let Some(first) = named.first() {
+                        out.insert("type".into(), (*first).clone());
+                    }
+                    if named.len() < types.len() {
+                        out.insert("nullable".into(), Value::Bool(true));
+                    }
+                }
+                other => {
+                    out.insert("type".into(), other.clone());
+                }
+            },
+            "properties" => {
+                if let Some(properties) = value.as_object() {
+                    let mapped = properties
+                        .iter()
+                        .map(|(name, sub)| (name.clone(), gemini_schema(sub, root, depth + 1)))
+                        .collect();
+                    out.insert("properties".into(), Value::Object(mapped));
+                }
+            }
+            "items" => {
+                let item = value.as_array().and_then(|items| items.first()).unwrap_or(value);
+                out.insert("items".into(), gemini_schema(item, root, depth + 1));
+            }
+            "anyOf" | "oneOf" => {
+                if let Some(options) = value.as_array() {
+                    let mapped: Vec<Value> = options
+                        .iter()
+                        .filter(|o| o.get("type").and_then(Value::as_str) != Some("null"))
+                        .map(|o| gemini_schema(o, root, depth + 1))
+                        .collect();
+                    if mapped.len() < options.len() {
+                        out.insert("nullable".into(), Value::Bool(true));
+                    }
+                    match mapped.len() {
+                        0 => {}
+                        1 => {
+                            if let Value::Object(only) = &mapped[0] {
+                                for (k, v) in only {
+                                    out.entry(k.clone()).or_insert_with(|| v.clone());
+                                }
+                            }
+                        }
+                        _ => {
+                            out.insert("anyOf".into(), Value::Array(mapped));
+                        }
+                    }
+                }
+            }
+            "allOf" => {
+                for part in value.as_array().into_iter().flatten() {
+                    if let Value::Object(part) = gemini_schema(part, root, depth + 1) {
+                        for (k, v) in part {
+                            out.entry(k).or_insert(v);
+                        }
+                    }
+                }
+            }
+            "enum" => {
+                if value.as_array().is_some_and(|v| v.iter().all(Value::is_string)) {
+                    out.insert("enum".into(), value.clone());
+                }
+            }
+            "const" => {
+                if value.is_string() {
+                    out.insert("enum".into(), json!([value]));
+                }
+            }
+            "format" => {
+                if matches!(value.as_str(), Some("date-time" | "enum" | "int32" | "int64" | "float" | "double")) {
+                    out.insert("format".into(), value.clone());
+                }
+            }
+            "description" | "title" | "nullable" | "required" | "minItems" | "maxItems" | "minLength"
+            | "maxLength" | "pattern" | "minimum" | "maximum" | "minProperties" | "maxProperties"
+            | "default" | "example" | "propertyOrdering" => {
+                out.insert(key.clone(), value.clone());
+            }
+            _ => {}
+        }
+    }
+    // A `required` entry must name a declared property.
+    if let Some(Value::Array(required)) = out.get("required").cloned() {
+        let declared = out.get("properties").and_then(Value::as_object);
+        let kept: Vec<Value> = required
+            .into_iter()
+            .filter(|name| name.as_str().is_some_and(|n| declared.is_some_and(|d| d.contains_key(n))))
+            .collect();
+        if kept.is_empty() {
+            out.remove("required");
+        } else {
+            out.insert("required".into(), Value::Array(kept));
+        }
+    }
+    if !out.contains_key("type") && out.contains_key("properties") {
+        out.insert("type".into(), json!("object"));
+    }
+    Value::Object(out)
+}
 
 /// Gemini ends a turn that calls a function with `STOP`; Claude Code needs
 /// `tool_use` there.
@@ -756,6 +885,36 @@ mod tests {
         let request = super::translate_request(&replay, "gemini-4-hydrogen-high").unwrap();
         assert_eq!(request["request"]["contents"][1]["parts"][0]["thoughtSignature"], "SIG1");
         assert_eq!(request["request"]["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
+    }
+
+    #[test]
+    fn tool_schemas_keep_to_what_gemini_accepts() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": {"type": "string", "format": "uri", "description": "p"},
+                "mode": {"const": "fast"},
+                "limit": {"type": ["integer", "null"], "exclusiveMinimum": 0},
+                "item": {"$ref": "#/$defs/Item"},
+                "list": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+            },
+            "required": ["path", "ghost"],
+            "$defs": {"Item": {"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": false}}
+        });
+        let out = super::gemini_schema(&schema, &schema, 0);
+        assert_eq!(out, json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "p"},
+                "mode": {"enum": ["fast"]},
+                "limit": {"type": "integer", "nullable": true},
+                "item": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "list": {"type": "array", "items": {"type": "string", "nullable": true}}
+            },
+            "required": ["path"]
+        }));
     }
 
     #[test]

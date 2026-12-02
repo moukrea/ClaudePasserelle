@@ -171,6 +171,9 @@ pub fn build(hosts: &Hosts, cache: &CatalogCache, picker: &PickerProjection) -> 
         out.model_settings.insert(
             alias.clone(),
             json!({
+                // Only `autoCompactWindow` and `effortLevel` are read from
+                // `modelSettings`; the unknown-model 1M window is handled by
+                // the installer's CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT.
                 "autoCompactWindow": model.context.max(100_000),
                 "maxEffortLevel": max_effort(model),
             }),

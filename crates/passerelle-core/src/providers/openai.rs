@@ -599,14 +599,17 @@ pub(crate) fn tool_result_text(content: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Array(blocks)) => blocks
             .iter()
-            .filter_map(|b| {
-                if b.get("type").and_then(Value::as_str) == Some("text") {
-                    b.get("text").and_then(Value::as_str).map(str::to_string)
-                } else if b.get("type").and_then(Value::as_str) == Some("image") {
-                    Some("[image]".to_string())
-                } else {
-                    None
-                }
+            .filter_map(|b| match b.get("type").and_then(Value::as_str) {
+                Some("text") => b.get("text").and_then(Value::as_str).map(str::to_string),
+                Some("image") => Some("[image]".to_string()),
+                // Tool search hands a model a `tool_reference` instead of the
+                // tool's schema; that is how the tool gets loaded, so dropping
+                // it loses the call.
+                Some("tool_reference") => b
+                    .get("tool_name")
+                    .and_then(Value::as_str)
+                    .map(|name| format!("[tool loaded: {name}]")),
+                _ => None,
             })
             .collect::<Vec<_>>()
             .join("\n"),

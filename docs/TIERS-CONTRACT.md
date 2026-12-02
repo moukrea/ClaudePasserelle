@@ -54,9 +54,12 @@ fetched daily by the daemon from
   }],
   "clis": [{ "key": "opencode", "name": "OpenCode", "provider_key": "oc", "free_plan": null, "free_cli_only": true }],
   "cache": [{                          // config/cache.json of the skill, one row per provider, optional model override
-    "provider_key": "anthropic", "model": "*",   // or a model-name glob ("gemini-2.5*")
+    "provider_key": "anthropic", "model": "*",   // or a glob on the lowercased, hyphenated display name
+                                                 // ("gemini-4*"); the longest matching pattern wins
     "via": "api",                     // or a CLI / plan channel key when the row is about one
-    "mode": "explicit",               // explicit | automatic | none | unknown
+    "mode": "explicit",               // explicit | automatic | none | unknown | pass_through
+                                      // (pass_through: a gateway such as OpenRouter; use the row of the
+                                      // provider that serves the model upstream)
     "ttl_s": 300,                     // idle lifetime; null when unknown
     "ttl_max_s": 3600,                // longest TTL the caller can ask for, or null
     "effort_breaks": false,           // does changing effort lose the cache?

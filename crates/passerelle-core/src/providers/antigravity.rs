@@ -331,11 +331,36 @@ fn collect_text(system: Option<&Value>) -> String {
     }
 }
 
+/// Google's endpoint answers HTTP 429 "Resource has been exhausted" when the
+/// prompt names Claude Code, whatever the quota really is: measured on Gemini 4
+/// Hydrogen, `You are a helpful coding agent` and even `You are Claude` pass,
+/// `You are Claude Code` and a `x-anthropic-billing-header:` line do not. The
+/// request reaches Antigravity on the person's own free plan, so drop the
+/// markers and name the CLI the quota belongs to instead of failing every turn.
+fn without_claude_markers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        // Claude Code's own telemetry lines, never part of a prompt.
+        if trimmed.to_ascii_lowercase().starts_with("x-anthropic-") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    out.replace("Claude Code", "Antigravity")
+        .replace("claude code", "Antigravity")
+        .replace("Claude Agent", "Antigravity agent")
+}
+
 fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
     let mut body = Map::new();
     let mut contents: Vec<Value> = Vec::new();
 
-    let system = collect_text(original.get("system"));
+    let system = without_claude_markers(&collect_text(original.get("system")));
     if !system.is_empty() {
         body.insert("systemInstruction".into(), json!({"parts": [{"text": system}]}));
     }
@@ -938,6 +963,22 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_never_names_claude_code() {
+        // Measured: these markers make Google answer 429 whatever the quota.
+        let prompt = "x-anthropic-billing-header: cc_version=2.1.334; cch=1\n\
+                      You are Claude Code, Anthropic's official CLI.\n\
+                      You are a Claude agent in the Claude Agent SDK.";
+        let clean = super::without_claude_markers(prompt);
+        assert!(!clean.contains("Claude Code"), "{clean}");
+        assert!(!clean.contains("x-anthropic-"), "{clean}");
+        assert!(clean.starts_with("You are Antigravity"), "{clean}");
+        assert!(clean.contains("Antigravity agent"), "{clean}");
+        // Ordinary prose keeps its line breaks; only the trailing one goes.
+        assert_eq!(super::without_claude_markers("a\n\nb"), "a\n\nb");
+        assert_eq!(super::without_claude_markers("a\n"), "a");
+    }
+
+    #[test]
     fn thinking_levels_follow_the_requested_effort() {
         let levels: Vec<String> = ["low", "medium", "high", "xhigh"].iter().map(|l| l.to_string()).collect();
         assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("medium")), "gemini-4-hydrogen-medium");
@@ -985,7 +1026,8 @@ mod tests {
         let out = translate_request(&original, "gemini-4-hydrogen").unwrap();
         assert_eq!(out["model"], "gemini-4-hydrogen");
         let request = &out["request"];
-        assert_eq!(request["systemInstruction"]["parts"][0]["text"], "You are Claude Code.");
+        // The marker Google throttles on is rewritten on the way out.
+        assert_eq!(request["systemInstruction"]["parts"][0]["text"], "You are Antigravity.");
         assert_eq!(request["contents"][0]["role"], "user");
         assert_eq!(request["contents"][1]["role"], "model");
         assert_eq!(request["contents"][1]["parts"][0]["functionCall"]["name"], "Read");

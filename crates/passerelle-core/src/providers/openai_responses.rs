@@ -30,6 +30,10 @@ pub async fn forward(
     access_token: &str,
     account_id: Option<&str>,
     headers: &HeaderMap,
+    // Headers the host declares for itself (`Host::request_headers`): the
+    // Grok proxy answers 426 "your CLI is outdated" without its client
+    // identity, which used to be left to the Codex defaults below.
+    host_headers: &[(String, String)],
     bytes: Bytes,
     upstream_id: &str,
     virtual_model: &str,
@@ -65,9 +69,14 @@ pub async fn forward(
     if let Some(session) = headers
         .get("x-claude-code-session-id")
         .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.is_empty() && v.len() <= 256)
     {
         builder = builder.header("session_id", session);
+    }
+    // Host identity last, so a provider's own values win over the Codex
+    // defaults above (a Grok call must not claim to be the Codex CLI).
+    for (name, value) in host_headers {
+        builder = builder.header(name.as_str(), value.as_str());
     }
 
     let upstream = builder
@@ -707,6 +716,7 @@ mod tests {
             "access-token",
             Some("acct_1"),
             &headers,
+            &[("x-grok-client-version".to_string(), "1.0.97".to_string())],
             Bytes::from(body.to_string()),
             "gpt-5.2",
             "passerelle/claude-x",

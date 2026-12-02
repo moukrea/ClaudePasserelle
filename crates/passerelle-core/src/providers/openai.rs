@@ -394,7 +394,7 @@ fn map_effort<'a>(
 
 /// Effort levels from cheapest to most expensive, so an unsupported request
 /// can step down to the nearest accepted level.
-const EFFORT_LADDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(crate) const EFFORT_LADDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 fn effort_rank(level: &str) -> Option<usize> {
     EFFORT_LADDER.iter().position(|known| *known == level)
@@ -404,7 +404,7 @@ fn effort_rank(level: &str) -> Option<usize> {
 /// lower level, else the closest higher one. Anthropic's `xhigh` has no
 /// OpenAI equivalent on models that stop at `high`, and some models reject
 /// `medium` — both land on a neighbour instead of a 400.
-fn negotiate_effort<'a>(requested: &'a str, supported: &'a [String]) -> &'a str {
+pub(crate) fn negotiate_effort<'a>(requested: &'a str, supported: &'a [String]) -> &'a str {
     let accepts = |level: &str| supported.iter().any(|s| s.eq_ignore_ascii_case(level));
     if accepts(requested) {
         return requested;

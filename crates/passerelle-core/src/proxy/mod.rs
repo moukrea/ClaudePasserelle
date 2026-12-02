@@ -710,6 +710,7 @@ async fn forward_route(
                 bytes,
                 &route.upstream_id,
                 &route.virtual_model,
+                &supported_efforts,
             )
             .await?;
             return Ok(crate::usage::tap_response(response, meta, &usage_path));

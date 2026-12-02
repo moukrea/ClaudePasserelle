@@ -1119,6 +1119,45 @@ fn normalise_labels(models: &mut [ModelRef], kind: HostKind) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn antigravity_thinking_levels_become_one_model() {
+        let host = Host { id: "antigravity-1".into(), kind: HostKind::Antigravity, ..Host::default() };
+        let text = r#"{
+          "models": {
+            "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": true, "supportsThinking": true},
+            "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+            "gemini-4-hydrogen-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+            "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+            "gemini-4-hydrogen-tiered-high": {"displayName": "Gemini 4 Hydrogen (High)"},
+            "gemini-4-hydrogen-sonar": {},
+            "gemini-3-flash": {"displayName": "Gemini 3 Flash", "maxTokens": 1048576, "maxOutputTokens": 65536},
+            "gemini-2.5-flash": {"displayName": "Gemini 3.5 Flash Lite"},
+            "gemini-3.5-flash-lite": {"displayName": "Gemini 3.5 Flash Lite"},
+            "gemini-3.8-flash-tiered": {},
+            "gemini-3.1-flash-image": {"displayName": "Gemini 3.1 Flash Image"},
+            "tab_flash_lite_preview": {},
+            "claude-opus-5-5-disabled": {"displayName": "Claude Opus 5.5", "disabled": true}
+          },
+          "imageGenerationModelIds": ["gemini-3.1-flash-image"],
+          "groupedModels": {
+            "gemini-4-hydrogen": {"displayName": "Gemini 4 Hydrogen", "supportedThinkingLevels": [
+              {"thinkingSuffix": "low"}, {"thinkingSuffix": "medium"}, {"thinkingSuffix": "high"}, {"thinkingSuffix": "xhigh"}
+            ]}
+          }
+        }"#;
+        let rows = antigravity_models(text, &host, "now").unwrap();
+        let ids: Vec<&str> = rows.iter().map(|m| m.upstream_id.as_str()).collect();
+        assert_eq!(ids, vec!["gemini-4-hydrogen", "gemini-3-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash-tiered"]);
+        assert_eq!(rows[3].label, "Gemini 3.8 Flash Tiered");
+        let hydrogen = &rows[0];
+        assert_eq!(hydrogen.label, "Gemini 4 Hydrogen");
+        assert_eq!(hydrogen.efforts, vec!["low", "medium", "high", "xhigh"]);
+        assert_eq!(hydrogen.max_output, 262_144);
+        assert!(hydrogen.vision);
+        assert_eq!(rows[1].label, "Gemini 3 Flash");
+        assert!(rows[1].efforts.is_empty());
+    }
+
     use super::*;
     use axum::extract::State;
     use axum::http::{header, HeaderMap, StatusCode, Uri};
@@ -1702,6 +1741,157 @@ mod tests {
     }
 }
 
+/// Turn Antigravity's catalog into model rows.
+///
+/// The payload is a map keyed by model id, in camelCase
+/// (`{"models": {"gemini-4-hydrogen-high": {"displayName": …}}}`), plus
+/// `groupedModels`, which names the models served as one id per thinking
+/// level: `gemini-4-hydrogen` with `supportedThinkingLevels` low…xhigh is
+/// listed as `gemini-4-hydrogen-low`, `-medium`, `-high`, `-xhigh` (and
+/// `-tiered-<level>` copies on another quota tier). Claude Code picks the
+/// effort per request, so a group becomes one row whose `efforts` are those
+/// levels; the adapter appends the level the request asks for. Autocomplete
+/// models (`tab_*`), the internal safety monitor (`*-sonar`), image
+/// generators (`imageGenerationModelIds`) and models the plan cannot serve
+/// (`-disabled`, `disabled: true`) are left out. Legacy ids the endpoint now
+/// serves as another model carry that model's name (`gemini-2.5-flash` says
+/// "Gemini 3.5 Flash Lite"): when a row's own id is that name, the legacy
+/// aliases go.
+fn antigravity_models(text: &str, host: &Host, now: &str) -> Result<Vec<ModelRef>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct List {
+        #[serde(default)]
+        models: std::collections::BTreeMap<String, Model>,
+        #[serde(default)]
+        grouped_models: std::collections::BTreeMap<String, Group>,
+        #[serde(default)]
+        image_generation_model_ids: Vec<String>,
+    }
+    #[derive(Deserialize, Clone, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct Model {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        max_output_tokens: Option<u32>,
+        #[serde(default)]
+        supports_images: bool,
+        #[serde(default)]
+        supports_thinking: Option<bool>,
+        #[serde(default)]
+        disabled: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Group {
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        supported_thinking_levels: Vec<Level>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Level {
+        thinking_suffix: String,
+    }
+
+    let list: List = serde_json::from_str(text)?;
+    let row = |id: String, m: &Model, label: String, efforts: Vec<String>| ModelRef {
+        family: family_of(&id),
+        key: format!("{}/{}", host.id, id),
+        host_id: host.id.clone(),
+        upstream_id: id,
+        label,
+        context: m.max_tokens.unwrap_or(1_000_000),
+        max_output: m.max_output_tokens.unwrap_or(32_000),
+        tools: true,
+        vision: m.supports_images,
+        pdf: false,
+        reasoning: m.supports_thinking.unwrap_or(true),
+        structured_outputs: false,
+        cache: CacheSupport::Automatic,
+        free: true,
+        pricing: Pricing::default(),
+        capabilities_source: "antigravity".into(),
+        last_seen: now.to_string(),
+        latest: false,
+        efforts,
+        canonical_id: String::new(),
+    };
+
+    let mut rows = Vec::new();
+    let mut grouped = std::collections::BTreeSet::new();
+    for (base, group) in &list.grouped_models {
+        let levels: Vec<String> = group
+            .supported_thinking_levels
+            .iter()
+            .map(|l| l.thinking_suffix.clone())
+            .filter(|level| list.models.contains_key(&format!("{base}-{level}")))
+            .collect();
+        if levels.is_empty() {
+            continue;
+        }
+        for level in &group.supported_thinking_levels {
+            grouped.insert(format!("{base}-{}", level.thinking_suffix));
+            grouped.insert(format!("{base}-tiered-{}", level.thinking_suffix));
+        }
+        // Capabilities are the same at every level; take the first one's.
+        let first = &list.models[&format!("{base}-{}", levels[0])];
+        let label = group.display_name.clone().unwrap_or_else(|| base.clone());
+        rows.push(row(base.clone(), first, label, levels));
+    }
+    for (id, m) in &list.models {
+        if grouped.contains(id)
+            || m.disabled
+            || id.ends_with("-disabled")
+            || id.starts_with("tab_")
+            || id.ends_with("-sonar")
+        {
+            continue;
+        }
+        // `models/gemini-3-flash` -> `gemini-3-flash`.
+        let id = m
+            .name
+            .as_deref()
+            .map(|name| name.rsplit('/').next().unwrap_or(name).to_string())
+            .unwrap_or_else(|| id.clone());
+        if list.image_generation_model_ids.contains(&id) {
+            continue;
+        }
+        let label = m.display_name.clone().unwrap_or_else(|| readable(&id));
+        rows.push(row(id, m, label, Vec::new()));
+    }
+    let slug = |label: &str| label.to_ascii_lowercase().replace(' ', "-");
+    let named: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|m| m.upstream_id == slug(&m.label))
+        .map(|m| m.label.clone())
+        .collect();
+    rows.retain(|m| m.upstream_id == slug(&m.label) || !named.contains(&m.label));
+    Ok(rows)
+}
+
+/// `gemini-3.8-flash-tiered` -> `Gemini 3.8 Flash Tiered`, for a model the
+/// endpoint lists without a display name.
+fn readable(id: &str) -> String {
+    id.split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Antigravity publishes its catalog on the same cloudcode endpoint.
 /// The payload is Gemini-shaped (`models` with `name`/`displayName`), and the
 /// free plan only serves a subset, so keep whatever the account is offered.
@@ -1729,74 +1919,14 @@ async fn sync_antigravity_models(
     if !status.is_success() {
         bail!("Antigravity model list HTTP {status}: {}", response_snippet(&text));
     }
-    /// The cloudcode catalog is a map keyed by model id, not a list:
-    /// {"models": {"gemini-4-hydrogen": {"displayName": …}}}
-    #[derive(Deserialize)]
-    struct List {
-        #[serde(default)]
-        models: std::collections::BTreeMap<String, Model>,
-    }
-    #[derive(Deserialize)]
-    struct Model {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        display_name: Option<String>,
-        #[serde(default)]
-        displayname: Option<String>,
-        #[serde(default)]
-        input_token_limit: Option<u32>,
-        #[serde(default)]
-        context_length: Option<u32>,
-    }
-    let list: List = serde_json::from_str(&text).with_context(|| {
+    let now = crate::store::now_rfc3339();
+    let models = antigravity_models(&text, host, &now).with_context(|| {
         format!(
             "parse Antigravity model list ({} bytes): {}",
             text.len(),
             response_snippet(&text)
         )
     })?;
-    let now = crate::store::now_rfc3339();
-    let models = list
-        .models
-        .into_iter()
-        // `-disabled` marks a model the plan cannot serve (Claude on Free).
-        .filter(|(id, _)| !id.ends_with("-disabled"))
-        .map(|(id, m)| {
-            // `models/gemini-4-hydrogen` -> `gemini-4-hydrogen`.
-            let id = m
-                .name
-                .as_deref()
-                .map(|name| name.rsplit('/').next().unwrap_or(name).to_string())
-                .unwrap_or(id);
-            let label = m
-                .display_name
-                .or(m.displayname)
-                .unwrap_or_else(|| id.clone());
-            ModelRef {
-                family: family_of(&id),
-                key: format!("{}/{}", host.id, id),
-                host_id: host.id.clone(),
-                upstream_id: id,
-                label,
-                context: m.input_token_limit.or(m.context_length).unwrap_or(1_000_000),
-                max_output: 32_000,
-                tools: true,
-                vision: false,
-                pdf: false,
-                reasoning: true,
-                structured_outputs: false,
-                cache: CacheSupport::Automatic,
-                free: true,
-                pricing: Pricing::default(),
-                capabilities_source: "antigravity".into(),
-                last_seen: now.clone(),
-                latest: false,
-                efforts: Vec::new(),
-                canonical_id: String::new(),
-            }
-        })
-        .collect();
     Ok(HostCatalog {
         fetched_at: now,
         models,

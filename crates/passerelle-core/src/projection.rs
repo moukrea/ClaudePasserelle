@@ -59,10 +59,19 @@ pub fn behaves_as(model: &ModelRef) -> &'static str {
     }
 }
 
-/// Claude Code caps `/effort` per model row. A reasoning model that can take a
-/// real effort argument gets `max`; a non-reasoning one gets `high` so the
-/// picker still offers a usable range without advertising effort it ignores.
+/// Claude Code caps `/effort` per model row. A model that declares its levels
+/// gets the highest of them Claude Code knows; otherwise a reasoning model
+/// gets `max` and a non-reasoning one `high`, so the picker still offers a
+/// usable range without advertising effort it ignores.
 fn max_effort(model: &ModelRef) -> &'static str {
+    const CLAUDE_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+    if let Some(top) = CLAUDE_LEVELS
+        .iter()
+        .rev()
+        .find(|level| model.efforts.iter().any(|e| e == *level))
+    {
+        return top;
+    }
     if model.reasoning {
         "max"
     } else {
@@ -220,6 +229,9 @@ mod tests {
         reasoning.reasoning = true;
         assert_eq!(max_effort(&reasoning), "max");
         assert_eq!(max_effort(&model("h", "plain", false, 200_000, true)), "high");
+        let mut levels = model("a", "gemini-4-hydrogen", false, 1_000_000, true);
+        levels.efforts = vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()];
+        assert_eq!(max_effort(&levels), "xhigh");
     }
 
     #[test]

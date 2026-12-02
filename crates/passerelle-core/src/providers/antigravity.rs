@@ -18,6 +18,42 @@ use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+/// Gemini 3 and later sign each function call (`thoughtSignature`) and refuse
+/// a replayed call without its signature. Claude Code replays `tool_use`
+/// blocks, which have no room for it, so keep each call's signature by the
+/// `tool_use` id this adapter gave it. After a daemon restart the cache is
+/// empty: Google documents this placeholder for calls whose signature is lost.
+static SIGNATURES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+const LOST_SIGNATURE: &str = "skip_thought_signature_validator";
+
+fn remember_signature(tool_use_id: &str, part: &Value) {
+    let Some(signature) = part.get("thoughtSignature").and_then(Value::as_str) else {
+        return;
+    };
+    let mut cache = SIGNATURES.lock().expect("signature cache");
+    if cache.len() > 4096 {
+        cache.clear();
+    }
+    cache.insert(tool_use_id.to_string(), signature.to_string());
+}
+
+fn signature_for(tool_use_id: &str) -> String {
+    SIGNATURES
+        .lock()
+        .expect("signature cache")
+        .get(tool_use_id)
+        .cloned()
+        .unwrap_or_else(|| LOST_SIGNATURE.to_string())
+}
+
+/// The generate payload. `v1internal` wraps every response, streamed chunks
+/// included, as `{"response": {"candidates": …}, "traceId": …}`.
+fn payload(value: &Value) -> &Value {
+    value.get("response").unwrap_or(value)
+}
 
 /// The CLI's OAuth client, used to refresh an expired access token. The
 /// credentials are not committed: set them in the environment (or in the
@@ -98,22 +134,29 @@ pub async fn forward(
     bytes: Bytes,
     upstream_id: &str,
     virtual_model: &str,
+    thinking_levels: &[String],
 ) -> Result<Response> {
-    let original: Value = serde_json::from_slice(&bytes)
+    let mut original: Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
+    crate::providers::fold_midconversation_effort(&mut original);
+    let variant = variant_for(upstream_id, thinking_levels, requested_effort(&original));
+    let upstream_id = variant.as_str();
     let stream = original
         .get("stream")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        // The Messages API answers in one piece unless asked to stream.
+        .unwrap_or(false);
     let body = translate_request(&original, upstream_id)?;
     let token = credential(client).await?;
     let method = if stream { ":streamGenerateContent" } else { ":generateContent" };
-    let url = format!("{}/v1internal{method}?alt=sse", base_url());
+    // `alt=sse` turns any answer into an event stream; only ask for it when
+    // streaming, or the one-piece answer cannot be parsed as JSON.
+    let url = format!("{}/v1internal{method}{}", base_url(), if stream { "?alt=sse" } else { "" });
 
     let mut request = client
         .post(&url)
         .header("content-type", "application/json")
-        .header("accept", "text/event-stream")
+        .header("accept", if stream { "text/event-stream" } else { "application/json" })
         .header("accept-encoding", "identity")
         .bearer_auth(token)
         .json(&body);
@@ -159,6 +202,27 @@ pub async fn forward(
         axum::http::HeaderValue::from_static("text/event-stream"),
     );
     Ok(out)
+}
+
+/// The effort Claude Code asks for: `output_config.effort`, or the lowest
+/// level when thinking is off.
+fn requested_effort(original: &Value) -> Option<&str> {
+    if original.pointer("/thinking/type").and_then(Value::as_str) == Some("disabled") {
+        return Some("none");
+    }
+    original.pointer("/output_config/effort").and_then(Value::as_str)
+}
+
+/// The upstream id for a request. A model Antigravity serves as one id per
+/// thinking level (`gemini-4-hydrogen-high`) is cataloged once with those
+/// levels; append the level closest to the requested effort (`high` when the
+/// request names none, as the Antigravity client defaults to).
+pub(crate) fn variant_for(base: &str, levels: &[String], requested: Option<&str>) -> String {
+    if levels.is_empty() {
+        return base.to_string();
+    }
+    let level = crate::providers::openai::negotiate_effort(requested.unwrap_or("high"), levels);
+    format!("{base}-{level}")
 }
 
 /// Resolve a usable access token, refreshing the bundle when it expired.
@@ -273,9 +337,26 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
         body.insert("systemInstruction".into(), json!({"parts": [{"text": system}]}));
     }
 
+    // A functionResponse names the function, not the call: map each
+    // tool_use id of the conversation to its tool name.
+    let names: HashMap<String, String> = original
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message.get("content").and_then(Value::as_array))
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter_map(|block| {
+            Some((
+                block.get("id")?.as_str()?.to_string(),
+                block.get("name")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
     if let Some(messages) = original.get("messages").and_then(Value::as_array) {
         for message in messages {
-            translate_message(message, &mut contents)?;
+            translate_message(message, &names, &mut contents)?;
         }
     }
     body.insert("contents".into(), Value::Array(contents));
@@ -347,7 +428,11 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
     }))
 }
 
-fn translate_message(message: &Value, out: &mut Vec<Value>) -> Result<()> {
+fn translate_message(
+    message: &Value,
+    names: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<()> {
     let role = message
         .get("role")
         .and_then(Value::as_str)
@@ -371,16 +456,18 @@ fn translate_message(message: &Value, out: &mut Vec<Value>) -> Result<()> {
                         }
                     }
                     Some("tool_use") => {
-                        parts.push(json!({"functionCall": {
-                            "name": block.get("name").and_then(Value::as_str).unwrap_or("tool"),
-                            "args": block.get("input").cloned().unwrap_or_else(|| json!({}))
-                        }}));
+                        let id = block.get("id").and_then(Value::as_str).unwrap_or("");
+                        parts.push(json!({
+                            "functionCall": {
+                                "name": block.get("name").and_then(Value::as_str).unwrap_or("tool"),
+                                "args": block.get("input").cloned().unwrap_or_else(|| json!({}))
+                            },
+                            "thoughtSignature": signature_for(id)
+                        }));
                     }
                     Some("tool_result") => {
-                        let name = block
-                            .get("tool_use_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("tool");
+                        let id = block.get("tool_use_id").and_then(Value::as_str).unwrap_or("tool");
+                        let name = names.get(id).map(String::as_str).unwrap_or(id);
                         parts.push(json!({"functionResponse": {
                             "name": name,
                             "response": {"content": crate::providers::openai::tool_result_text(block.get("content"))}
@@ -418,7 +505,12 @@ fn image_part(block: &Value) -> Option<Value> {
 // Response translation
 // ---------------------------------------------------------------------------
 
-fn finish_reason(reason: Option<&str>) -> &'static str {
+/// Gemini ends a turn that calls a function with `STOP`; Claude Code needs
+/// `tool_use` there.
+fn finish_reason(reason: Option<&str>, called_tools: bool) -> &'static str {
+    if called_tools && matches!(reason, None | Some("STOP")) {
+        return "tool_use";
+    }
     match reason {
         Some("STOP") => "end_turn",
         Some("MAX_TOKENS") => "max_tokens",
@@ -428,6 +520,7 @@ fn finish_reason(reason: Option<&str>) -> &'static str {
 }
 
 fn usage_of(value: &Value) -> (u64, u64) {
+    let value = payload(value);
     let input = value
         .get("usageMetadata")
         .and_then(|u| u.get("promptTokenCount"))
@@ -442,7 +535,7 @@ fn usage_of(value: &Value) -> (u64, u64) {
 }
 
 fn translate_response(value: &Value, virtual_model: &str) -> Result<Value> {
-    let candidate = value
+    let candidate = payload(value)
         .get("candidates")
         .and_then(Value::as_array)
         .and_then(|items| items.first())
@@ -456,15 +549,19 @@ fn translate_response(value: &Value, virtual_model: &str) -> Result<Value> {
         for part in parts {
             if let Some(text) = part.get("text").and_then(Value::as_str) {
                 if part.get("thought").and_then(Value::as_bool) == Some(true) {
-                    content.push(json!({"type": "thinking", "thinking": text}));
+                    if !text.is_empty() {
+                        content.push(json!({"type": "thinking", "thinking": text}));
+                    }
                 } else {
                     content.push(json!({"type": "text", "text": text}));
                 }
             }
             if let Some(call) = part.get("functionCall") {
+                let id = format!("toolu_{}", uuid::Uuid::new_v4().simple());
+                remember_signature(&id, part);
                 content.push(json!({
                     "type": "tool_use",
-                    "id": format!("toolu_{}", uuid::Uuid::new_v4().simple()),
+                    "id": id,
                     "name": call.get("name").and_then(Value::as_str).unwrap_or("tool"),
                     "input": call.get("args").cloned().unwrap_or_else(|| json!({}))
                 }));
@@ -478,7 +575,10 @@ fn translate_response(value: &Value, virtual_model: &str) -> Result<Value> {
         "role": "assistant",
         "model": virtual_model,
         "content": content,
-        "stop_reason": finish_reason(candidate.get("finishReason").and_then(Value::as_str)),
+        "stop_reason": finish_reason(
+            candidate.get("finishReason").and_then(Value::as_str),
+            content.iter().any(|block| block["type"] == "tool_use"),
+        ),
         "stop_sequence": Value::Null,
         "usage": {
             "input_tokens": input,
@@ -502,6 +602,7 @@ fn translate_stream(
         let mut started = false;
         let (mut input, mut output) = (0u64, 0u64);
         let mut finish: Option<String> = None;
+        let mut called_tools = false;
 
         while let Some(chunk) = stream.next().await {
             let bytes = match chunk {
@@ -544,7 +645,7 @@ fn translate_stream(
                     input = input.max(chunk_input);
                     output = output.max(chunk_output);
 
-                    let Some(candidate) = value
+                    let Some(candidate) = payload(&value)
                         .get("candidates")
                         .and_then(Value::as_array)
                         .and_then(|items| items.first())
@@ -559,7 +660,9 @@ fn translate_stream(
                     else { continue };
 
                     for part in parts {
-                        if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        // Gemini's thought summaries are not the answer.
+                        let thought = part.get("thought").and_then(Value::as_bool) == Some(true);
+                        if let Some(text) = part.get("text").and_then(Value::as_str).filter(|_| !thought) {
                             if !text.is_empty() {
                                 if !text_open {
                                     yield Ok(sse("content_block_start", json!({
@@ -584,12 +687,15 @@ fn translate_stream(
                                 text_open = false;
                                 block += 1;
                             }
+                            let id = format!("toolu_{}", uuid::Uuid::new_v4().simple());
+                            remember_signature(&id, part);
+                            called_tools = true;
                             yield Ok(sse("content_block_start", json!({
                                 "type": "content_block_start",
                                 "index": block,
                                 "content_block": {
                                     "type": "tool_use",
-                                    "id": format!("toolu_{}", uuid::Uuid::new_v4().simple()),
+                                    "id": id,
                                     "name": call.get("name").and_then(Value::as_str).unwrap_or("tool"),
                                     "input": {}
                                 }
@@ -616,7 +722,7 @@ fn translate_stream(
         }
         yield Ok(sse("message_delta", json!({
             "type": "message_delta",
-            "delta": {"stop_reason": finish_reason(finish.as_deref()), "stop_sequence": Value::Null},
+            "delta": {"stop_reason": finish_reason(finish.as_deref(), called_tools), "stop_sequence": Value::Null},
             "usage": {"input_tokens": input, "output_tokens": output}
         })));
         yield Ok(sse("message_stop", json!({"type": "message_stop"})));
@@ -625,6 +731,47 @@ fn translate_stream(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_the_code_assist_envelope_and_keeps_call_signatures() {
+        let wrapped = serde_json::json!({"response": {
+            "candidates": [{"content": {"role": "model", "parts": [
+                {"thought": true, "text": "planning"},
+                {"functionCall": {"name": "Read", "args": {"file_path": "/a"}}, "thoughtSignature": "SIG1"}
+            ]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 3}
+        }, "traceId": "t"});
+        let out = super::translate_response(&wrapped, "passerelle/x").unwrap();
+        assert_eq!(out["usage"]["input_tokens"], 8);
+        assert_eq!(out["content"][0]["type"], "thinking");
+        let call = &out["content"][1];
+        assert_eq!(call["type"], "tool_use");
+        let id = call["id"].as_str().unwrap();
+        assert_eq!(super::signature_for(id), "SIG1");
+        assert_eq!(out["stop_reason"], "tool_use");
+        let replay = serde_json::json!({"messages": [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": [call.clone()]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "x"}]}
+        ]});
+        let request = super::translate_request(&replay, "gemini-4-hydrogen-high").unwrap();
+        assert_eq!(request["request"]["contents"][1]["parts"][0]["thoughtSignature"], "SIG1");
+        assert_eq!(request["request"]["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
+    }
+
+    #[test]
+    fn thinking_levels_follow_the_requested_effort() {
+        let levels: Vec<String> = ["low", "medium", "high", "xhigh"].iter().map(|l| l.to_string()).collect();
+        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("medium")), "gemini-4-hydrogen-medium");
+        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("max")), "gemini-4-hydrogen-xhigh");
+        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("none")), "gemini-4-hydrogen-low");
+        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, None), "gemini-4-hydrogen-high");
+        assert_eq!(super::variant_for("gemini-3-flash", &[], Some("max")), "gemini-3-flash");
+        let off = serde_json::json!({"thinking": {"type": "disabled"}, "output_config": {"effort": "high"}});
+        assert_eq!(super::requested_effort(&off), Some("none"));
+        let on = serde_json::json!({"output_config": {"effort": "xhigh"}});
+        assert_eq!(super::requested_effort(&on), Some("xhigh"));
+    }
+
     #[test]
     fn upstream_failures_keep_an_error_status() {
         let exhausted = r#"{"error":{"code":503,"status":"UNAVAILABLE","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}"#;
@@ -663,7 +810,8 @@ mod tests {
         assert_eq!(request["contents"][0]["role"], "user");
         assert_eq!(request["contents"][1]["role"], "model");
         assert_eq!(request["contents"][1]["parts"][0]["functionCall"]["name"], "Read");
-        assert_eq!(request["contents"][2]["parts"][0]["functionResponse"]["name"], "t1");
+        assert_eq!(request["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
+        assert_eq!(request["contents"][1]["parts"][0]["thoughtSignature"], super::LOST_SIGNATURE);
         assert_eq!(request["tools"][0]["functionDeclarations"][0]["name"], "Read");
         assert_eq!(request["toolConfig"]["functionCallingConfig"]["mode"], "ANY");
         assert_eq!(request["generationConfig"]["maxOutputTokens"], 64);

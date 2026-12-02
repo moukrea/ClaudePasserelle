@@ -42,7 +42,8 @@ pub async fn forward(
     let stream = original
         .get("stream")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        // The Messages API answers in one piece unless asked to stream.
+        .unwrap_or(false);
     let mut openai = translate_request(
         &original,
         upstream_id,

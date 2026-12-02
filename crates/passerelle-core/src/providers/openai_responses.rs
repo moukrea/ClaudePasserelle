@@ -40,7 +40,8 @@ pub async fn forward(
     let stream = original
         .get("stream")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        // The Messages API answers in one piece unless asked to stream.
+        .unwrap_or(false);
     if !stream {
         return Ok(api_error(
             StatusCode::NOT_IMPLEMENTED,

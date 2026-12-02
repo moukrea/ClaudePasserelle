@@ -183,7 +183,7 @@ MCP tools are named `mcp__<server>__<tool>`.
 - `/model <name>` SAVES the model as your default for new sessions (writes `model` in user settings). For this session only, open `/model` and press `s`. `--model` and `ANTHROPIC_MODEL` affect only the launched session.
 - `/model` also changes the model of subagents that inherit the main model.
 - A mistyped `--model` / `ANTHROPIC_MODEL` / `model` value is not rejected at startup; the first request fails.
-- An unrecognized model ID (typical behind a proxy) is assumed to have a 1M context window (since 2.1.323; 200K before). If the real model has less, set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or prompts will overflow before compaction.
+- An unrecognized model ID (typical behind a proxy) is assumed to have a 1M context window (since 2.1.323; 200K before). If the real model has less, set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or prompts will overflow before compaction. Claude Code warns about such a model: until it is mapped (`behavesAs` on a `modelPicker` row, or `modelOverrides` for a provider id of a known model), auto-compact keeps the session within the window it assumes; `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1` restores the older behaviour of waiting for the API to reject an oversized prompt (from the 2.1.334 binary's warning text).
 - Unrecognized model IDs get no `TaskCreate`/`TodoWrite` tools by default; set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`.
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200` means 200 tokens (rejected, minimum 100K), while `/autocompact 200` means 200,000.
 - Editing CLAUDE.md mid-session does nothing until `/clear`, `/compact` or a restart.

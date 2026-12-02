@@ -43,6 +43,7 @@ export const rebuild = (
   lean: readonly PromptComposeSection[],
   full: readonly PromptComposeSection[],
   label: string,
+  alias: string,
 ): PromptComposeSection[] => {
   const leanById = new Map(lean.map((s) => [s.id, s]))
   const base = lean.some((s) => s.id === 'lean_body')
@@ -54,7 +55,7 @@ export const rebuild = (
   return [
     ...all.filter((s) => s.scope === 'shared'),
     ...all.filter((s) => s.scope !== 'shared'),
-    { id: MANUAL_ID, text: manual(label), scope: 'session' },
+    { id: MANUAL_ID, text: manual(label, alias), scope: 'session' },
   ]
 }
 
@@ -110,7 +111,7 @@ export const register: Register = (on) => {
           })
         ).sections
       : []
-    const sections = rebuild(lean.sections, full, m.label)
+    const sections = rebuild(lean.sections, full, m.label, e.model)
     composed = {
       model: e.model,
       label: m.label,

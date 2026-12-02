@@ -171,7 +171,12 @@ test('/passerelle says what the mod does', async ($, on) => {
   const deepseek = await aliasFor(DEEPSEEK_KEY)
   await engine(on, deepseek)
   await $.prompt.compose(compose(deepseek))
-  const { text } = await $.command.run({ command: 'passerelle' })
+  const { text } = await $.command.run({
+    command: 'passerelle',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  })
   expect(text).toContain('Passerelle mod 9.9.9')
   expect(text).toContain('DeepSeek V4.1 Flash (deepseek-v4.1-flash via mistral-1). The mod is active.')
   expect(text).toContain('System prompt:')

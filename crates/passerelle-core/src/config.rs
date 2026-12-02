@@ -22,6 +22,10 @@ pub struct Settings {
     pub profiles: BTreeMap<String, BTreeMap<String, TierRule>>,
     /// Ask the GUI to configure a profile when a new main model appears.
     pub profile_prompt: bool,
+    /// The tier rows of `/model` (see `TierRowsSettings`).
+    pub tier_rows: TierRowsSettings,
+    /// Plans the person declared; OAuth hosts imply theirs.
+    pub plans: Vec<OwnedPlan>,
     pub safety: SafetySettings,
     pub routing: RoutingSettings,
     pub usage: UsageSettings,
@@ -53,6 +57,8 @@ impl Default for Settings {
             tiers: BTreeMap::new(),
             profiles: BTreeMap::new(),
             profile_prompt: true,
+            tier_rows: TierRowsSettings::default(),
+            plans: Vec::new(),
             safety: SafetySettings::default(),
             routing: RoutingSettings::default(),
             usage: UsageSettings::default(),
@@ -362,6 +368,177 @@ impl TierRule {
             ..Default::default()
         }
     }
+}
+
+/// How an `(auto)` tier row orders its candidates.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TierPolicy {
+    /// Free, then included in a plan, then paid; the score orders each group.
+    #[default]
+    FreeFirst,
+    /// The score at the request's effort, nothing else.
+    BestScore,
+    /// Score per dollar, free first, like the ranking page.
+    Value,
+}
+
+/// One value per reachable tier: Fable, Opus, Sonnet, Haiku. The other
+/// families have no band of their own in the ranking.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TierSet<T> {
+    pub fable: T,
+    pub opus: T,
+    pub sonnet: T,
+    pub haiku: T,
+}
+
+impl<T: Clone> TierSet<T> {
+    pub fn all(value: T) -> Self {
+        TierSet {
+            fable: value.clone(),
+            opus: value.clone(),
+            sonnet: value.clone(),
+            haiku: value,
+        }
+    }
+
+    pub fn get(&self, tier: Tier) -> Option<&T> {
+        match tier {
+            Tier::Fable => Some(&self.fable),
+            Tier::Opus => Some(&self.opus),
+            Tier::Sonnet => Some(&self.sonnet),
+            Tier::Haiku => Some(&self.haiku),
+            Tier::Mythos => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, tier: Tier) -> Option<&mut T> {
+        match tier {
+            Tier::Fable => Some(&mut self.fable),
+            Tier::Opus => Some(&mut self.opus),
+            Tier::Sonnet => Some(&mut self.sonnet),
+            Tier::Haiku => Some(&mut self.haiku),
+            Tier::Mythos => None,
+        }
+    }
+}
+
+impl Default for TierSet<bool> {
+    fn default() -> Self {
+        TierSet::all(true)
+    }
+}
+
+impl Default for TierSet<Vec<String>> {
+    fn default() -> Self {
+        TierSet::all(Vec::new())
+    }
+}
+
+impl Default for TierSet<TierPolicy> {
+    fn default() -> Self {
+        TierSet::all(TierPolicy::FreeFirst)
+    }
+}
+
+/// The tier rows of `/model`: eight lines at most, replacing the per-model
+/// projection unless the person keeps individual rows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TierRowsSettings {
+    pub enabled: bool,
+    /// Serve the native tier model while the Claude Code quota lasts.
+    pub claude_first: bool,
+    /// Which `(auto)` rows exist.
+    pub auto: TierSet<bool>,
+    /// How each `(auto)` row orders its candidates.
+    pub policy: TierSet<TierPolicy>,
+    /// Catalog keys (`host_id/upstream_id`) per tier; empty = no row.
+    pub handpicked: TierSet<Vec<String>>,
+    /// Let `cli_ok = partial` plans into the auto lists.
+    pub allow_partial_plans: bool,
+    /// The effort assumed when a request names none.
+    pub default_effort: String,
+}
+
+impl Default for TierRowsSettings {
+    fn default() -> Self {
+        TierRowsSettings {
+            enabled: true,
+            claude_first: true,
+            auto: TierSet::default(),
+            policy: TierSet::default(),
+            handpicked: TierSet::default(),
+            allow_partial_plans: false,
+            default_effort: "high".into(),
+        }
+    }
+}
+
+impl TierRowsSettings {
+    /// The alias a row is known by in `/model`.
+    pub fn alias(tier: Tier, mode: TierRowMode) -> String {
+        format!("passerelle/claude-tier-{}-{}", tier.as_str(), mode.as_str())
+    }
+
+    /// The row an alias designates, when the tier rows are enabled.
+    pub fn row_for(&self, alias: &str) -> Option<(Tier, TierRowMode)> {
+        let rest = alias.strip_prefix("passerelle/claude-tier-")?;
+        for tier in [Tier::Fable, Tier::Opus, Tier::Sonnet, Tier::Haiku] {
+            for mode in [TierRowMode::Auto, TierRowMode::Handpicked] {
+                if rest == format!("{}-{}", tier.as_str(), mode.as_str()) {
+                    return Some((tier, mode));
+                }
+            }
+        }
+        None
+    }
+
+    /// Which rows `/model` should show.
+    pub fn rows(&self) -> Vec<(Tier, TierRowMode)> {
+        let mut out = Vec::new();
+        if !self.enabled {
+            return out;
+        }
+        for tier in [Tier::Fable, Tier::Opus, Tier::Sonnet, Tier::Haiku] {
+            if self.auto.get(tier).copied().unwrap_or(false) {
+                out.push((tier, TierRowMode::Auto));
+            }
+            if self
+                .handpicked
+                .get(tier)
+                .is_some_and(|keys| !keys.is_empty())
+            {
+                out.push((tier, TierRowMode::Handpicked));
+            }
+        }
+        out
+    }
+}
+
+/// The two kinds of row a tier offers.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum TierRowMode {
+    Auto,
+    Handpicked,
+}
+
+impl TierRowMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TierRowMode::Auto => "auto",
+            TierRowMode::Handpicked => "handpicked",
+        }
+    }
+}
+
+/// A plan the person owns, as the ranking names it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OwnedPlan {
+    pub provider_key: String,
+    pub plan: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

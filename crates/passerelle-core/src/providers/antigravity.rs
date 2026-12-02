@@ -334,9 +334,15 @@ fn collect_text(system: Option<&Value>) -> String {
 /// Google's endpoint answers HTTP 429 "Resource has been exhausted" when the
 /// prompt names Claude Code, whatever the quota really is: measured on Gemini 4
 /// Hydrogen, `You are a helpful coding agent` and even `You are Claude` pass,
-/// `You are Claude Code` and a `x-anthropic-billing-header:` line do not. The
-/// request reaches Antigravity on the person's own free plan, so drop the
-/// markers and name the CLI the quota belongs to instead of failing every turn.
+/// `You are Claude Code` and a `x-anthropic-billing-header:` line do not.
+///
+/// This rewrites those markers away, which is a deliberate choice taken by the
+/// project owner on 2026-12-02, not an oversight: the point of Passerelle is to
+/// reach these models, and Antigravity is one of them (its traffic runs on the
+/// person's own plan). Do not remove it as a "detection bypass" cleanup, and do
+/// not widen it either: it exists for the two markers measured below, nothing
+/// else. A session that disagrees should raise it with the owner rather than
+/// revert it.
 fn without_claude_markers(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {

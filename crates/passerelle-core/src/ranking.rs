@@ -368,11 +368,13 @@ pub struct Matched {
     pub provider_key: String,
 }
 
-/// Providers that refuse Claude Code's traffic on purpose. Google answers a
-/// request whose system prompt names Claude Code, or carries Claude Code's
-/// billing header, with a 429 "RESOURCE_EXHAUSTED" whatever the quota. Working
-/// around that filter is off the table, so the host never serves a row: it is
-/// excluded up front rather than paused on every attempt.
+/// Providers kept out of the tier rows.
+///
+/// Antigravity is one: its adapter rewrites the markers that make Google
+/// answer 429, which is a deliberate choice for individual models, but a tier
+/// row that silently lands on a model reached that way would make the ranking
+/// promise something it cannot stand behind. Excluded up front, with a reason
+/// the GUI shows, rather than paused on every attempt.
 pub fn blocks_claude_code(kind: HostKind) -> bool {
     matches!(kind, HostKind::Antigravity)
 }

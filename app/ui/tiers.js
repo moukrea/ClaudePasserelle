@@ -44,6 +44,9 @@
     tr_partial_hint: "Your {list} plan limits use through third-party CLIs, so auto rows leave its models out. Allow it, or add them to a handpicked row.", tr_partial_allow: "Allow anyway",
     tr_partial: "Plans with CLI limits", tr_partial_h: "Let auto rows use plans whose terms only partly allow third-party CLIs (GitHub Copilot). Plans that forbid them stay out.",
     tr_default_effort: "Default effort", tr_default_effort_h: "Effort assumed when a request does not name one.",
+    set_ranking: "Tier rows", s_rk_source: "Ranking", s_rk_source_h: "Passerelle fetches the model ranking from GitHub once a day and falls back to its last copy.",
+    s_rk_fetched: "Last fetched", s_rk_fetched_h: "When Passerelle last checked GitHub.", s_rk_matched: "Reachable models", s_rk_matched_h: "Ranking models served by one of your enabled hosts.",
+    s_rk_error: "Last error",
     tr_settings: "Tier settings", tr_show_more: "Show {n} more", tr_show_less: "Show fewer",
     ov_rows_title: "Tier rows in /model", ov_rows_sub: "What each row would use now, at {effort} effort.", ov_rows_none: "No tier row in /model.",
     ov_rows_open: "Open tiers", ov_serving: "now: {model}", ov_all_paused: "every candidate is paused", ov_pins: "Conversations",
@@ -89,6 +92,9 @@
     tr_partial_hint: "Ton forfait {list} limite l'usage par des CLI tierces : les lignes auto laissent ses modèles de côté. Autorise-le, ou ajoute ses modèles à une ligne handpicked.", tr_partial_allow: "Autoriser quand même",
     tr_partial: "Forfaits limités en CLI", tr_partial_h: "Laisse les lignes auto utiliser les forfaits dont les conditions n'autorisent qu'en partie les CLI tierces (GitHub Copilot). Ceux qui les interdisent restent exclus.",
     tr_default_effort: "Effort par défaut", tr_default_effort_h: "Effort supposé quand une requête n'en précise pas.",
+    set_ranking: "Lignes tier", s_rk_source: "Classement", s_rk_source_h: "Passerelle récupère le classement des modèles sur GitHub une fois par jour et garde sa dernière copie en secours.",
+    s_rk_fetched: "Dernière vérification", s_rk_fetched_h: "Quand Passerelle a interrogé GitHub pour la dernière fois.", s_rk_matched: "Modèles joignables", s_rk_matched_h: "Modèles du classement servis par un de tes hôtes activés.",
+    s_rk_error: "Dernière erreur",
     tr_settings: "Réglages des tiers", tr_show_more: "Voir {n} de plus", tr_show_less: "Voir moins",
     ov_rows_title: "Lignes tier dans /model", ov_rows_sub: "Ce que chaque ligne utiliserait maintenant, à l'effort {effort}.", ov_rows_none: "Aucune ligne tier dans /model.",
     ov_rows_open: "Ouvrir les tiers", ov_serving: "maintenant : {model}", ov_all_paused: "tous les candidats sont en pause", ov_pins: "Conversations",
@@ -550,4 +556,39 @@ function handpickMenuItems(key) {
       }, _tr("tr_saved")),
     };
   })];
+}
+
+
+// ---------- settings pane (used by openSettings in app.js) ----------
+const SP = { cfg: null, ranking: null, loading: false, error: null };
+
+/** The "Tier rows" settings pane: ranking source and the tier-row switches, saved at once. */
+function rankingPane(repaint) {
+  if (!SP.cfg && !SP.loading && !SP.error) {
+    SP.loading = true;
+    Promise.all([call("tiers.config.get"), call("ranking.status").catch(() => null)])
+      .then(([cfg, ranking]) => Object.assign(SP, { cfg, ranking }))
+      .catch((e) => { SP.error = String(e); })
+      .finally(() => { SP.loading = false; repaint(); });
+  }
+  if (SP.error) return [el("div", { class: "hint" }, icon("alert"), el("span", { text: SP.error }))];
+  if (!SP.cfg) return [el("div", { class: "calm" }, el("span", { class: "ic" }, icon("route")), el("span", { text: "…" }))];
+  const save = (patch) => act(async () => {
+    SP.cfg = await call("tiers.config.set", { config: { ...SP.cfg, ...patch } });
+    TS.cfg = SP.cfg; RANK.cfg = SP.cfg; TS.cands = {}; OV.at = 0; RANK.at = 0;
+    repaint(); if (page === "tiers" || page === "overview") { if (page === "tiers") await loadTierRows(); renderPage(); }
+  }, _tr("tr_saved"));
+  const r = SP.ranking;
+  return [
+    settingsRow(_tr("s_rk_source"), _tr("s_rk_source_h"), el("div", { class: "caps" },
+      r ? badge(`${r.updated_at} · ${_tr("tr_ranking_src_" + r.source)}`, r.source === "remote" ? "go" : "") : badge("—"),
+      el("button", { class: "btn", type: "button", onclick: () => act(async () => { SP.ranking = await call("ranking.refresh"); TS.ranking = SP.ranking; RANK.at = 0; repaint(); }, _tr("tr_ranking_ok")) }, icon("refresh"), _tr("tr_ranking_refresh"))), { stack: true }),
+    r ? settingsRow(_tr("s_rk_fetched"), _tr("s_rk_fetched_h"), el("span", { class: "mono", text: r.fetched_at ? fmtAt(r.fetched_at) : "—" })) : null,
+    r ? settingsRow(_tr("s_rk_matched"), _tr("s_rk_matched_h"), el("span", { class: "mono", text: `${r.matched} / ${r.models}` })) : null,
+    r?.error ? settingsRow(_tr("s_rk_error"), "", badge(r.error, "warn")) : null,
+    settingsRow(_tr("tr_enable_rows"), _tr("tr_enable_rows_h"), toggle({ checked: SP.cfg.enabled, onChange: (v) => save({ enabled: v }) })),
+    settingsRow(_tr("tr_claude_first"), _tr("tr_claude_first_h"), toggle({ checked: SP.cfg.claude_first, onChange: (v) => save({ claude_first: v }) })),
+    settingsRow(_tr("tr_partial"), _tr("tr_partial_h"), toggle({ checked: SP.cfg.allow_partial_plans, onChange: (v) => save({ allow_partial_plans: v }) })),
+    settingsRow(_tr("tr_default_effort"), _tr("tr_default_effort_h"), select({ value: SP.cfg.default_effort || "high", options: EFFORTS.map((e) => ({ value: e, label: _tr("e_" + e) })), onChange: (v) => save({ default_effort: v }) })),
+  ];
 }

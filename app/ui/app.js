@@ -1589,6 +1589,7 @@ function pathControl(path) {
   );
 }
 function openSettings(startTab = S.settingsTab || "integration") {
+  if (typeof SP !== "undefined") Object.assign(SP, { cfg: null, error: null });
   const st = S.state || {};
   const paths = st.paths || {};
   const int = st.integration || {};
@@ -1624,6 +1625,7 @@ function openSettings(startTab = S.settingsTab || "integration") {
         el("button", { class: "btn flat", type: "button", onclick: async () => { await runDoctor(); paint(); } }, icon("activity"), tr("doctor")),
       ),
     ],
+    ...(typeof rankingPane === "function" ? { ranking: () => rankingPane(paint) } : {}),
     security: () => [
       settingsRow(tr("s_auto_mode"), tr("s_auto_mode_help"), toggle({ checked: autoMode, onChange: (v) => { autoMode = v; touch(); } })),
       settingsRow(tr("s_perms"), tr("s_perms_help"), toggle({ checked: permissionsNative, onChange: (v) => { permissionsNative = v; touch(); } })),

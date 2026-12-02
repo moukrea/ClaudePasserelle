@@ -1639,11 +1639,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 "band": band,
                 "claude": claude_entry(&st, tier),
                 "candidates": candidates,
-                "excluded": excluded.iter().map(|(id, label, reason)| json!({
-                    "ranking_id": id,
-                    "label": label,
-                    "reason": reason.as_str(),
-                })).collect::<Vec<_>>(),
+                "excluded": excluded,
             }))
         }
         "tiers.models" => {

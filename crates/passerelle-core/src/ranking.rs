@@ -368,6 +368,15 @@ pub struct Matched {
     pub provider_key: String,
 }
 
+/// Providers that refuse Claude Code's traffic on purpose. Google answers a
+/// request whose system prompt names Claude Code, or carries Claude Code's
+/// billing header, with a 429 "RESOURCE_EXHAUSTED" whatever the quota. Working
+/// around that filter is off the table, so the host never serves a row: it is
+/// excluded up front rather than paused on every attempt.
+pub fn blocks_claude_code(kind: HostKind) -> bool {
+    matches!(kind, HostKind::Antigravity)
+}
+
 /// Compare two model identifiers the way a person reads them: case, dots,
 /// dashes and underscores are noise, everything else counts.
 fn normalise(id: &str) -> String {
@@ -572,6 +581,9 @@ pub enum Exclusion {
     PlanNotOwned,
     CliRequired,
     HostDisabled,
+    /// The provider refuses Claude Code's traffic outright (Antigravity), so
+    /// no request is ever sent: pausing it would only stall the row.
+    HostBlocked,
 }
 
 impl Exclusion {
@@ -585,6 +597,7 @@ impl Exclusion {
             Exclusion::PlanNotOwned => "plan_not_owned",
             Exclusion::CliRequired => "cli_required",
             Exclusion::HostDisabled => "host_disabled",
+            Exclusion::HostBlocked => "host_blocked",
         }
     }
 }
@@ -621,8 +634,15 @@ pub struct Candidate {
     /// Catalog key `host_id/upstream_id`: one key, one model, one host.
     pub key: String,
     pub host_id: String,
+    pub host_label: String,
+    /// The ranking's own name for the model, plain, unlike the catalog label
+    /// which often carries a provider prefix.
     pub label: String,
+    /// The catalog's label, prefix and all.
+    pub catalog_label: String,
     pub ranking_id: String,
+    /// The ranking's provider family (`or`, `copilot`, …).
+    pub provider_key: String,
     pub score: Option<f64>,
     pub confidence: String,
     /// False when the band had to be filled from below.
@@ -631,6 +651,30 @@ pub struct Candidate {
     pub plan: Option<(String, String)>,
     pub price_mixed: Option<f64>,
     pub context: Option<u32>,
+}
+
+/// A model the row could not offer, with the reason in words.
+#[derive(Debug, Clone, Serialize)]
+pub struct Excluded {
+    pub ranking_id: String,
+    /// Catalog key, when the row had reached one.
+    pub key: Option<String>,
+    /// The ranking's own name, plain.
+    pub label: String,
+    pub provider_key: String,
+    pub reason: Exclusion,
+}
+
+impl Excluded {
+    fn new(matched: &Matched, row: &RankedModel, reason: Exclusion) -> Self {
+        Excluded {
+            ranking_id: matched.ranking_id.clone(),
+            key: Some(matched.key.clone()),
+            label: row.name.clone(),
+            provider_key: row.provider_key.clone(),
+            reason,
+        }
+    }
 }
 
 /// What a row needs to know about the world to build its list.
@@ -678,11 +722,11 @@ pub fn candidates(
     policy: crate::config::TierPolicy,
     handpicked: &[String],
     ctx: &RowContext<'_>,
-) -> (Option<Band>, Vec<Candidate>, Vec<(String, String, Exclusion)>) {
+) -> (Option<Band>, Vec<Candidate>, Vec<Excluded>) {
     let band = ranking.band(tier, effort);
     // Every ranking row that reached a catalog model, with its score.
     let matches = ranking.matches(ctx.hosts, ctx.catalog);
-    let mut excluded: Vec<(String, String, Exclusion)> = Vec::new();
+    let mut excluded: Vec<Excluded> = Vec::new();
     let mut pool: Vec<(Matched, f64)> = Vec::new();
 
     for matched in matches {
@@ -700,14 +744,14 @@ pub fn candidates(
             .get(&matched.host_id)
             .map(|h| h.kind)
             .unwrap_or(HostKind::CustomOpenAI);
-        // Only Anthropic models need no tool support: they carry tools
-        // natively. Everything else has to declare it.
+        if blocks_claude_code(kind) {
+            excluded.push(Excluded::new(&matched, row, Exclusion::HostBlocked));
+            continue;
+        }
+        // Every model a tier row offers has to answer tool calls: that is
+        // what an agent does with it all day.
         if !model.tools {
-            excluded.push((
-                matched.ranking_id.clone(),
-                model.label.clone(),
-                Exclusion::NoTools,
-            ));
+            excluded.push(Excluded::new(&matched, row, Exclusion::NoTools));
             continue;
         }
         if let Some(via) = row.via_cli.as_deref() {
@@ -720,11 +764,7 @@ pub fn candidates(
                 .find(|c| c.key == via)
                 .is_none();
             if unusable {
-                excluded.push((
-                    matched.ranking_id.clone(),
-                    model.label.clone(),
-                    Exclusion::CliRequired,
-                ));
+                excluded.push(Excluded::new(&matched, row, Exclusion::CliRequired));
                 continue;
             }
         }
@@ -732,19 +772,11 @@ pub fn candidates(
         if let Some(plan) = plan {
             match plan.cli_ok.as_str() {
                 "no" => {
-                    excluded.push((
-                        matched.ranking_id.clone(),
-                        model.label.clone(),
-                        Exclusion::PlanForbidsCli,
-                    ));
+                    excluded.push(Excluded::new(&matched, row, Exclusion::PlanForbidsCli));
                     continue;
                 }
                 "partial" if !ctx.allow_partial_plans && handpicked.is_empty() => {
-                    excluded.push((
-                        matched.ranking_id.clone(),
-                        model.label.clone(),
-                        Exclusion::PlanForbidsCli,
-                    ));
+                    excluded.push(Excluded::new(&matched, row, Exclusion::PlanForbidsCli));
                     continue;
                 }
                 _ => {}
@@ -814,7 +846,7 @@ pub fn candidates(
             None => score,
         }
     };
-    let mut out: Vec<(Matched, f64, Access, Option<(String, String)>, f64)> = filtered
+    let mut out: Vec<Entry> = filtered
         .into_iter()
         .map(|(matched, score)| {
             let row = ranking.model(&matched.ranking_id);
@@ -823,45 +855,69 @@ pub fn candidates(
                 .unwrap_or(Access::Paid);
             let plan = matched.plan_id.clone();
             let value = per_dollar(&matched, score, access);
-            (matched, score, access, plan, value)
+            let price = row.and_then(|r| r.price_mixed);
+            let confidence = row.map(|r| r.confidence.clone()).unwrap_or_default();
+            (matched, score, access, plan, value, price, confidence)
         })
-        .collect();
+        .collect::<Vec<Entry>>();
 
     // Ordering. Handpicked keeps score order; auto applies its policy.
     if handpicked_set.is_empty() {
-        // Every comparison ends on the key, so two hosts serving the same
-        // model always come out in the same order.
-        out.sort_by(|a, b| {
-            let by_key = a.0.key.cmp(&b.0.key);
-            match policy {
-                crate::config::TierPolicy::BestScore => desc(a.1, b.1).then(by_key),
-                crate::config::TierPolicy::FreeFirst => a
-                    .2
-                    .cmp(&b.2)
-                    .then_with(|| desc(a.1, b.1))
-                    .then(by_key),
-                // Equal value means either two free models or none priced:
-                // the better score then decides.
-                crate::config::TierPolicy::Value => desc(a.4, b.4)
-                    .then_with(|| desc(a.1, b.1))
-                    .then(by_key),
-            }
+        // Two models scored alike are not the same buy: the cheaper one wins,
+        // then the one measured more confidently. A same-model variant that
+        // costs more (GPT-6 Astra Pro is Astra with `reasoning.mode: pro`)
+        // therefore never jumps ahead of the plain one. The key ends every
+        // comparison, so two hosts serving one model never swap places.
+        let tie = |a: &Entry, b: &Entry| {
+            cheaper(a.5, b.5)
+                .then_with(|| confidence_rank(&a.6).cmp(&confidence_rank(&b.6)))
+                .then_with(|| a.0.key.cmp(&b.0.key))
+        };
+        out.sort_by(|a, b| match policy {
+            crate::config::TierPolicy::BestScore => desc(a.1, b.1).then_with(|| tie(a, b)),
+            crate::config::TierPolicy::FreeFirst => a
+                .2
+                .cmp(&b.2)
+                .then_with(|| desc(a.1, b.1))
+                .then_with(|| tie(a, b)),
+            // Equal value means either two free models or none priced: the
+            // better score then decides.
+            crate::config::TierPolicy::Value => desc(a.4, b.4)
+                .then_with(|| desc(a.1, b.1))
+                .then_with(|| tie(a, b)),
         });
     } else {
-        out.sort_by(|a, b| desc(a.1, b.1).then_with(|| a.0.key.cmp(&b.0.key)));
+        out.sort_by(|a, b| {
+            desc(a.1, b.1)
+                .then_with(|| cheaper(a.5, b.5))
+                .then_with(|| a.0.key.cmp(&b.0.key))
+        });
     }
 
     let list: Vec<Candidate> = out
         .into_iter()
-        .map(|(matched, score, access, plan, _)| {
+        .map(|(matched, score, access, plan, _, _, _)| {
             let model = ctx.catalog.find(&matched.key);
+            let row = ranking.model(&matched.ranking_id);
             Candidate {
                 key: matched.key.clone(),
                 host_id: matched.host_id.clone(),
-                label: model
+                host_label: ctx
+                    .hosts
+                    .get(&matched.host_id)
+                    .map(|h| h.label.clone())
+                    .unwrap_or_else(|| matched.host_id.clone()),
+                // The ranking's name is plain by design; the catalog label
+                // often carries the provider in front.
+                label: row
+                    .map(|r| r.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| matched.upstream_id.clone()),
+                catalog_label: model
                     .map(|m| m.label.clone())
                     .unwrap_or_else(|| matched.upstream_id.clone()),
                 ranking_id: matched.ranking_id.clone(),
+                provider_key: matched.provider_key.clone(),
                 score: Some(score),
                 confidence: ranking
                     .model(&matched.ranking_id)
@@ -879,10 +935,42 @@ pub fn candidates(
     (band, list, excluded)
 }
 
+/// A candidate under construction: the match, its score, how it is reached,
+/// its plan, its score per dollar, its price and its measurement confidence.
+type Entry = (
+    Matched,
+    f64,
+    Access,
+    Option<(String, String)>,
+    f64,
+    Option<f64>,
+    String,
+);
+
 /// Sort a score descending, never returning an inconsistent ordering: a NaN
 /// score would otherwise make `sort_by` panic.
 fn desc(a: f64, b: f64) -> std::cmp::Ordering {
     b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// Cheaper first. A row with no published price is not treated as free: it
+/// goes after the priced ones, since nothing says it costs nothing.
+fn cheaper(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+/// A better-measured score comes first when two models otherwise tie.
+fn confidence_rank(confidence: &str) -> u8 {
+    match confidence {
+        "high" => 0,
+        "medium" => 1,
+        _ => 2,
+    }
 }
 
 /// A band of the ranking: the scores that fall in one tier at one effort.
@@ -1097,13 +1185,14 @@ mod tests {
 
     fn world() -> (Hosts, CatalogCache) {
         let mut hosts = Hosts::default();
-        for (id, kind) in [
-            ("openrouter-1", HostKind::OpenRouter),
-            ("opencode-1", HostKind::OpenCode),
+        for (id, kind, label) in [
+            ("openrouter-1", HostKind::OpenRouter, "OpenRouter"),
+            ("opencode-1", HostKind::OpenCode, "OpenCode Zen"),
         ] {
             hosts.hosts.push(crate::hosts::Host {
                 id: id.into(),
                 kind,
+                label: label.into(),
                 enabled: true,
                 ..Default::default()
             });
@@ -1346,8 +1435,135 @@ mod tests {
             &ctx,
         );
         assert!(list.is_empty());
-        assert_eq!(excluded[0].2, Exclusion::NoTools);
-        assert_eq!(excluded[0].2.as_str(), "no_tools");
+        assert_eq!(excluded[0].reason, Exclusion::NoTools);
+        assert_eq!(excluded[0].reason.as_str(), "no_tools");
+        assert_eq!(excluded[0].provider_key, "or");
+    }
+
+    #[test]
+    fn a_blocked_provider_is_excluded_not_paused() {
+        let mut hosts = Hosts::default();
+        hosts.hosts.push(crate::hosts::Host {
+            id: "antigravity-1".into(),
+            kind: HostKind::Antigravity,
+            enabled: true,
+            ..Default::default()
+        });
+        let mut catalog = CatalogCache::default();
+        catalog.put(
+            "antigravity-1",
+            crate::catalog::HostCatalog {
+                fetched_at: String::new(),
+                models: vec![model_ref("antigravity-1", "gemini-4-hydrogen", "Gemini 4 Hydrogen")],
+            },
+        );
+        let ranking = Ranking {
+            snapshot: parse(
+                r#"{"version":1,"efforts":["high"],
+                "tiers":{"opus":"ref","fable":"fable","sonnet":"sonnet","haiku":"haiku"},
+                "models":[
+                  {"id":"ref","provider_key":"or","name":"Ref","perf_e":{"high":50.0}},
+                  {"id":"fable","provider_key":"or","name":"F","perf_e":{"high":60.0}},
+                  {"id":"sonnet","provider_key":"or","name":"S","perf_e":{"high":40.0}},
+                  {"id":"haiku","provider_key":"or","name":"H","perf_e":{"high":30.0}},
+                  {"id":"gem","provider_key":"google","name":"Gemini 4 Hydrogen",
+                   "upstream":["gemini-4-hydrogen"],"perf_e":{"high":51.0}}]}"#,
+            )
+            .unwrap(),
+            source: Source::Bundled,
+            fetched_at: 0,
+            last_error: None,
+            matched: 0,
+        };
+        let ctx = row_context(&hosts, &catalog);
+        let (_, list, excluded) = candidates(
+            &ranking,
+            Tier::Opus,
+            "high",
+            crate::config::TierPolicy::BestScore,
+            &[],
+            &ctx,
+        );
+        assert!(list.is_empty(), "{list:?}");
+        assert_eq!(excluded[0].reason, Exclusion::HostBlocked);
+        assert_eq!(excluded[0].reason.as_str(), "host_blocked");
+        assert_eq!(excluded[0].key.as_deref(), Some("antigravity-1/gemini-4-hydrogen"));
+        assert_eq!(excluded[0].provider_key, "google");
+    }
+
+    #[test]
+    fn a_pricier_twin_never_leads_its_plain_model() {
+        // Astra and Astra Pro score alike; the plain one is cheaper.
+        let ranking = Ranking {
+            snapshot: parse(
+                r#"{"version":1,"efforts":["high"],
+                "tiers":{"opus":"ref","fable":"fable","sonnet":"sonnet","haiku":"haiku"},
+                "models":[
+                  {"id":"ref","provider_key":"or","name":"Ref","perf_e":{"high":50.0}},
+                  {"id":"fable","provider_key":"or","name":"F","perf_e":{"high":60.0}},
+                  {"id":"sonnet","provider_key":"or","name":"S","perf_e":{"high":40.0}},
+                  {"id":"haiku","provider_key":"or","name":"H","perf_e":{"high":30.0}},
+                  {"id":"pro","provider_key":"oc","name":"Astra Pro","upstream":["astra-pro"],
+                   "perf_e":{"high":54.9},"price_mixed":30.0,"confidence":"high"},
+                  {"id":"plain","provider_key":"oc","name":"Astra","upstream":["astra"],
+                   "perf_e":{"high":54.9},"price_mixed":10.0,"confidence":"high"}]}"#,
+            )
+            .unwrap(),
+            source: Source::Bundled,
+            fetched_at: 0,
+            last_error: None,
+            matched: 0,
+        };
+        let mut hosts = Hosts::default();
+        hosts.hosts.push(crate::hosts::Host {
+            id: "opencode-1".into(),
+            kind: HostKind::OpenCode,
+            enabled: true,
+            ..Default::default()
+        });
+        let mut catalog = CatalogCache::default();
+        catalog.put(
+            "opencode-1",
+            crate::catalog::HostCatalog {
+                fetched_at: String::new(),
+                models: vec![
+                    model_ref("opencode-1", "astra-pro", "Astra Pro"),
+                    model_ref("opencode-1", "astra", "Astra"),
+                ],
+            },
+        );
+        let ctx = row_context(&hosts, &catalog);
+        for policy in [
+            crate::config::TierPolicy::BestScore,
+            crate::config::TierPolicy::FreeFirst,
+        ] {
+            let (_, list, _) = candidates(&ranking, Tier::Opus, "high", policy, &[], &ctx);
+            assert_eq!(list[0].key, "opencode-1/astra", "{policy:?}");
+            assert_eq!(list[1].key, "opencode-1/astra-pro");
+        }
+    }
+
+    #[test]
+    fn a_candidate_carries_the_rankings_own_name_and_its_host_label() {
+        let ranking = tiers_ranking();
+        let (hosts, catalog) = world();
+        let ctx = row_context(&hosts, &catalog);
+        let (_, list, _) = candidates(
+            &ranking,
+            Tier::Opus,
+            "high",
+            crate::config::TierPolicy::FreeFirst,
+            &[],
+            &ctx,
+        );
+        let first = &list[0];
+        // `label` is the ranking's name, `catalog_label` the provider-prefixed
+        // one: the GUI can show either without trimming strings itself.
+        assert_eq!(first.label, "GLM 5.2");
+        assert_eq!(first.catalog_label, "GLM 5.2");
+        assert_eq!(first.provider_key, "or");
+        // A host always has a label in practice; the id is the fallback.
+        assert_eq!(first.host_label, "OpenRouter");
     }
 
     fn model_ref(host_id: &str, upstream_id: &str, label: &str) -> crate::catalog::ModelRef {

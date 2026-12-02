@@ -330,13 +330,14 @@ fn map_effort<'a>(
         return Some(negotiate_effort(effort, supported_efforts));
     }
     Some(match kind {
+        // Mistral publishes no per-model effort list, and the accepted set
+        // varies by model (mistral-small-2603 takes only none/high, while
+        // deepseek-v4-1-flash rejects medium). Clamp to `high`, the level
+        // every reasoning model accepts, and let the refusal retry step down
+        // further when a model is stricter.
         HostKind::Mistral => match effort {
             "none" => "none",
             "low" => "low",
-            "medium" => "low",
-            "high" => "high",
-            "xhigh" => "xhigh",
-            "max" => "max",
             _ => "high",
         },
         HostKind::OpenAI => match effort {
@@ -1119,17 +1120,31 @@ mod tests {
 
     #[test]
     fn sends_the_provider_its_own_effort_vocabulary() {
-        // Without metadata, the per-provider default applies: Mistral rejects
-        // `medium` and honours `max`/`xhigh`.
-        assert_eq!(map_effort(HostKind::Mistral, "max", &[]), Some("max"));
-        assert_eq!(map_effort(HostKind::Mistral, "xhigh", &[]), Some("xhigh"));
-        assert_eq!(map_effort(HostKind::Mistral, "medium", &[]), Some("low"));
+        // Without metadata, the per-provider default applies: Mistral clamps
+        // to `high`, the level every reasoning model accepts.
+        assert_eq!(map_effort(HostKind::Mistral, "max", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "xhigh", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "medium", &[]), Some("high"));
         assert_eq!(map_effort(HostKind::Mistral, "none", &[]), Some("none"));
         // OpenAI's own API takes the Anthropic scale down to `high`.
         assert_eq!(map_effort(HostKind::OpenAI, "max", &[]), Some("high"));
         assert_eq!(map_effort(HostKind::OpenAI, "medium", &[]), Some("medium"));
         // Ollama has no effort parameter at all.
         assert_eq!(map_effort(HostKind::Ollama, "high", &[]), None);
+    }
+
+    #[test]
+    fn mistral_clamps_to_a_level_every_model_accepts() {
+        // No declared list: never send a level the model may reject.
+        assert_eq!(map_effort(HostKind::Mistral, "xhigh", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "max", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "medium", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "high", &[]), Some("high"));
+        assert_eq!(map_effort(HostKind::Mistral, "low", &[]), Some("low"));
+        assert_eq!(map_effort(HostKind::Mistral, "none", &[]), Some("none"));
+        // A declared list still wins, and steps down rather than up.
+        let strict = offered(&["none", "high"]);
+        assert_eq!(map_effort(HostKind::Mistral, "max", &strict), Some("high"));
     }
 
     #[test]
@@ -1169,10 +1184,11 @@ mod tests {
             "output_config": {"effort": "max"},
             "max_tokens": 10
         });
+        // Mistral publishes no list, so `max` clamps to `high`.
         let out =
             translate_request(&original, "deepseek-v4-1-flash-1017", true, HostKind::Mistral, &[])
                 .unwrap();
-        assert_eq!(out["reasoning_effort"], "max");
+        assert_eq!(out["reasoning_effort"], "high");
         let out = translate_request(&original, "gpt-5", true, HostKind::OpenAI, &[]).unwrap();
         assert_eq!(out["reasoning_effort"], "high");
         let declared = offered(&["max", "xhigh", "high", "medium", "low"]);

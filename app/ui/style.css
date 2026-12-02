@@ -640,3 +640,62 @@ svg.brand { fill: currentColor; stroke: none; }
 /* The settings tabs stay in view while a long pane scrolls. */
 .settings-shell .stabs { position: sticky; top: 0; }
 .row .rc .caps { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+/* -------------------------------------------------------------------------
+   Tier rows page (tiers.js)
+   ------------------------------------------------------------------------- */
+.tr-viewbar { margin-bottom: 12px; }
+.tr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0; }
+.tr-toolbar .tr-efforts { margin-left: auto; }
+.tr-status { margin: 0 0 4px; }
+.tr-rankline { display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--soft-2); }
+.tr-rankline svg { width: 15px; height: 15px; }
+.tr-strip { padding: 20px 22px; display: grid; gap: 14px; align-content: start; }
+.tr-strip:hover { transform: none; }
+.tr-strip-head { display: flex; align-items: center; gap: 14px; }
+.tr-strip-head .avatar { width: 40px; height: 40px; border-radius: 12px; }
+.tr-strip-head .c-id { flex: 1; min-width: 0; }
+.tr-qs { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.tr-q { gap: 8px; }
+.tr-cards { padding-top: 0; }
+.tr-card .c-body { gap: 14px; }
+.tr-letter { font-weight: 700; font-size: 17px; color: var(--hue); }
+.tr-policy { align-items: center; }
+.tr-policy .select-btn { min-width: 220px; }
+.tr-policy .select-btn small { display: none; }
+.tr-list { display: grid; gap: 2px; }
+.tr-cand { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px auto 30px; align-items: center; gap: 10px; padding: 8px 6px 8px 4px; border-radius: 12px; }
+.tr-cand:hover { background: var(--soft); }
+.tr-cand.native { grid-template-columns: 22px minmax(0, 1fr) 0 auto; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.tr-cand.off .tr-name, .tr-cand.off .tr-score { color: var(--ink-3); }
+.tr-cand.below .tr-rank { color: var(--ink-3); }
+.tr-rank { font: 500 12px "Plex Mono", ui-monospace, monospace; color: var(--ink-2); text-align: center; }
+.tr-who { min-width: 0; }
+.tr-name { font-weight: 500; font-size: 14px; }
+.tr-score { font: 500 13px "Plex Mono", ui-monospace, monospace; text-align: right; font-variant-numeric: tabular-nums; }
+.tr-acc.free, .tr-acc.free_quota { color: var(--go); }
+.tr-acc.plan { color: var(--accent); }
+.tr-below { color: var(--ink-3); }
+.tr-more { width: 30px; height: 30px; }
+.tr-empty { box-shadow: none; background: var(--soft); }
+.tr-ex summary { cursor: pointer; font-size: 13px; color: var(--ink-3); list-style: none; }
+.tr-ex summary::-webkit-details-marker { display: none; }
+.tr-ex summary::before { content: "▸ "; }
+.tr-ex[open] summary::before { content: "▾ "; }
+.tr-ex-list { display: grid; gap: 4px; margin-top: 8px; max-height: 180px; overflow: auto; }
+.tr-ex-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.tr-card .c-foot { align-items: flex-start; }
+.tr-picker { display: grid; gap: 12px; }
+.tr-search { width: 100%; height: 42px; border: 0; border-radius: 999px; background: var(--soft); padding: 0 18px; font: inherit; color: var(--ink); }
+.tr-pick-list { display: grid; gap: 2px; max-height: 52vh; overflow: auto; }
+.tr-pick { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 48px; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
+.tr-pick:hover { background: var(--soft); }
+.tr-pick.here .tr-name { color: var(--ink); }
+.tr-search:focus { outline: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); }
+.tr-pick, .tr-plan { cursor: default; }
+.tr-plans { display: grid; gap: 14px; max-height: 60vh; overflow: auto; }
+.tr-plan-group { display: grid; gap: 4px; }
+.tr-plan-prov { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: none; }
+.tr-plan { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.tr-plan:hover { background: var(--soft); }
+@media (max-width: 980px) { .tr-qs { grid-template-columns: 1fr; } .tr-toolbar .tr-efforts { margin-left: 0; } }

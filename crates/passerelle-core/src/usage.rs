@@ -192,7 +192,13 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("text/event-stream"));
 
-    if !is_sse || !response.status().is_success() {
+    let is_json = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("application/json"));
+
+    if !(is_sse || is_json) || !response.status().is_success() {
         let record = UsageRecord {
             at: crate::store::now_rfc3339(),
             session: meta.session,
@@ -229,7 +235,9 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
                         first_byte = Some(meta.started.elapsed());
                     }
                     buf.extend_from_slice(&bytes);
-                    while let Some(event) = crate::providers::openai::take_event(&mut buf) {
+                    // A one-piece answer is read whole once it has arrived.
+                    while is_sse {
+                        let Some(event) = crate::providers::openai::take_event(&mut buf) else { break };
                         parse_usage_event(&event, &mut input, &mut output, &mut read, &mut write);
                     }
                     yield Ok::<Bytes, axum::Error>(bytes);
@@ -239,6 +247,11 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
                     yield Err(e);
                     break;
                 }
+            }
+        }
+        if !is_sse {
+            if let Some(usage) = serde_json::from_slice::<Value>(&buf).ok().and_then(|v| v.get("usage").cloned()) {
+                add_usage(&usage, &mut input, &mut output, &mut read, &mut write);
             }
         }
         let duration = meta.started.elapsed();
@@ -294,21 +307,25 @@ fn parse_usage_event(
             _ => None,
         };
         let Some(usage) = usage else { continue };
-        if let Some(v) = usage.get("input_tokens").and_then(Value::as_u64) {
-            *input = (*input).max(v);
-        }
-        if let Some(v) = usage.get("output_tokens").and_then(Value::as_u64) {
-            *output = (*output).max(v);
-        }
-        if let Some(v) = usage.get("cache_read_input_tokens").and_then(Value::as_u64) {
-            *read = (*read).max(v);
-        }
-        if let Some(v) = usage
-            .get("cache_creation_input_tokens")
-            .and_then(Value::as_u64)
-        {
-            *write = (*write).max(v);
-        }
+        add_usage(usage, input, output, read, write);
+    }
+}
+
+fn add_usage(usage: &Value, input: &mut u64, output: &mut u64, read: &mut u64, write: &mut u64) {
+    if let Some(v) = usage.get("input_tokens").and_then(Value::as_u64) {
+        *input = (*input).max(v);
+    }
+    if let Some(v) = usage.get("output_tokens").and_then(Value::as_u64) {
+        *output = (*output).max(v);
+    }
+    if let Some(v) = usage.get("cache_read_input_tokens").and_then(Value::as_u64) {
+        *read = (*read).max(v);
+    }
+    if let Some(v) = usage
+        .get("cache_creation_input_tokens")
+        .and_then(Value::as_u64)
+    {
+        *write = (*write).max(v);
     }
 }
 
@@ -395,6 +412,42 @@ mod tap_tests {
         assert_eq!(records[0].output_tokens, 7);
         assert_eq!(records[0].cache_read_tokens, 40);
         assert_eq!(records[0].cache_write_tokens, 5);
+        clear(&path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn tap_records_json_usage_without_changing_bytes() {
+        let path = std::env::temp_dir().join(format!(
+            "passerelle-usage-tap-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ));
+        let json = r#"{"type":"message","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"output_tokens":3,"cache_read_input_tokens":4}}"#;
+        let mut response = Response::new(Body::from(json));
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let meta = Meta {
+            session: None,
+            agent: None,
+            class: None,
+            requested_model: "passerelle/claude-x".into(),
+            routed_model: "gemini".into(),
+            host_id: "ag-1".into(),
+            tier: None,
+            pricing: None,
+            started: Instant::now(),
+        };
+        let tapped = tap_response(response, meta, &path);
+        let body = axum::body::to_bytes(tapped.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], json.as_bytes());
+        let records = read(&path, 10).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].input_tokens, 12);
+        assert_eq!(records[0].output_tokens, 3);
+        assert_eq!(records[0].cache_read_tokens, 4);
         clear(&path).unwrap();
     }
 }

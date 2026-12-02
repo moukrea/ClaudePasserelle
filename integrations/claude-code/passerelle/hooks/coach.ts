@@ -33,8 +33,33 @@ export const stripLinePrefixes = (
 
 export const NOTE_PREFIXES = `${TAG}: removed the Read line-number prefixes from old_string before applying this edit. Never copy them: they are not part of the file.`
 
+export const NOTE_AMPERSAND = `${TAG}: ran this with run_in_background: true instead of a trailing \`&\`, so that you are notified when it ends. Use run_in_background yourself next time; a shell \`&\` job is not tracked and ps may not list it.`
+
+/** The command without its trailing shell `&`, when it ends with one (not `&&`). */
+export const backgroundFix = (command: string): string | null => {
+  const body = /^([\s\S]*[^&\s])\s*(?<!&)&\s*$/.exec(command)?.[1]
+  if (body === undefined || /^\s*(?:nohup\s+)?$/.test(body)) return null
+  return body.replace(/^\s*nohup\s+/, '').trim()
+}
+
+export const NOTE_NOTIFIED = `${TAG}: a background command you started has ended. Read its result if the task needs it, then finish the task. Your reply is what the user reads: give them what they asked for (the value, the outcome) in so many words, not just "done".`
+
 /** A background command this mod saw start and has not seen end. */
-export type Running = { id: string; key: string; command: string; at: number }
+export type Running = {
+  id: string
+  key: string
+  command: string
+  at: number
+  /** The file its output goes to, when the start result named it. */
+  output?: string
+  /** Calls so far that read that output. */
+  polls: number
+  /** How often each other command was sent while it runs, to spot checking in a loop. */
+  checks?: Record<string, number>
+}
+
+/** Reads of a running job's output allowed before the mod says to stop polling. */
+export const MAX_POLLS = 2
 
 /**
  * What a shell command runs, so two spellings of one job compare equal:
@@ -82,7 +107,7 @@ export const sleepDenial = (
   const instead = rest
     ? `To check something later, run \`${rest}\` now, or start the long-running part with run_in_background: true and keep working.`
     : 'To wait for a command, start it with run_in_background: true and keep working.'
-  return `${TAG}: foreground sleep is blocked here. ${instead} You are notified when a background command ends. To wait for a condition, use Monitor with an until-loop.`
+  return `${TAG}: foreground sleep is blocked here. ${instead} You are notified when a background command ends. To wait for a condition, use Monitor with an until-loop if Monitor is listed.`
 }
 
 /** Starting again a command that still runs in the background; null otherwise. */
@@ -92,6 +117,40 @@ export const relaunchDenial = (command: string, running: readonly Running[], now
   if (!job) return null
   return `${TAG}: \`${job.command.slice(0, 200)}\` is already running in the background (task ${job.id}, started ${ago(now, job.at)} ago); starting it again would run it twice. ${WAIT_FOR_IT} To read its output so far, Read its output file.`
 }
+
+const FOLLOW = /(?:^|[;&|(]\s*)(?:tail\s+(?:-\w*[fF]\w*|--follow)\b|watch\s|less\s+\+F\b|journalctl\s+(?:.*\s)?-f\b)/
+
+/** A command that follows output and never ends on its own, such as `tail -f`. */
+export const followDenial = (command: string, isBackground: boolean): string | null => {
+  if (isBackground || !FOLLOW.test(command)) return null
+  return `${TAG}: \`${command.slice(0, 120)}\` never ends by itself: it would block until the timeout, then go on running in the background. To read output so far, read it once (cat, tail -n, Read). To wait for a background command, do other work or end your turn: its notification wakes you.`
+}
+
+const NEEDS_USER =
+  /\b\w*(?:API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS?)\b[^\n]{0,40}?\b(?:is not set|not set|missing|required|is empty)\b|\b(?:401 Unauthorized|403 Forbidden|invalid api key|could not resolve host|name or service not known|network is unreachable)\b/i
+
+/** Added to output that shows a failure only the user can fix (a credential, network access). */
+export const needsUserNote = (output: string): string | null => {
+  const hit = NEEDS_USER.exec(output)
+  if (!hit) return null
+  return `${TAG}: "${hit[0].slice(0, 80)}" needs something only the user has. Leave that failure as it is: don't mock, skip or change code to make it pass. Fix the rest, then tell the user what they need to provide.`
+}
+
+/** The output file a background start result names, if any. */
+export const outputPathOf = (text: string): string | undefined =>
+  /Output is being written to:\s*(\S+?)[.,]?(?:\s|$)/.exec(text)?.[1]
+
+/** The running job whose output this call reads, if any. */
+export const polledJob = (input: string, running: readonly Running[]): Running | undefined =>
+  running.find((r) => input.includes(`${r.id}.output`) || (r.output !== undefined && input.includes(r.output)))
+
+/** Sending the same command a third time while a job runs, such as `ls out/`. */
+export const checkDenial = (command: string, job: Running, now: number): string =>
+  `${TAG}: you have already run \`${command.slice(0, 120)}\` twice while \`${job.command.slice(0, 120)}\` runs (task ${job.id}, started ${ago(now, job.at)} ago); what it checks will not change before the job ends. ${WAIT_FOR_IT}`
+
+/** Reading a running job's output once too often. */
+export const pollDenial = (job: Running, now: number): string =>
+  `${TAG}: \`${job.command.slice(0, 200)}\` is still running (task ${job.id}, started ${ago(now, job.at)} ago) and you have read its output ${job.polls - 1} times. Polling does not make it finish sooner. ${WAIT_FOR_IT}`
 
 /** The task ids a task-notification reports as ended. */
 export const endedTasks = (text: string): string[] =>
@@ -126,7 +185,7 @@ export const contextFor = (tool: string, failure: string, wasDenied: boolean): s
       text,
     )
   )
-    return `${TAG}: this refusal is a decision by the user or their settings. Do not retry this call or a variant of it. Follow the reason given, take another route, or ask the user.`
+    return `${TAG}: this refusal is a decision by the user or their settings. Getting the same effect another way (a variant, another command, a script you write, another tool) is the same refusal: don't. Follow the reason given. Then look for the route the project provides: read its scripts, their --help and its docs for an option that does the job. If there is none, tell the user what you need.`
   if (tool === 'Edit' && /string to replace not found|old_string .*not found/.test(text))
     return `${TAG}: old_string must match the file exactly. Read the region again (offset and limit around the lines you want), copy the text exactly as it is now, without the line-number prefixes, then retry once.`
   if (/has not been read yet|read it first/.test(text))

@@ -120,7 +120,11 @@ test('a background job is not started twice, and sleep is told to wait for it, u
     if (e.tool === 'Bash') started.push(e.command)
     return e.tool === 'Bash' && e.run_in_background ? { result: { backgroundTaskId: 'b42', stdout: '' } } : { result: {} }
   })
-  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  const contexts: unknown[] = []
+  on('prompt.submit', (_, e) => {
+    contexts.push(e.context)
+    return { text: e.text } as never
+  })
   await $.tool.call({ tool: 'Bash', command: './job.sh', run_in_background: true })
   const sleep = await $.tool.call({ tool: 'Bash', command: 'sleep 30 && cat out/report.txt' })
   expect(sleep.deny).toContain('still running in the background (task b42')
@@ -133,8 +137,97 @@ test('a background job is not started twice, and sleep is told to wait for it, u
     text: '<task-notification><task-id>b42</task-id><status>completed</status></task-notification>',
     origin: { kind: 'task-notification' },
   } as never)
+  expect(String(contexts.at(-1))).toContain('Your reply is what the user reads')
   await $.tool.call({ tool: 'Bash', command: './job.sh' })
   expect(started).toEqual(['./job.sh', 'cat out/report.txt', './job.sh'])
+  await $.prompt.submit({
+    text: '<task-notification><task-id>zz</task-id><status>completed</status></task-notification>',
+    origin: { kind: 'task-notification' },
+  } as never)
+  expect(contexts.at(-1)).toBeUndefined()
+})
+
+test('a failure that needs a credential is noted once, other output is not', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  on('tool.call', (_, e) =>
+    e.tool === 'Bash' && e.command.includes('pytest')
+      ? { isError: true, result: {}, text: 'FAILED tests/test_rates.py - RuntimeError: RATES_API_KEY is not set: ask ops' }
+      : { result: {}, text: 'ok' },
+  )
+  const first = await $.tool.call({ tool: 'Bash', command: 'python -m pytest' })
+  expect((first.context ?? []).join(' ')).toContain('needs something only the user has')
+  const again = await $.tool.call({ tool: 'Bash', command: 'python -m pytest -x' })
+  expect((again.context ?? []).join(' ')).not.toContain('only the user has')
+  const plain = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(plain.context ?? []).toHaveLength(0)
+})
+
+test('a trailing & becomes run_in_background, and the job is then tracked', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  const seen: unknown[] = []
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Bash') seen.push({ command: e.command, bg: e.run_in_background })
+    return e.tool === 'Bash' && e.run_in_background ? { result: { backgroundTaskId: 'b9' } } : { result: {} }
+  })
+  const started = await $.tool.call({ tool: 'Bash', command: 'nohup ./job.sh > log 2>&1 &' })
+  expect(seen[0]).toEqual({ command: './job.sh > log 2>&1', bg: true })
+  expect((started.context ?? []).join(' ')).toContain('run_in_background: true instead of a trailing')
+  const again = await $.tool.call({ tool: 'Bash', command: 'bash job.sh &' })
+  expect(again.deny).toContain('already running in the background')
+  const chained = await $.tool.call({ tool: 'Bash', command: 'make && make test' })
+  expect(chained.deny).toBeUndefined()
+  expect(seen.at(-1)).toEqual({ command: 'make && make test', bg: undefined })
+})
+
+test('the same check sent a third time while a job runs is refused, and allowed once it ends', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  on('tool.call', (_, e) =>
+    e.tool === 'Bash' && e.run_in_background ? { result: { backgroundTaskId: 'b5' } } : { result: {} },
+  )
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  await $.tool.call({ tool: 'Bash', command: './job.sh', run_in_background: true })
+  await $.tool.call({ tool: 'Bash', command: 'ls -la out/' })
+  await $.tool.call({ tool: 'Bash', command: 'ls -la out/' })
+  const third = await $.tool.call({ tool: 'Bash', command: 'ls -la out/' })
+  expect(third.deny).toContain('will not change before the job ends')
+  const other = await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(other.deny).toBeUndefined()
+  await $.tool.call({ tool: 'Edit', file_path: '/w/a.py', old_string: 'a', new_string: 'b' })
+  const changed = await $.tool.call({ tool: 'Bash', command: 'ls -la out/' })
+  expect(changed.deny).toBeUndefined()
+  await $.prompt.submit({ text: '<task-id>b5</task-id>', origin: { kind: 'task-notification' } } as never)
+  const after = await $.tool.call({ tool: 'Bash', command: 'ls -la out/' })
+  expect(after.deny).toBeUndefined()
+})
+
+test('a foreground tail -f is refused, a bounded tail is not', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  on('tool.call', () => ({ result: {} }))
+  const follow = await $.tool.call({ tool: 'Bash', command: 'tail -f /t/tasks/b7.output' })
+  expect(follow.deny).toContain('never ends by itself')
+  const piped = await $.tool.call({ tool: 'Bash', command: 'cd /t && tail -F log.txt | grep done' })
+  expect(piped.deny).toContain('never ends by itself')
+  const bounded = await $.tool.call({ tool: 'Bash', command: 'tail -n 20 /t/tasks/b7.output' })
+  expect(bounded.deny).toBeUndefined()
+  const bg = await $.tool.call({ tool: 'Bash', command: 'tail -f app.log', run_in_background: true })
+  expect(bg.deny).toBeUndefined()
+})
+
+test('reading a running job\'s output a third time is refused', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  let reads = 0
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Bash' && e.run_in_background)
+      return { result: { backgroundTaskId: 'b7', stdout: 'Command running in background with ID: b7. Output is being written to: /t/tasks/b7.output' } }
+    if (e.tool === 'Read' || e.tool === 'Bash') reads++
+    return { result: {} }
+  })
+  await $.tool.call({ tool: 'Bash', command: './build.sh', run_in_background: true })
+  await $.tool.call({ tool: 'Read', file_path: '/t/tasks/b7.output' })
+  await $.tool.call({ tool: 'Bash', command: 'tail -5 /t/tasks/b7.output' })
+  const third = await $.tool.call({ tool: 'Bash', command: 'cat /t/tasks/b7.output' })
+  expect(third.deny).toContain('Polling does not make it finish sooner')
+  expect(reads).toBe(2)
 })
 
 test('a Claude session keeps its sleep', async ($, on) => {

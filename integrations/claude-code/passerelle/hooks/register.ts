@@ -18,6 +18,16 @@ import {
   endedTasks,
   jobKey,
   NOTE_PREFIXES,
+  checkDenial,
+  NOTE_NOTIFIED,
+  NOTE_AMPERSAND,
+  backgroundFix,
+  needsUserNote,
+  followDenial,
+  outputPathOf,
+  pollDenial,
+  polledJob,
+  MAX_POLLS,
   relaunchDenial,
   repeatDenial,
   type Running,
@@ -66,7 +76,9 @@ export const rebuild = (
 // Module state lives as long as this load of the module; a reload starts over.
 const modelOf = new Map<string, string>()
 const failures = new Map<string, { count: number; error: string }>()
-const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0, relaunch: 0 }
+/** Notes already given per agent since the person last spoke, so each is said once. */
+const noted = new Map<string, Set<string>>()
+const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0, relaunch: 0, poll: 0, follow: 0, needsUser: 0, ampersand: 0, notified: 0 }
 // Background commands seen starting, per agent, until their notification.
 const running = new Map<string, Running[]>()
 const RUNNING_TTL = 2 * 60 * 60 * 1000
@@ -146,12 +158,21 @@ export const register: Register = (on) => {
 
   // A new request from the person starts a fresh count of repeated failures;
   // a task notification ends the background commands it names.
-  on('prompt.submit', ($, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (e.origin?.kind === 'task-notification') {
       const ended = new Set(endedTasks(e.text ?? ''))
-      for (const [scope, list] of running) running.set(scope, list.filter((r) => !ended.has(r.id)))
+      let ours = false
+      for (const [scope, list] of running) {
+        ours ||= list.some((r) => ended.has(r.id))
+        running.set(scope, list.filter((r) => !ended.has(r.id)))
+      }
+      if (ours && (await foreign($, await modelFor($, undefined)))) {
+        counts.notified++
+        return next({ ...e, context: [...(e.context ?? []), NOTE_NOTIFIED] })
+      }
     } else {
       failures.clear()
+      noted.clear()
     }
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -161,8 +182,22 @@ export const register: Register = (on) => {
 
     const agent = e.agentId ?? MAIN
     const now = await $.clock.now()
+    const early: string[] = []
+    if (e.tool === 'Bash' && e.run_in_background !== true) {
+      const command = backgroundFix(e.command)
+      if (command) {
+        counts.ampersand++
+        early.push(NOTE_AMPERSAND)
+        e = { ...e, command, run_in_background: true }
+      }
+    }
     if (e.tool === 'Bash') {
       const jobs = runningFor(agent, now)
+      const follow = followDenial(e.command, e.run_in_background === true)
+      if (follow) {
+        counts.follow++
+        return { deny: follow }
+      }
       const denial = sleepDenial(e.command, e.run_in_background === true, jobs, now)
       if (denial) {
         counts.sleep++
@@ -172,6 +207,22 @@ export const register: Register = (on) => {
       if (again) {
         counts.relaunch++
         return { deny: again }
+      }
+      const job = jobs.at(-1)
+      if (job && e.run_in_background !== true && !polledJob(e.command, jobs)) {
+        const checks = (job.checks ??= {})
+        const sent = (checks[e.command.trim()] = (checks[e.command.trim()] ?? 0) + 1)
+        if (sent > MAX_POLLS) {
+          counts.poll++
+          return { deny: checkDenial(e.command, job, now) }
+        }
+      }
+    }
+    if (e.tool === 'Bash' || e.tool === 'Read' || e.tool === 'Grep') {
+      const polled = polledJob(JSON.stringify(e), runningFor(agent, now))
+      if (polled && ++polled.polls > MAX_POLLS) {
+        counts.poll++
+        return { deny: pollDenial(polled, now) }
       }
     }
 
@@ -183,7 +234,7 @@ export const register: Register = (on) => {
       return { deny: repeatDenial(e.tool, failed.count, failed.error) }
     }
 
-    const notes: string[] = []
+    const notes: string[] = [...early]
     let ran
     const fixed = e.tool === 'Edit' ? stripLinePrefixes(e.old_string, e.new_string) : null
     if (e.tool === 'Edit' && fixed) {
@@ -195,9 +246,22 @@ export const register: Register = (on) => {
     }
 
     if (e.tool === 'Bash' && ran.deny === undefined) {
+      const out = ran.text ?? JSON.stringify(ran.result ?? '')
+      const note = needsUserNote(out)
+      const seen = noted.get(agent) ?? new Set<string>()
+      if (note && !seen.has(note)) {
+        seen.add(note)
+        noted.set(agent, seen)
+        counts.needsUser++
+        notes.push(note)
+      }
       const id = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
       const job = id ? jobKey(e.command) : null
-      if (id && job) runningFor(agent, now).push({ id, key: job, command: e.command, at: now })
+      if (id && job) {
+        const result = ran.result as { backgroundOutputPath?: string; stdout?: string } | undefined
+        const output = result?.backgroundOutputPath ?? outputPathOf(`${result?.stdout ?? ''}\n${ran.text ?? ''}`)
+        runningFor(agent, now).push({ id, key: job, command: e.command, at: now, output, polls: 0 })
+      }
     }
 
     const wasDenied = ran.deny !== undefined
@@ -212,8 +276,10 @@ export const register: Register = (on) => {
         notes.push(hint)
       }
     } else if (!ran.isReadOnly) {
-      // Something changed: a call that failed before may now succeed.
+      // Something changed: a call that failed before may now succeed, and a
+      // check may now give another answer.
       for (const k of failures.keys()) if (k.startsWith(scope)) failures.delete(k)
+      if (e.tool !== 'Bash') for (const job of runningFor(agent, now)) job.checks = {}
     }
 
     return notes.length > 0 && ran.deny === undefined
@@ -235,7 +301,7 @@ export const register: Register = (on) => {
           `System prompt: ${k(composed.sentChars)} characters, full prompt and field manual, instead of ${k(composed.leanChars)}.`,
         )
       lines.push(
-        `Coaching this session: ${counts.sleep} sleep refused, ${counts.relaunch} relaunch refused, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
+        `Coaching this session: ${counts.sleep} sleep refused, ${counts.relaunch} relaunch refused, ${counts.poll} polling refused, ${counts.follow} follow refused, ${counts.needsUser} user-only failures noted, ${counts.ampersand} trailing & turned into background, ${counts.notified} completions coached, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
       )
     } else if (isPasserelle(model)) {
       lines.push(`Model: ${model}, a Claude model served through Passerelle. The mod stays out.`)

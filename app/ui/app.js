@@ -88,6 +88,7 @@ let S = {
   models: [],
   modelsLoaded: false,
   presets: [],
+  integrations: [],
   usage: null,
   usageLoading: false,
   doctor: null,
@@ -534,8 +535,8 @@ function copyText(text) {
 // ---------- data ----------
 async function refresh({ render = true } = {}) {
   try {
-    const [state, hosts, tiers, picker, preview, profiles, presets] = await Promise.all([
-      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("profiles.list"), call("hosts.presets"),
+    const [state, hosts, tiers, picker, preview, profiles, presets, integrations] = await Promise.all([
+      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("profiles.list"), call("hosts.presets"), call("integrations.list"),
     ]);
     S.state = state;
     S.hosts = hosts || [];
@@ -543,6 +544,7 @@ async function refresh({ render = true } = {}) {
     S.picker = picker;
     S.preview = preview;
     S.presets = presets || [];
+    S.integrations = integrations || [];
     S.profiles = profiles.profiles || {};
     S.pending = profiles.pending || [];
     if (selectedProfile !== "*" && !S.profiles[selectedProfile] && !S.pending.includes(selectedProfile)) selectedProfile = "*";
@@ -785,6 +787,8 @@ const OAUTH_KINDS = {
   antigravity: { short: "Google", start: "auth.antigravity.import", finish: null, label: "Google (Antigravity)" },
 };
 function oauthKind(kind) { return OAUTH_KINDS[kind] || null; }
+const CACHE_LABEL = { none: "off", automatic: "auto", explicit: "breakpoints", unknown: "?" };
+const STATUS_LABEL = { verified: "vérifié", untested: "untested", blocked: "bloqué" };
 
 function renderHosts() {
   const actions = [
@@ -837,6 +841,10 @@ function hostCard(h) {
     ]);
   };
   const auth = h.auth === "vault" ? (h.has_key ? "clé OK" : "clé manquante") : h.auth === "oauth" ? "OAuth" : "sans clé";
+  const integration = (S.integrations || []).find((i) => i.kind === h.kind && i.label === h.label)
+    || (S.integrations || []).find((i) => i.kind === h.kind);
+  const cacheLabel = integration ? CACHE_LABEL[integration.cache] || integration.cache : null;
+  const statusBadge = integration ? STATUS_LABEL[integration.status] || null : null;
   return el("article", { class: "card" + (active ? " active" : ""), style: `--hue:${meta.hue}` },
     el("div", { class: "c-head" },
       el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
@@ -845,6 +853,8 @@ function hostCard(h) {
         el("div", { class: "c-state" },
           badge(active ? "En service" : "Désactivé", active ? "live" : ""),
           badge(auth, h.auth === "vault" && !h.has_key ? "warn" : ""),
+          cacheLabel ? badge("cache " + cacheLabel, integration.cache === "unknown" ? "warn" : "") : null,
+          statusBadge ? badge(statusBadge, integration.status === "verified" ? "live" : integration.status === "blocked" ? "warn" : "") : null,
         ),
       ),
       el("div", { class: "c-top" }, menuBtn),

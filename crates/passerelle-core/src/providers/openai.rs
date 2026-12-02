@@ -1208,3 +1208,46 @@ mod tests {
         assert_eq!(out["model"], "passerelle/claude-x");
     }
 }
+
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    /// The translation must be deterministic, or the provider prefix cache
+    /// never warms: same conversation in, same bytes out.
+    #[test]
+    fn translation_is_deterministic() {
+        let original = json!({
+            "model": "claude-opus-5-5",
+            "system": [{"type": "text", "text": "You are Claude Code."}],
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"name": "Read", "description": "read", "input_schema": {"type": "object"}}],
+            "max_tokens": 32
+        });
+        let first = translate_request(&original, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
+        let second = translate_request(&original, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
+        assert_eq!(first, second, "identical prompts must translate identically");
+        // The system prompt is a single stable block, never reordered.
+        assert_eq!(first["messages"][0]["role"], "system");
+    }
+
+    /// Changing effort touches only `reasoning_effort`, so the prefix stays.
+    #[test]
+    fn effort_change_keeps_the_prefix() {
+        let base = json!({
+            "model": "claude-opus-5-5",
+            "system": "You are Claude Code.",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 32
+        });
+        let mut low = base.clone();
+        low["output_config"] = json!({"effort": "low"});
+        let mut high = base.clone();
+        high["output_config"] = json!({"effort": "high"});
+        let a = translate_request(&low, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
+        let b = translate_request(&high, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
+        assert_eq!(a["messages"], b["messages"], "effort must not rewrite the prompt");
+        assert_ne!(a["reasoning_effort"], b["reasoning_effort"]);
+    }
+}

@@ -118,6 +118,16 @@ impl Paths {
         self.state.join("usage.jsonl")
     }
 
+    /// The `data/passerelle.json` export the daemon fetched, and the ETag it
+    /// answered with, so a daily check costs one 304.
+    pub fn ranking_cache(&self) -> PathBuf {
+        self.state.join("ranking.json")
+    }
+
+    pub fn ranking_etag(&self) -> PathBuf {
+        self.state.join("ranking.etag")
+    }
+
     pub fn events_file(&self) -> PathBuf {
         self.state.join("events.jsonl")
     }

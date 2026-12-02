@@ -3,6 +3,7 @@ use crate::config::Settings;
 use crate::hosts::Hosts;
 use crate::paths::Paths;
 use crate::projection::{build, AliasTarget, PickerBuild};
+use crate::ranking::Ranking;
 use crate::vault::Vault;
 use anyhow::Result;
 use serde::Serialize;
@@ -31,6 +32,8 @@ pub struct AppState {
     /// Session id -> main model selected in `/model`.
     pub main_models: BTreeMap<String, String>,
     pub last_main_model: Option<String>,
+    /// The model ranking, with the catalog match recomputed from it.
+    pub ranking: Ranking,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -52,7 +55,9 @@ impl AppState {
             aliases: BTreeMap::new(),
             main_models: BTreeMap::new(),
             last_main_model: None,
+            ranking: Ranking::default(),
         };
+        state.refresh_ranking_match();
         state.rebuild_aliases();
         Ok(state)
     }
@@ -71,7 +76,14 @@ impl AppState {
             aliases: BTreeMap::new(),
             main_models: BTreeMap::new(),
             last_main_model: None,
+            ranking: Ranking::default(),
         }
+    }
+
+    /// How many ranking rows land on a catalog model of an enabled host.
+    /// Recomputed whenever the catalog or the hosts change.
+    pub fn refresh_ranking_match(&mut self) {
+        self.ranking.matched = self.ranking.matched_count(&self.hosts, &self.catalog);
     }
 
     /// Remember the model Claude Code selected for this session. Internal

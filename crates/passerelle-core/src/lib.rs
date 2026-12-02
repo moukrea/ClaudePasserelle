@@ -14,6 +14,7 @@ pub mod install;
 pub mod oauth;
 pub mod paths;
 pub mod projection;
+pub mod ranking;
 pub mod providers;
 pub mod proxy;
 pub mod settings;

@@ -153,6 +153,13 @@ pub async fn run(state: SharedState) -> Result<Value> {
             let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
             checks.push(Check::ok("claude code", &version));
             if let Some(v) = parse_version(&version) {
+                if v < crate::claude_mod::VERIFIED_ON {
+                    checks.push(Check::warn(
+                        "claude mod api",
+                        format!("{version} is older than the Claude Code the mod was verified on"),
+                        "run `claude update` so the passerelle mod loads",
+                    ));
+                }
                 if v < (2, 1, 288) {
                     checks.push(Check::warn(
                         "claude version",
@@ -171,6 +178,38 @@ pub async fn run(state: SharedState) -> Result<Value> {
             "claude code",
             format!("cannot run `claude`: {e}"),
             "install Claude Code and put it on PATH",
+        )),
+    }
+
+    // The passerelle mod for third-party models.
+    match crate::claude_mod::status(&paths, &config) {
+        Ok(m) => checks.push(match m.state {
+            crate::claude_mod::ModState::Installed => Check::ok(
+                "claude mod",
+                format!("passerelle {} installed", m.bundled_version),
+            ),
+            crate::claude_mod::ModState::Disabled => Check::warn(
+                "claude mod",
+                "installed, turned off in Claude Code",
+                "turn it back on in /plugin if third-party models should get help",
+            ),
+            crate::claude_mod::ModState::Stale => Check::warn(
+                "claude mod",
+                format!(
+                    "folder {} differs from the bundled version {}",
+                    m.folder, m.bundled_version
+                ),
+                "passerelle mod install",
+            ),
+            crate::claude_mod::ModState::Absent => Check::ok(
+                "claude mod",
+                "not installed (optional: passerelle mod install helps third-party models)",
+            ),
+        }),
+        Err(e) => checks.push(Check::warn(
+            "claude mod",
+            format!("cannot read the mod status: {e:#}"),
+            "check ~/.claude/settings.json",
         )),
     }
 

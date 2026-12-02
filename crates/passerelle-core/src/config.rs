@@ -25,6 +25,23 @@ pub struct Settings {
     pub safety: SafetySettings,
     pub routing: RoutingSettings,
     pub usage: UsageSettings,
+    /// The passerelle mod for Claude Code (crate::claude_mod).
+    pub claude_mod: ClaudeModSettings,
+}
+
+/// `[claude_mod]`: whether the GUI offers to install the mod.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClaudeModSettings {
+    /// Offer the mod in the GUI while it is not installed; false after
+    /// "Ne plus demander".
+    pub prompt: bool,
+}
+
+impl Default for ClaudeModSettings {
+    fn default() -> Self {
+        ClaudeModSettings { prompt: true }
+    }
 }
 
 impl Default for Settings {
@@ -39,6 +56,7 @@ impl Default for Settings {
             safety: SafetySettings::default(),
             routing: RoutingSettings::default(),
             usage: UsageSettings::default(),
+            claude_mod: ClaudeModSettings::default(),
         }
     }
 }

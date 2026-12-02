@@ -75,6 +75,12 @@ pub async fn install(paths: &Paths, config: &mut Settings, opts: &InstallOptions
         actions.push(format!("backup {}", backup.display()));
     }
     let status = claude::status(&paths.claude_settings_file(), &base_url)?;
+    // The mod is the person's choice: say it exists, install nothing.
+    if !crate::claude_mod::status(paths, config)?.installed {
+        actions.push(
+            "Claude Code mod available for third-party models: passerelle mod install".into(),
+        );
+    }
     Ok(json!({
         "ok": true,
         "base_url": base_url,
@@ -90,6 +96,11 @@ pub async fn uninstall(paths: &Paths, config: &Settings, opts: &InstallOptions) 
             actions.push(format!("service removal warning: {e:#}"));
         }
         uninstall_app(&mut actions);
+    }
+    let cli = crate::claude_mod::find_cli(paths);
+    let removed = crate::claude_mod::uninstall(paths, config, cli.as_deref())?;
+    if let Some(done) = removed["actions"].as_array() {
+        actions.extend(done.iter().filter_map(Value::as_str).map(String::from));
     }
     claude::uninstall(&paths.claude_settings_file(), &config.base_url())?;
     actions.push(format!(

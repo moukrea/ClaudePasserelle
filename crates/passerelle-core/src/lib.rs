@@ -3,6 +3,7 @@
 //! The Tauri app and the CLI are both thin clients over the control socket.
 
 pub mod catalog;
+pub mod claude_mod;
 pub mod config;
 pub mod control;
 pub mod daemon;

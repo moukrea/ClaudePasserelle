@@ -350,6 +350,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             claude::uninstall(&path, &base_url)?;
             Ok(serde_json::to_value(integration(state)?)?)
         }
+        m if m.starts_with("mod.") => crate::claude_mod::dispatch(state, m, params).await,
         "hosts.list" => {
             let st = state.read().expect("state lock");
             let hosts: Vec<Value> = st.hosts.hosts.iter().map(|h| public_host(&st, h)).collect();

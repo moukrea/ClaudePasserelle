@@ -96,6 +96,26 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AuthCmd,
     },
+    /// The passerelle mod for Claude Code, which helps third-party models.
+    Mod {
+        #[command(subcommand)]
+        cmd: ModCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModCmd {
+    /// Show whether the mod is installed, enabled and up to date.
+    Status,
+    /// Install the mod into Claude Code (user scope).
+    Install,
+    /// Remove the mod from Claude Code.
+    Uninstall,
+    /// Turn the GUI's offer to install the mod on or off.
+    Prompt {
+        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
+        enabled: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -300,6 +320,35 @@ async fn run() -> Result<()> {
                 anyhow::bail!("systemctl {action} failed: {status}");
             }
             Ok(())
+        }
+        Cmd::Mod { cmd } => {
+            use passerelle_core::claude_mod;
+            let config = Settings::load(&paths.config_file())?;
+            let out = match cmd {
+                ModCmd::Status => serde_json::to_value(claude_mod::status(&paths, &config)?)?,
+                ModCmd::Install => claude_mod::install(&paths, &config)?,
+                ModCmd::Uninstall => {
+                    let cli = claude_mod::find_cli(&paths);
+                    claude_mod::uninstall(&paths, &config, cli.as_deref())?
+                }
+                // Through the daemon when it runs, so its copy of the settings stays current.
+                ModCmd::Prompt { enabled } => match passerelle_core::control::call(
+                    &paths,
+                    "mod.prompt",
+                    json!({"enabled": enabled}),
+                )
+                .await
+                {
+                    Ok(out) => out,
+                    Err(_) => {
+                        let mut config = config;
+                        config.claude_mod.prompt = enabled;
+                        config.save(&paths.config_file())?;
+                        json!({"prompt": enabled})
+                    }
+                },
+            };
+            print_json(&out)
         }
         Cmd::Call { method, params } => {
             let params: Value = serde_json::from_str(&params).context("parse params JSON")?;

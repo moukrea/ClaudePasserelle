@@ -95,6 +95,7 @@ let S = {
   offline: false,
   modalOpen: false,
   dismissedProfiles: new Set(),
+  modLater: false,
   catalogView: "catalogue",
   settingsTab: "integration",
   usageFilter: "all",
@@ -493,7 +494,13 @@ function renderBar() {
   setOnline(!S.offline && !!S.state?.proxy?.running);
   const pending = $("pending");
   const n = S.pending.filter((p) => !S.dismissedProfiles.has(p)).length;
-  pending.hidden = n === 0;
+  const modReminder = n === 0 && S.modLater && modOffered();
+  pending.hidden = n === 0 && !modReminder;
+  if (modReminder) {
+    fill(pending, el("span", { class: "lamp warn" }), el("span", { text: "Mod Claude Code à installer" }));
+    pending.dataset.tip = "Aide les modèles tiers dans Claude Code.";
+    pending.onclick = () => showModModal();
+  }
   if (n) {
     fill(pending, el("span", { class: "lamp warn" }), el("span", { text: n === 1 ? "1 profil à choisir" : `${n} profils à choisir` }));
     pending.dataset.tip = "Claude Code utilise un modèle principal sans profil interne.";
@@ -588,10 +595,62 @@ function profileModelOptions() {
   return opts;
 }
 function maybePromptProfile() {
-  if (S.modalOpen || S.offline || !S.modelsLoaded || S.state?.profile_prompt === false) return;
-  const pending = (S.state?.pending_profiles || S.pending || []).filter((p) => !S.dismissedProfiles.has(p));
-  if (!pending.length) return;
+  if (S.modalOpen || S.offline || !S.modelsLoaded) return;
+  const pending = S.state?.profile_prompt === false ? [] : (S.state?.pending_profiles || S.pending || []).filter((p) => !S.dismissedProfiles.has(p));
+  if (!pending.length) return maybePromptMod();
   showProfileModal(pending[0]);
+}
+
+// ---------- Claude Code mod ----------
+// The mod Passerelle ships for Claude Code (crates/passerelle-core/src/claude_mod.rs).
+// Offered once the models are loaded and the internal-profile window is done;
+// "Plus tard" asks again at the next launch, "Ne plus demander" never.
+function modOffered() {
+  const m = S.state?.claude_mod;
+  return !!m && !m.installed && m.prompt !== false;
+}
+function maybePromptMod() {
+  if (S.modalOpen || S.offline || !S.modelsLoaded || S.modLater || !modOffered()) return;
+  showModModal();
+}
+function showModModal() {
+  modal({
+    title: "Aider les modèles tiers dans Claude Code",
+    body: el("div", { class: "p-modal-form" },
+      el("div", { class: "p-modal-note", text: "Passerelle peut installer son mod dans Claude Code. Il donne aux modèles non-Claude les consignes et les réflexes du harnais que Claude a appris à l'entraînement : le prompt système complet, un manuel de terrain et des corrections au moment des erreurs." }),
+      el("div", { class: "p-modal-note", text: "Il ne change rien quand tu utilises un modèle Claude. Tu peux le retirer à tout moment depuis Réglages." }),
+    ),
+    actions: [
+      { label: "Ne plus demander", onClick: async () => { await act(async () => { await call("mod.prompt", { enabled: false }); await refresh(); }); } },
+      { label: "Plus tard", onClick: () => { S.modLater = true; renderBar(); } },
+      { label: "Installer", primary: true, onClick: async () => { await installMod(); } },
+    ],
+    onClose: () => { S.modLater = true; renderBar(); },
+  });
+}
+async function installMod() {
+  await act(async () => {
+    await call("mod.install", {});
+    S.modLater = false;
+    toast("Mod installé : actif dans les nouvelles sessions Claude Code, ou après /reload-plugins");
+    await refresh();
+  });
+}
+async function uninstallMod() {
+  await act(async () => {
+    await call("mod.uninstall", {});
+    toast("Mod retiré de Claude Code");
+    await refresh();
+  });
+}
+function modBadge(m) {
+  if (!m) return badge("inconnu");
+  return {
+    installed: badge(`Installé · ${m.version || m.bundled_version}`, "live"),
+    disabled: badge("Désactivé dans Claude Code", "warn"),
+    stale: badge("À réparer", "warn"),
+    absent: badge("Non installé"),
+  }[m.state] || badge(m.state);
 }
 function showProfileModal(mainModel) {
   const follow = defaultFollowMain(mainModel);
@@ -1552,6 +1611,16 @@ function openSettings(startTab = S.settingsTab || "integration") {
       settingsRow("Base URL", "Adresse utilisée par Claude Code.", pathControl(int.base_url || proxy.base_url), { stack: true }),
       settingsRow("Projection /model", "Lignes visibles dans le sélecteur de modèle.", el("span", { class: "mono", text: `${int.picker_rows || 0} lignes · ${int.model_settings || 0} modelSettings` })),
       settingsRow("Conflits", "Variables d'environnement ou réglages concurrents.", int.conflicts?.length ? el("div", { class: "caps" }, ...int.conflicts.map((c) => badge(c, "warn"))) : badge("aucun")),
+      settingsRow("Mod Claude Code", "Aide les modèles tiers : prompt complet, manuel, corrections. Sans effet sur Claude.", el("div", { class: "caps" },
+        modBadge(S.state?.claude_mod),
+        S.state?.claude_mod?.installed
+          ? el("button", { class: "btn", type: "button", onclick: async () => { await installMod(); paint(); } }, icon("refresh"), "Réparer le mod")
+          : el("button", { class: "btn", type: "button", onclick: async () => { await installMod(); paint(); } }, "Installer"),
+        S.state?.claude_mod?.installed ? el("button", { class: "btn flat", type: "button", onclick: async () => { await uninstallMod(); paint(); } }, "Retirer le mod") : null,
+      )),
+      settingsRow("Proposer le mod", "Demander au lancement tant que le mod n'est pas installé.", toggle({ checked: S.state?.claude_mod?.prompt !== false, onChange: async (v) => {
+        await act(async () => { await call("mod.prompt", { enabled: v }); await refresh(); });
+      } })),
       el("div", { class: "settings-pane-actions" },
         el("button", { class: "btn", type: "button", onclick: async () => { await repairIntegration(); paint(); } }, icon("refresh"), "Réparer"),
         el("button", { class: "btn flat", type: "button", onclick: () => uninstallIntegration() }, "Désinstaller"),

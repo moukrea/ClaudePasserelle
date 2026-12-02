@@ -353,6 +353,86 @@ pub fn status(path: &Path, expected_base_url: &str) -> Result<IntegrationStatus>
     })
 }
 
+/// The marketplace and plugin names of the passerelle mod (crate::claude_mod).
+pub const MOD_MARKETPLACE: &str = "passerelle";
+pub const MOD_PLUGIN: &str = "passerelle@passerelle";
+
+/// What Claude Code's settings say about the passerelle mod.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ModSettings {
+    /// The folder the `passerelle` marketplace reads from, when it is a folder.
+    pub marketplace_path: Option<String>,
+    /// `enabledPlugins["passerelle@passerelle"]`: absent, on, or turned off in `/plugin`.
+    pub enabled: Option<bool>,
+}
+
+pub fn mod_settings(path: &Path) -> Result<ModSettings> {
+    let value = read_value(path)?;
+    let marketplace_path = value
+        .pointer(&format!("/extraKnownMarketplaces/{MOD_MARKETPLACE}/source"))
+        .filter(|s| s.get("source").and_then(Value::as_str) == Some("directory"))
+        .and_then(|s| s.get("path"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let enabled = value
+        .get("enabledPlugins")
+        .and_then(|p| p.get(MOD_PLUGIN))
+        .and_then(Value::as_bool);
+    Ok(ModSettings {
+        marketplace_path,
+        enabled,
+    })
+}
+
+/// Declare the mod's folder as the `passerelle` marketplace and enable the
+/// plugin. Claude Code installs it from there at its next start, reading the
+/// folder in place. Only called on the person's own request.
+pub fn install_mod(path: &Path, folder: &Path) -> Result<Option<PathBuf>> {
+    let mut value = read_value(path)?;
+    let root = value
+        .as_object_mut()
+        .context("Claude settings root is not an object")?;
+    root.entry("extraKnownMarketplaces")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("extraKnownMarketplaces is not an object")?
+        .insert(
+            MOD_MARKETPLACE.into(),
+            json!({"source": {"source": "directory", "path": folder.display().to_string()}}),
+        );
+    root.entry("enabledPlugins")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("enabledPlugins is not an object")?
+        .insert(MOD_PLUGIN.into(), json!(true));
+    save(path, &value)
+}
+
+/// Remove the mod's marketplace and plugin keys; nothing else is touched.
+pub fn uninstall_mod(path: &Path) -> Result<Option<PathBuf>> {
+    let mut value = read_value(path)?;
+    let root = value
+        .as_object_mut()
+        .context("Claude settings root is not an object")?;
+    let mut changed = false;
+    if let Some(m) = root
+        .get_mut("extraKnownMarketplaces")
+        .and_then(Value::as_object_mut)
+    {
+        changed |= m.remove(MOD_MARKETPLACE).is_some();
+    }
+    if let Some(p) = root
+        .get_mut("enabledPlugins")
+        .and_then(Value::as_object_mut)
+    {
+        changed |= p.remove(MOD_PLUGIN).is_some();
+    }
+    if !changed {
+        return Ok(None);
+    }
+    save(path, &value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +532,32 @@ mod tests {
             .conflicts
             .iter()
             .any(|c| c.contains("ANTHROPIC_AUTH_TOKEN")));
+    }
+
+    #[test]
+    fn mod_keys_install_and_uninstall_alone() {
+        let path = temp_path();
+        std::fs::write(
+            &path,
+            r#"{"enabledPlugins":{"other@x":true},"extraKnownMarketplaces":{"x":{}},"theme":"dark"}"#,
+        )
+        .unwrap();
+        assert_eq!(mod_settings(&path).unwrap(), ModSettings::default());
+
+        install_mod(&path, Path::new("/opt/mod")).unwrap();
+        let s = mod_settings(&path).unwrap();
+        assert_eq!(s.marketplace_path.as_deref(), Some("/opt/mod"));
+        assert_eq!(s.enabled, Some(true));
+
+        uninstall_mod(&path).unwrap();
+        let value = read_value(&path).unwrap();
+        assert_eq!(mod_settings(&path).unwrap(), ModSettings::default());
+        assert_eq!(value["enabledPlugins"]["other@x"], json!(true));
+        assert!(value["extraKnownMarketplaces"].get("x").is_some());
+        assert_eq!(value["theme"], json!("dark"));
+        assert!(
+            uninstall_mod(&path).unwrap().is_none(),
+            "nothing left to remove"
+        );
     }
 }

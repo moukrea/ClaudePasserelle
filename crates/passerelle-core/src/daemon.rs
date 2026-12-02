@@ -8,6 +8,14 @@ use std::sync::{Arc, RwLock};
 
 pub async fn run(paths: Paths, config: Settings) -> Result<()> {
     paths.ensure()?;
+    match crate::claude_mod::refresh(&paths) {
+        Ok(true) => tracing::info!(
+            "Claude Code mod updated to {}",
+            crate::claude_mod::bundled_version()
+        ),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("Claude Code mod not updated: {e:#}"),
+    }
 
     let state = Arc::new(RwLock::new(AppState::load(paths.clone(), config)?));
     let proxy = crate::proxy::start(state.clone()).await?;

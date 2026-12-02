@@ -192,6 +192,7 @@ impl AppState {
             "pending_profiles": self.pending_profiles(),
             "profiles": self.config.profiles.keys().cloned().collect::<Vec<_>>(),
             "profile_prompt": self.config.profile_prompt,
+            "claude_mod": crate::claude_mod::status(&self.paths, &self.config).ok(),
             "paths": {
                 "config": self.paths.config.display().to_string(),
                 "state": self.paths.state.display().to_string(),

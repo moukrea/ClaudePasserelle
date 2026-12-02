@@ -646,10 +646,12 @@ pub struct RowContext<'a> {
 
 impl<'a> RowContext<'a> {
     fn owns(&self, provider_key: &str, plan: &str) -> bool {
+        // An empty plan name means "signed in to that provider": the host
+        // proves one of its plans is paid for, not which.
         self.owned
             .iter()
             .chain(self.implied.iter())
-            .any(|p| p.provider_key == provider_key && p.plan == plan)
+            .any(|p| p.provider_key == provider_key && (p.plan.is_empty() || p.plan == plan))
     }
 
     /// The plan of this provider that covers the row, if the person owns one.

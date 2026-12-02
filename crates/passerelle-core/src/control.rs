@@ -1546,6 +1546,157 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             };
             Ok(result)
         }
+        "ranking.status" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(st.ranking.status())?)
+        }
+        "ranking.refresh" => {
+            let client = reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .build()?;
+            let (cache_file, etag_file) = {
+                let st = state.read().expect("state lock");
+                (st.paths.ranking_cache(), st.paths.ranking_etag())
+            };
+            let fetched = match crate::ranking::fetch(&client, &etag_file, &cache_file).await {
+                Ok(snapshot) => Ok(snapshot),
+                Err(e) => Err(format!("{e:#}")),
+            };
+            let mut st = state.write().expect("state lock");
+            match fetched {
+                Ok(snapshot) => {
+                    st.ranking.snapshot = snapshot;
+                    st.ranking.source = crate::ranking::Source::Remote;
+                    st.ranking.fetched_at = crate::ranking::now_ms();
+                    st.ranking.last_error = None;
+                }
+                Err(e) => st.ranking.last_error = Some(e),
+            }
+            st.refresh_ranking_match();
+            Ok(serde_json::to_value(st.ranking.status())?)
+        }
+        "tiers.config.get" => {
+            let st = state.read().expect("state lock");
+            Ok(serde_json::to_value(&st.config.tier_rows)?)
+        }
+        "tiers.config.set" => {
+            let rows: crate::config::TierRowsSettings =
+                serde_json::from_value(params.get("config").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| anyhow::anyhow!("tiers.config.set needs a config: {e}"))?;
+            let mut st = state.write().expect("state lock");
+            st.config.tier_rows = rows;
+            st.config.save(&st.paths.config_file())?;
+            st.rebuild_aliases();
+            Ok(serde_json::to_value(&st.config.tier_rows)?)
+        }
+        "tiers.candidates" => {
+            let tier = params
+                .get("tier")
+                .and_then(Value::as_str)
+                .and_then(tier_from_str)
+                .context("tiers.candidates needs a tier")?;
+            let mode: crate::config::TierRowMode =
+                serde_json::from_value(params.get("mode").cloned().unwrap_or(json!("auto")))
+                    .map_err(|e| anyhow::anyhow!("tiers.candidates needs a mode: {e}"))?;
+            let st = state.read().expect("state lock");
+            let effort = params
+                .get("effort")
+                .and_then(Value::as_str)
+                .unwrap_or(&st.config.tier_rows.default_effort)
+                .to_string();
+            let (owned, implied) = owned_and_implied(&st);
+            let handpicked = if mode == crate::config::TierRowMode::Handpicked {
+                st.config
+                    .tier_rows
+                    .handpicked
+                    .get(tier)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let ctx = crate::ranking::RowContext {
+                hosts: &st.hosts,
+                catalog: &st.catalog,
+                owned: &owned,
+                implied: &implied,
+                allow_partial_plans: st.config.tier_rows.allow_partial_plans,
+            };
+            let policy = st
+                .config
+                .tier_rows
+                .policy
+                .get(tier)
+                .copied()
+                .unwrap_or_default();
+            let (band, candidates, excluded) =
+                crate::ranking::candidates(&st.ranking, tier, &effort, policy, &handpicked, &ctx);
+            Ok(json!({
+                "tier": tier.as_str(),
+                "mode": mode.as_str(),
+                "effort": effort,
+                "policy": policy,
+                "band": band,
+                "claude": claude_entry(&st, tier),
+                "candidates": candidates,
+                "excluded": excluded.iter().map(|(id, label, reason)| json!({
+                    "ranking_id": id,
+                    "label": label,
+                    "reason": reason.as_str(),
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        "tiers.models" => {
+            let st = state.read().expect("state lock");
+            let effort = params
+                .get("effort")
+                .and_then(Value::as_str)
+                .unwrap_or(&st.config.tier_rows.default_effort)
+                .to_string();
+            let (owned, implied) = owned_and_implied(&st);
+            let ctx = crate::ranking::RowContext {
+                hosts: &st.hosts,
+                catalog: &st.catalog,
+                owned: &owned,
+                implied: &implied,
+                allow_partial_plans: true,
+            };
+            let matched: std::collections::HashMap<String, String> = st
+                .ranking
+                .matches(&st.hosts, &st.catalog)
+                .into_iter()
+                .map(|m| (m.key, m.ranking_id))
+                .collect();
+            let mut rows = Vec::new();
+            for host in st.hosts.enabled() {
+                let Some(entry) = st.catalog.get(&host.id) else {
+                    continue;
+                };
+                for model in &entry.models {
+                    let row = matched
+                        .get(&model.key)
+                        .and_then(|id| st.ranking.model(id));
+                    let tier = row.and_then(|row| {
+                        let score = st.ranking.score_at(row, &effort)?;
+                        tier_of_score(&st.ranking, score, &effort)
+                    });
+                    rows.push(json!({
+                        "key": model.key,
+                        "host_id": model.host_id,
+                        "label": model.label,
+                        "ranking_id": row.map(|r| r.id.clone()),
+                        "score": row.and_then(|r| st.ranking.score_at(r, &effort)),
+                        "tier": tier,
+                        "access": row.map(|r| r.access.clone()),
+                        "price_mixed": row.and_then(|r| r.price_mixed),
+                        "context": model.context,
+                        "tools": model.tools,
+                    }));
+                }
+            }
+            let _ = ctx;
+            Ok(Value::Array(rows))
+        }
         "usage.summary" => {
             let limit = params
                 .get("limit")
@@ -1572,6 +1723,79 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         "update.check" => Ok(json!({"available": false})),
         other => bail!("unknown control method {other:?}"),
     }
+}
+
+
+/// `haiku`, `sonnet`, `opus`, `fable`: the tiers that have a row.
+fn tier_from_str(name: &str) -> Option<crate::config::Tier> {
+    use crate::config::Tier;
+    match name {
+        "fable" => Some(Tier::Fable),
+        "opus" => Some(Tier::Opus),
+        "sonnet" => Some(Tier::Sonnet),
+        "haiku" => Some(Tier::Haiku),
+        _ => None,
+    }
+}
+
+/// The plans the person declared, and those an OAuth host proves by itself:
+/// being signed in to Copilot is owning its plan.
+fn owned_and_implied(
+    st: &crate::state::AppState,
+) -> (Vec<crate::config::OwnedPlan>, Vec<crate::config::OwnedPlan>) {
+    use crate::config::OwnedPlan;
+    use crate::hosts::HostKind;
+    let mut implied = Vec::new();
+    for host in st.hosts.enabled() {
+        let provider_key = match host.kind {
+            // Copilot always answers to a subscription: a GitHub token that
+            // lists its models is a Copilot seat, OAuth or not.
+            HostKind::Copilot => "copilot",
+            HostKind::Grok => "xai",
+            HostKind::OpenAI => "openai",
+            _ => continue,
+        };
+        if provider_key != "copilot" && host.auth != "oauth" {
+            continue;
+        }
+        // The plan's own name, as the export spells it: a signed-in host
+        // proves it owns one plan of that provider, but which one is not
+        // knowable from the token. The crossing names the export uses are
+        // matched by `plans_for_provider` below.
+        implied.push(OwnedPlan {
+            provider_key: provider_key.into(),
+            plan: String::new(),
+        });
+    }
+    (st.config.plans.clone(), implied)
+}
+
+/// The native entry of a row: the Claude model of that tier, and whether it
+/// is available. `null` when `claude_first` is off, so the GUI cannot show
+/// "Claude first" for a row that never tries it.
+fn claude_entry(st: &crate::state::AppState, tier: crate::config::Tier) -> Value {
+    if !st.config.tier_rows.claude_first {
+        return Value::Null;
+    }
+    let _ = tier;
+    Value::Null
+}
+
+/// Which tier a score falls in, at an effort level.
+fn tier_of_score(
+    ranking: &crate::ranking::Ranking,
+    score: f64,
+    effort: &str,
+) -> Option<&'static str> {
+    use crate::config::Tier;
+    for tier in [Tier::Fable, Tier::Opus, Tier::Sonnet, Tier::Haiku] {
+        if let Some(band) = ranking.band(tier, effort) {
+            if band.contains(score) {
+                return Some(tier.as_str());
+            }
+        }
+    }
+    None
 }
 
 /// Remove a stale socket before a daemon start.

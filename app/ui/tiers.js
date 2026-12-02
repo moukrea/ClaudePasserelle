@@ -41,7 +41,7 @@
     tr_plans_implied: "connected account", tr_plans_cli_no: "forbids third-party CLIs", tr_plans_cli_partial: "third-party CLIs partly allowed",
     tr_enable_rows: "Tier rows in /model", tr_enable_rows_h: "Turn off to keep /model to individual models only.",
     tr_claude_first: "Claude first", tr_claude_first_h: "Use the official Anthropic model of the tier while your Claude Code quota lasts.",
-    tr_settings: "Tier settings",
+    tr_settings: "Tier settings", tr_show_more: "Show {n} more", tr_show_less: "Show fewer",
     ov_rows_title: "Tier rows in /model", ov_rows_sub: "What each row would use now, at {effort} effort.", ov_rows_none: "No tier row in /model.",
     ov_rows_open: "Open tiers", ov_serving: "now: {model}", ov_all_paused: "every candidate is paused", ov_pins: "Conversations",
     md_add_hand: "Add to {tier} tier (handpicked)", md_in_hand: "Remove from {tier} tier (handpicked)", md_rank_tip: "Ranking score at {effort} effort; band {tier}",
@@ -83,7 +83,7 @@
     tr_plans_implied: "compte connecté", tr_plans_cli_no: "interdit aux CLI tierces", tr_plans_cli_partial: "CLI tierces en partie autorisées",
     tr_enable_rows: "Lignes tier dans /model", tr_enable_rows_h: "Désactive pour ne garder que des modèles individuels dans /model.",
     tr_claude_first: "Claude d'abord", tr_claude_first_h: "Utilise le modèle Anthropic officiel du tier tant que ton quota Claude Code tient.",
-    tr_settings: "Réglages des tiers",
+    tr_settings: "Réglages des tiers", tr_show_more: "Voir {n} de plus", tr_show_less: "Voir moins",
     ov_rows_title: "Lignes tier dans /model", ov_rows_sub: "Ce que chaque ligne utiliserait maintenant, à l'effort {effort}.", ov_rows_none: "Aucune ligne tier dans /model.",
     ov_rows_open: "Ouvrir les tiers", ov_serving: "maintenant : {model}", ov_all_paused: "tous les candidats sont en pause", ov_pins: "Conversations",
     md_add_hand: "Ajouter au tier {tier} (handpicked)", md_in_hand: "Retirer du tier {tier} (handpicked)", md_rank_tip: "Score du classement à l'effort {effort} ; palier {tier}",
@@ -262,7 +262,9 @@ function tierRowCard(t) {
     claude.available ? badge(_tr("st_available"), "go") : tipped(badge(_tr("st_paused_until", { t: fmtAt(claude.paused_until) }), "caution"), claude.reason ? _tr("rs_" + claude.reason) : ""),
   ) : null;
 
-  const rows = list.map((c, i) => {
+  const expanded = TS.expanded?.has(t);
+  const shownList = expanded ? list : list.slice(0, 8);
+  const rows = shownList.map((c, i) => {
     const more = el("button", { class: "icon-btn tr-more", type: "button", "aria-label": "Options" }, icon("more"));
     more.onclick = (e) => {
       e.stopPropagation();
@@ -300,7 +302,10 @@ function tierRowCard(t) {
 
   return el("article", { class: "card form-card tr-card" + (shown ? " active" : ""), style: `--hue:${TIER_HUE[t]}` },
     head,
-    el("div", { class: "c-body" }, policyRow, el("div", { class: "tr-list" }, claudeRow, ...rows), empty),
+    el("div", { class: "c-body" }, policyRow, el("div", { class: "tr-list" }, claudeRow, ...rows,
+      list.length > 8 ? el("button", { class: "btn flat sm tr-moreall", type: "button", onclick: () => {
+        TS.expanded ||= new Set(); if (expanded) TS.expanded.delete(t); else TS.expanded.add(t); renderPage();
+      } }, expanded ? _tr("tr_show_less") : _tr("tr_show_more", { n: list.length - 8 })) : null), empty),
     foot);
 }
 

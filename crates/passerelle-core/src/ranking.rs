@@ -784,24 +784,4 @@ mod tests {
             canonical_id: String::new(),
         }
     }
-#[test]
-fn a_first_run_against_the_real_catalog() {
-    let dir = std::env::temp_dir().join(format!("rank-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let real = std::path::Path::new("/home/emeric/.local/state/passerelle/models.json");
-    let real_hosts = std::path::Path::new("/home/emeric/.config/passerelle/hosts.toml");
-    if !real.exists() || !real_hosts.exists() { return; }
-    let mut catalog = crate::catalog::CatalogCache::load(real).unwrap();
-    catalog.refresh_latest();
-    let hosts = crate::hosts::Hosts::load(real_hosts).unwrap();
-    let ranking = Ranking::default();
-    let matched = ranking.matches(&hosts, &catalog);
-    eprintln!("RANKING rows={} matched={}", ranking.snapshot.models.len(), matched.len());
-    let mut by_host: std::collections::BTreeMap<String, usize> = Default::default();
-    for m in &matched { *by_host.entry(m.host_id.clone()).or_default() += 1; }
-    for (h, n) in by_host { eprintln!("  {h}: {n}"); }
-    let b = ranking.band(crate::config::Tier::Opus, "high").unwrap();
-    eprintln!("OPUS HIGH band: ref={} score={} low={} high={}", b.reference, b.ref_score, b.low, b.high);
-}
-
 }

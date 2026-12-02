@@ -1,5 +1,5 @@
 {
   "name": "passerelle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Gives third-party models routed by Passerelle the Claude Code know-how Claude models learn in training. Changes nothing for Claude models."
 }

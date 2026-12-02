@@ -37,6 +37,18 @@ const FILES: &[(&str, &str)] = bundled![
     "passerelle/hooks/catalog.ts",
     "passerelle/hooks/coach.ts",
     "passerelle/hooks/manual.ts",
+    "passerelle/skills/claude-code-handbook/SKILL.md",
+    "passerelle/skills/claude-code-handbook/references/cli-and-headless.md",
+    "passerelle/skills/claude-code-handbook/references/hooks.md",
+    "passerelle/skills/claude-code-handbook/references/mcp.md",
+    "passerelle/skills/claude-code-handbook/references/memory.md",
+    "passerelle/skills/claude-code-handbook/references/models-and-context.md",
+    "passerelle/skills/claude-code-handbook/references/mods.md",
+    "passerelle/skills/claude-code-handbook/references/plugins-and-marketplaces.md",
+    "passerelle/skills/claude-code-handbook/references/settings-and-permissions.md",
+    "passerelle/skills/claude-code-handbook/references/skills-and-commands.md",
+    "passerelle/skills/claude-code-handbook/references/subagents.md",
+    "passerelle/skills/claude-code-handbook/references/ui-and-shortcuts.md",
 ];
 
 const PLUGIN_JSON: &str = "passerelle/.claude-plugin/plugin.json";

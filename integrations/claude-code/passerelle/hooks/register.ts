@@ -34,7 +34,7 @@ import {
   sleepDenial,
   stripLinePrefixes,
 } from './coach'
-import { manual, MANUAL_ID } from './manual'
+import { manual, MANUAL_ID, TOOL_NOTES } from './manual'
 
 /** A model id the engine still writes its full prompt for. */
 const FULL_FROM = 'claude-sonnet-4-5'
@@ -78,6 +78,9 @@ const modelOf = new Map<string, string>()
 const failures = new Map<string, { count: number; error: string }>()
 /** Notes already given per agent since the person last spoke, so each is said once. */
 const noted = new Map<string, Set<string>>()
+/** Whether the main loop last ran a third-party model; null before its first step. */
+let describedForeign: boolean | null = null
+let switched = false
 const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0, relaunch: 0, poll: 0, follow: 0, needsUser: 0, ampersand: 0, notified: 0 }
 // Background commands seen starting, per agent, until their notification.
 const running = new Map<string, Running[]>()
@@ -146,12 +149,29 @@ export const register: Register = (on) => {
     return { sections }
   }).catch(($, e, next) => next(e))
 
+  // Built-in tool descriptions get the lines Claude models do not need. The
+  // engine renders them once per thread, for the model of the session.
+  on('tool.describe', async ($, e, next) => {
+    const base = await next(e)
+    const note = e.provider.plugin === 'engine' ? TOOL_NOTES[e.tool] : undefined
+    // After a switch, the new text goes out at once instead of next thread.
+    const flush = switched ? { breakPromptCache: true } : {}
+    if (!note || !(await foreign($, await modelFor($, undefined)))) return switched ? { ...base, ...flush } : base
+    return { ...base, ...flush, description: `${base.description}\n\n${note}` }
+  }).catch(($, e, next) => next(e))
+
   // Which model each loop runs, so tool calls are judged by their own model.
   on('turn.step', async function* ($, e, next) {
     modelOf.set(e.agentId ?? MAIN, e.model)
     if (!e.agentId) {
       const m = await foreign($, e.model).catch(() => null)
       $.ui.status(m ? `passerelle · ${m.label}` : undefined)
+      // Switching between Claude and a third-party model mid-thread: render the
+      // tool descriptions again, once, for the new kind of model.
+      const isForeign = m !== null
+      switched = describedForeign !== null && describedForeign !== isForeign
+      if (switched) $.ui.invalidate('tool.describe')
+      describedForeign = isForeign
     }
     return yield* next(e)
   })

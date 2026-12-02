@@ -113,6 +113,25 @@ test('a foreground sleep is refused for a third-party model, with the way to wai
   expect(ran).toBe(1)
 })
 
+test('built-in tool descriptions gain notes for a third-party model only', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  on('tool.describe', (_, e) => ({ description: e.description }))
+  const engineTool = { plugin: 'engine', tier: 'core' } as never
+  const bash = await $.tool.describe({ tool: 'Bash', description: 'Runs a command.', provider: engineTool })
+  expect(bash.description).toContain('Runs a command.\n\nAvoid this tool for reading')
+  const read = await $.tool.describe({ tool: 'Read', description: 'Reads a file.', provider: engineTool })
+  expect(read.description).toBe('Reads a file.')
+  const mcp = await $.tool.describe({ tool: 'Bash', description: 'x', provider: { plugin: 'mcp:foo', tier: 'user' } as never })
+  expect(mcp.description).toBe('x')
+})
+
+test('a Claude session keeps its tool descriptions byte for byte', async ($, on) => {
+  await engine(on, 'claude-opus-5-5')
+  on('tool.describe', (_, e) => ({ description: e.description }))
+  const bash = await $.tool.describe({ tool: 'Bash', description: 'Runs a command.', provider: { plugin: 'engine', tier: 'core' } as never })
+  expect(bash).toEqual({ description: 'Runs a command.' })
+})
+
 test('a background job is not started twice, and sleep is told to wait for it, until it ends', async ($, on) => {
   await engine(on, await aliasFor(DEEPSEEK_KEY))
   const started: string[] = []

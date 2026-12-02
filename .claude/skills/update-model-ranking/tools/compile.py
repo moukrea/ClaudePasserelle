@@ -414,6 +414,7 @@ for m in sorted(OR, key=lambda m: m['id']):
     add_row(name, 'OpenRouter', 'or', 'Gratuit' if free else 'Payant', price, extra_ids=(slug, i), notes=notes,
             inherit_from=inherit, inherit_why=why, row_source='https://openrouter.ai/' + i.replace(':free', ''))
     ROWS[-1]['_ctx'] = m.get('context_length')
+    ROWS[-1]['_up'] = [i]
 
 # ---- direct providers
 OLDGEN = set(); GO_ROWS = set()
@@ -493,6 +494,7 @@ for f in sorted(glob.glob(P('research', 'group_*.json'))):
             add_row(nm, pname, pk, access, price, extra_ids=tuple(x for x in [md.get('api_id')] if x), notes=notes, canonical=tuple(canon),
                     inherit_from=inh[0] if inh else None, inherit_why=inh[1] if inh else None, row_source=md.get('source'))
             ROWS[-1]['_pnote'] = pn0
+            ROWS[-1]['_up'] = [md['api_id']] if md.get('api_id') else []
         for pl in pv.get('plans', []):
             PLANS_RAW.append((pk, pl))
 
@@ -887,4 +889,36 @@ json.dump(dict(untranslated=sorted(UNTRANSLATED), match=MATCH, or_excluded=OR_EX
                free_tiers=FREE_TIERS, provider_sources={k: sorted(v) for k, v in PROVIDER_SOURCES.items()},
                anchors5=anchors5, anchors={v: c[1] for v, c in CONV.items()}, bench=[dict(label=B['label'], indep=B['indep'], n_anchor=B['n_anchor'], source=B['source']) for B in BENCH]),
           open(P('out', 'match_report.json'), 'w'), ensure_ascii=False, indent=1, default=str)
+# ---------------------------------------------------------------- export for Passerelle (docs/TIERS-CONTRACT.md §1)
+# One slim file the Passerelle daemon fetches: upstream ids to match its catalog, scores per effort as
+# real JSON, access and prices, plans, CLIs and the providers' prompt-cache rules (config/cache.json).
+CONF = {'Élevée': 'high', 'Moyenne': 'medium', 'Faible': 'low'}
+CLI_OK = {'oui': 'yes', 'partiel': 'partial', 'non': 'no'}
+def _access(r):
+    if r['access'] != 'Gratuit': return 'paid'
+    return 'free_quota' if r['price'].startswith('Quota gratuit') else 'free'
+_mes = {m['id']: m for m in MESURES}
+_tier_ref = {}
+for t, pat in (('fable', r'^Claude Fable 5\.2$'), ('opus', r'^Claude Opus 5\.5$'), ('sonnet', r'^Claude Sonnet 5\.5$'), ('haiku', r'^Claude Haiku 5\.5$')):
+    _tier_ref[t] = next((r['id'] for r in ROWS if r['provider_key'] == 'anthropic' and re.match(pat, r['model'])), None)
+_claude_id = {t: next((u for u in (next((r for r in ROWS if r['id'] == i), {}).get('_up') or [])), None) for t, i in _tier_ref.items()}
+CACHE_PATH = os.path.join(REPO, 'config', 'cache.json')
+CACHE = json.load(open(CACHE_PATH)).get('rows', []) if os.path.exists(CACHE_PATH) else []
+PASSERELLE = dict(
+    version=1, updated_at=RUN_DATE, efforts=EFFORT_LEVELS, tiers=_tier_ref, claude=_claude_id,
+    models=[dict(id=r['id'], name=r['model'], provider_key=r['provider_key'], upstream=r.get('_up') or [],
+                 perf_e=json.loads(_mes[r['id']]['perf_e']) if r['_key'] is not None else None,
+                 confidence=CONF.get(r['confidence'], 'low'), access=_access(r),
+                 price_mixed=_mes[r['id']]['prix_mixte'], price_in=_mes[r['id']]['prix_entree'], price_out=_mes[r['id']]['prix_sortie'],
+                 context=r.get('_ctx'), via_cli=_mes[r['id']]['via_cli'])
+            for r in sorted(ROWS, key=lambda r: r['id'])],
+    plans=[dict(provider_key=p['provider_key'], plan=p['plan'], plan_en=p['plan_en'], price=p['price'], price_en=p['price_en'],
+                covers='all' if p['covers'] == 'tous' else p['covers'], cli_ok=CLI_OK.get(p['cli_ok'], 'unknown'), cli=p.get('cli'))
+           for p in PLAN_ROWS],
+    clis=[dict(key=c['key'], name=c['name'], provider_key=c['provider_key'], free_plan=c['free_plan'], free_cli_only=c['free_cli_only'])
+          for c in CLI_ROWS],
+    cache=CACHE)
+json.dump(PASSERELLE, open(P('out', 'passerelle.json'), 'w'), ensure_ascii=False, indent=1)
+print('passerelle.json', len(PASSERELLE['models']), 'models,', sum(1 for m in PASSERELLE['models'] if m['upstream']), 'with an upstream id,',
+      len(CACHE), 'cache rules; tiers', _tier_ref)
 print('plans', len(PLAN_ROWS), 'unresolved', len(PLAN_UNRESOLVED), 'untranslated', len(UNTRANSLATED), '(config/i18n_en.json)')

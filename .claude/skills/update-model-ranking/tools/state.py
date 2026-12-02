@@ -3,6 +3,7 @@ were compiled from, the dataset documents, the artifact coordinates and a run hi
 
   python3 -I tools/state.py summary
   python3 -I tools/state.py export          # state -> work/ (inputs + previous ranking), to recompile
+  python3 -I tools/state.py passerelle      # work/out/passerelle.json -> data/passerelle.json (save does it too)
   python3 -I tools/state.py save [--date YYYY-MM-DD] [--note "..."]
         [--blobs ranking=/_blob/..,plans=/_blob/..,mesures=/_blob/..]
         [--store-url URL] [--view-url URL]   # work/ -> state (after compile, and after publish)
@@ -25,6 +26,14 @@ def dump(path, obj):
     json.dump(obj, open(path, 'w'), ensure_ascii=False, indent=1)
 
 OR_KEEP = ('id', 'name', 'description', 'created', 'architecture', 'pricing', 'supported_parameters', 'expiration_date', 'context_length')
+
+PASSERELLE = os.path.join(os.path.dirname(STATE), 'passerelle.json')   # repo data/, fetched by the daemon
+
+def export_passerelle():
+    src = W('out', 'passerelle.json')
+    if not os.path.exists(src): return
+    dump(PASSERELLE, json.load(open(src)))
+    print('saved', PASSERELLE, os.path.getsize(PASSERELLE), 'bytes')
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else 'summary'
 st = load()
@@ -79,5 +88,8 @@ elif cmd == 'save':
     else: hist.append(entry)
     dump(STATE, st)
     print('saved', STATE, os.path.getsize(STATE), 'bytes')
+    export_passerelle()
+elif cmd == 'passerelle':
+    export_passerelle()
 else:
     raise SystemExit(__doc__)

@@ -195,7 +195,12 @@ fn refused_effort_levels(text: &str) -> Option<Vec<String>> {
     if !lower.contains("reasoning_effort") && !lower.contains("reasoning effort") {
         return None;
     }
-    let start = lower.find("supported values")?;
+    // Providers phrase the list differently: Mistral says "Must be one of
+    // (<ReasoningEffort.high: 'high'>, …)" where OpenAI-style endpoints say
+    // "supported values: […]". Accept both, or the retry never fires.
+    let start = lower
+        .find("supported values")
+        .or_else(|| lower.find("must be one of"))?;
     let tail = &text[start..];
     let end = tail
         .find(']')
@@ -1180,6 +1185,9 @@ mod tests {
     #[test]
     fn recovers_the_levels_from_a_provider_refusal() {
         // Mistral's exact shape: Python enum reprs inside a list.
+        // Mistral also spells it "Must be one of (<ReasoningEffort.none: …>)".
+        let must = r#"{"error":{"message":"reasoning_effort='xhigh' is not supported for this model. Must be one of (<ReasoningEffort.none: 'none'>, <ReasoningEffort.high: 'high'>)"}}"#;
+        assert_eq!(refused_effort_levels(must).expect("levels"), vec!["none", "high"]);
         let mistral = r#"{"object":"error","message":"reasoning_effort xhigh is not supported for this model, supported values: [<ReasoningEffort.high: 'high'>, <ReasoningEffort.low: 'low'>, <ReasoningEffort.medium: 'medium'>]"}"#;
         let levels = refused_effort_levels(mistral).expect("levels");
         assert_eq!(levels, vec!["low", "medium", "high"]);

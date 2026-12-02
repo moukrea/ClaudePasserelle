@@ -625,7 +625,11 @@ async fn forward_route(
         pricing,
     );
 
-    if host.auth == "oauth" {
+    // Only ChatGPT OAuth uses the Codex token bundle. Every other OAuth host
+    // (Grok, Copilot, Antigravity) has its own branch below; without this
+    // guard a Gemini model on Antigravity was parsed as a ChatGPT token and
+    // failed with "parse stored ChatGPT tokens".
+    if host.auth == "oauth" && host.kind == HostKind::OpenAI {
         let token_json = {
             let st = proxy.state.read().expect("state lock");
             st.vault

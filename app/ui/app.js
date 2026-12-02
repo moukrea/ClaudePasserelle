@@ -774,39 +774,11 @@ function overviewCard({ iconName, hue, title, badges = [], body, foot }) {
   );
 }
 function renderOverview() {
+  if (typeof loadOverviewTiers === "function") loadOverviewTiers().then((changed) => { if (changed && page === "overview") renderPage(); });
   const st = S.state || {};
   const proxy = st.proxy || {};
   const int = st.integration || {};
-  const freeCount = S.hosts.filter((h) => h.enabled).reduce((n, h) => n + (h.free_models || 0), 0);
   const pending = (st.pending_profiles || []).filter((p) => !S.dismissedProfiles.has(p));
-  const main = st.last_main_model;
-  const profileMissing = !!(main && main.startsWith("passerelle/") && !S.profiles[main]);
-  const followDefault = defaultFollowMain(main);
-  const ruleFor = (key) => {
-    if (main && S.profiles[main]) return S.profiles[main][key] || nativeRule();
-    if (followDefault) return followMainRule();
-    return (S.tiers || {})[key] || nativeRule();
-  };
-  const replaced = TIERS.filter((t) => {
-    const r = ruleFor(t.key);
-    return r.enabled && r.mode !== "native";
-  }).length;
-  const tierRows = TIERS.map((t) => {
-    const r = ruleFor(t.key);
-    let value = badge(tr("anthropic_native"));
-    if (followDefault) value = badge(tr("follows_main"));
-    else if (profileMissing) value = badge(tr("to_configure"), "caution");
-    else if (r.enabled && r.mode === "model") value = badge(modelByKey(r.target)?.label || r.target || tr("missing_model"), "acc");
-    else if (r.enabled && r.mode === "follow_main") value = badge(tr("follows_main"));
-    return el("div", { class: "prow tiers" },
-      el("div", { style: "min-width:0" },
-        el("div", { class: "model-name", text: t.label }),
-        el("div", { class: "muted small", text: t.native }),
-      ),
-      el("span", { class: "muted small tier-key", text: t.key }),
-      value,
-    );
-  });
   const actions = [
     headBtn("activity", tr("run_doctor"), () => runDoctor()),
     headBtn("refresh", tr("ov_repair_integration"), () => repairIntegration()),
@@ -816,17 +788,6 @@ function renderOverview() {
     icon("alert"),
     el("span", { text: tr("ov_pending", { list: pending.map(profileLabel).join(", ") }) }),
     el("button", { class: "btn", type: "button", onclick: () => showProfileModal(pending[0]) }, tr("configure")),
-  ) : null;
-  const freeHosts = S.hosts.filter((h) => h.enabled && h.free_models > 0).map((h) => `${h.free_models} ${h.label}`).join(" · ");
-  const freeCallout = freeCount ? el("div", { class: "about" },
-    el("div", { class: "web-ico on" }, icon("gift")),
-    el("div", {},
-      el("div", { class: "about-name", text: trn("free_models_available", freeCount) }),
-      el("div", { class: "muted small", text: tr("ov_free_sub", { hosts: freeHosts }) }),
-    ),
-    el("div", { class: "about-act" },
-      el("button", { class: "btn", type: "button", onclick: () => { S.catalogView = "catalogue"; go("models"); } }, tr("view_models")),
-    ),
   ) : null;
   fill($("page-in"),
     pageHead(tr("tab_overview"), tr("ov_sub"), actions),
@@ -857,28 +818,9 @@ function renderOverview() {
           el("button", { class: "btn flat", type: "button", onclick: () => openSettings("integration") }, icon("gear"), tr("settings")),
         ),
       }),
-      overviewCard({
-        iconName: "spark", hue: "#e0559b", title: tr("internal_profile"),
-        badges: [badge(trn("profiles_count", Object.keys(S.profiles || {}).length)), badge(profileMissing ? (followDefault ? tr("follows_main") : tr("to_configure")) : tr("replaced_of", { n: replaced }), profileMissing ? (followDefault ? "" : "caution") : "")],
-        body: el("div", { class: "facts" },
-          fact(tr("ov_main_model"), el("span", { class: "val ellipsis", text: main ? displayModel(main) : "—", "data-tip": main || "" })),
-          fact(tr("ov_tiers_replaced"), `${replaced} / 4`),
-          fact(tr("ov_profile_prompt"), st.profile_prompt === false ? tr("off_f") : tr("on_f")),
-          fact(tr("version"), st.version || "—"),
-        ),
-        foot: el("button", { class: "btn flat", type: "button", onclick: () => { selectedProfile = activeMainProfile(); go("tiers"); } }, icon("route"), tr("configure_tiers")),
-      }),
+      typeof quotaOverviewCard === "function" ? quotaOverviewCard() : null,
     ),
-    freeCallout,
-    el("h2", { class: "sec", text: tr("ov_tiers_sec") }),
-    el("div", { class: "panel" },
-      el("div", { class: "prow tiers h" },
-        el("span", { text: tr("col_tier") }),
-        el("span", { text: tr("col_key") }),
-        el("span", { text: tr("col_internal_model") }),
-      ),
-      ...tierRows,
-    ),
+    typeof tierRowsOverview === "function" ? tierRowsOverview() : null,
   );
 }
 
@@ -906,6 +848,7 @@ function renderHosts() {
     headBtn("plus", tr("add_host"), () => addHostModal()),
     headBtn("key", tr("oauth_login"), () => addOAuthHostModal()),
     headBtn("refresh", tr("sync_all"), () => syncAllHosts()),
+    typeof openPlans === "function" ? headBtn("gift", tr("tr_plans"), () => openPlans()) : null,
   ];
   const cards = S.hosts.map(hostCard);
   fill($("page-in"),
@@ -1211,6 +1154,7 @@ function renderModels() {
     toggle({ checked: filters.latest, label: tr("filter_latest"), onChange: (v) => { filters.latest = v; loadModels().then(renderPage); } }),
     el("span", { class: "muted", text: trn("n_models", S.models.length) }),
   );
+  if (typeof loadRankMap === "function") loadRankMap().then((changed) => { if (changed && page === "models") renderPage(); });
   const rows = S.models.map((m) => {
     const inside = included.has(m.key);
     const caps = [];
@@ -1224,6 +1168,7 @@ function renderModels() {
       menu(more, [
         { label: tr("probe"), icon: "play", onClick: () => probeModel(m.key) },
         { label: tr("use_for_haiku"), icon: "route", onClick: () => useForTier(m.key, "haiku") },
+        ...(typeof handpickMenuItems === "function" ? handpickMenuItems(m.key) : []),
       ]);
     };
     return el("div", { class: "prow model" },
@@ -1233,7 +1178,7 @@ function renderModels() {
       ),
       el("span", { class: "muted small", text: hostLabel(m.host_id) }),
       el("span", { class: "muted small", text: fmtCtx(m.context) }),
-      el("div", { class: "caps" }, ...caps.map((c) => badge(c))),
+      el("div", { class: "caps" }, typeof rankChip === "function" ? rankChip(m.key) : null, ...caps.map((c) => badge(c))),
       el("div", { class: "acts" },
         tipped(toggle({ checked: inside, label: "", onChange: (v) => setPickerOverride(m.key, v) }), inside ? tr("in_picker_tip") : tr("add_to_picker")),
         more,
@@ -1562,7 +1507,8 @@ function renderUsage() {
     const d = new Date(r.at);
     const label = d.toDateString() === new Date().toDateString() ? tr("today") : d.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
     if (label !== day) { day = label; body.push(el("div", { class: "day", text: label })); }
-    const route = [r.host_id ? hostLabel(r.host_id) : null, r.class, r.routed_model && r.routed_model !== r.requested_model ? r.routed_model : null].filter(Boolean).join(" · ");
+    const route = [r.host_id ? hostLabel(r.host_id) : null, r.class, r.routed_model && r.routed_model !== r.requested_model ? r.routed_model : null,
+      r.effort ? tr("usage_effort", { e: r.effort }) : null, r.fallback_from ? tr("usage_fallback", { from: r.fallback_from }) : null].filter(Boolean).join(" · ");
     const latency = `${r.ttft_ms == null ? "—" : `${r.ttft_ms} ms`} / ${r.duration_ms == null ? "—" : r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${dec((r.duration_ms / 1000).toFixed(1))} s`}`;
     body.push(el("div", { class: "prow use" },
       el("span", { class: "muted", text: fmtClock(r.at) }),

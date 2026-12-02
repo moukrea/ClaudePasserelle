@@ -5,6 +5,7 @@
 const LANG_NAMES = { en: "English", fr: "Français" };
 const I18N = {
   en: {
+    usage_effort: "effort {e}", usage_fallback: "fallback from {from}",
     // tabs
     tab_overview: "Overview", tab_hosts: "Hosts", tab_models: "Models", tab_tiers: "Tiers", tab_usage: "Usage",
 
@@ -201,6 +202,7 @@ const I18N = {
     start_now: "Start now", retry: "Try again",
   },
   fr: {
+    usage_effort: "effort {e}", usage_fallback: "repli depuis {from}",
     // tabs
     tab_overview: "Aperçu", tab_hosts: "Hôtes", tab_models: "Modèles", tab_tiers: "Tiers", tab_usage: "Usage",
 

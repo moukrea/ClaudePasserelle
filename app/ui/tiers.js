@@ -42,6 +42,10 @@
     tr_enable_rows: "Tier rows in /model", tr_enable_rows_h: "Turn off to keep /model to individual models only.",
     tr_claude_first: "Claude first", tr_claude_first_h: "Use the official Anthropic model of the tier while your Claude Code quota lasts.",
     tr_settings: "Tier settings",
+    ov_rows_title: "Tier rows in /model", ov_rows_sub: "What each row would use now, at {effort} effort.", ov_rows_none: "No tier row in /model.",
+    ov_rows_open: "Open tiers", ov_serving: "now: {model}", ov_all_paused: "every candidate is paused", ov_pins: "Conversations",
+    md_add_hand: "Add to {tier} tier (handpicked)", md_in_hand: "Remove from {tier} tier (handpicked)", md_rank_tip: "Ranking score at {effort} effort; band {tier}",
+    ov_pin_line: "{row} → {model}", ov_quota_card: "Claude Code quota", ov_quota_status: "Status", ov_quota_reset: "Resets",
   });
   Object.assign(I18N.fr, {
     tr_title: "Tiers", tr_sub: "Claude d'abord tant que ton quota tient, puis le meilleur modèle que tu peux joindre, à l'effort de chaque requête.",
@@ -80,6 +84,10 @@
     tr_enable_rows: "Lignes tier dans /model", tr_enable_rows_h: "Désactive pour ne garder que des modèles individuels dans /model.",
     tr_claude_first: "Claude d'abord", tr_claude_first_h: "Utilise le modèle Anthropic officiel du tier tant que ton quota Claude Code tient.",
     tr_settings: "Réglages des tiers",
+    ov_rows_title: "Lignes tier dans /model", ov_rows_sub: "Ce que chaque ligne utiliserait maintenant, à l'effort {effort}.", ov_rows_none: "Aucune ligne tier dans /model.",
+    ov_rows_open: "Ouvrir les tiers", ov_serving: "maintenant : {model}", ov_all_paused: "tous les candidats sont en pause", ov_pins: "Conversations",
+    md_add_hand: "Ajouter au tier {tier} (handpicked)", md_in_hand: "Retirer du tier {tier} (handpicked)", md_rank_tip: "Score du classement à l'effort {effort} ; palier {tier}",
+    ov_pin_line: "{row} → {model}", ov_quota_card: "Quota Claude Code", ov_quota_status: "État", ov_quota_reset: "Reprise",
   });
 })();
 
@@ -390,4 +398,109 @@ function openTierSettings() {
     title: _tr("tr_settings"), body,
     actions: [{ label: _tr("tr_cancel") }, { label: _tr("tr_save"), primary: true, onClick: () => saveTierConfig({ enabled: cfg.enabled, claude_first: cfg.claude_first }) }],
   });
+}
+
+
+// ---------- overview pieces (used by renderOverview in app.js) ----------
+const OV = { at: 0, cfg: null, quota: null, cands: {}, pins: [], loading: false };
+
+async function loadOverviewTiers(force = false) {
+  if (OV.loading || (!force && Date.now() - OV.at < 15000)) return false;
+  OV.loading = true;
+  try {
+    const [cfg, quota, pins, ranking] = await Promise.all([call("tiers.config.get"), call("quota.status").catch(() => null), call("sessions.pins").catch(() => []), call("ranking.status").catch(() => null)]);
+    const effort = cfg.default_effort || "high";
+    const rows = TIER_ROWS.filter((t) => cfg.enabled && cfg.auto[t]);
+    const res = await Promise.all(rows.map((t) => call("tiers.candidates", { tier: t, mode: "auto", effort }).catch(() => null)));
+    Object.assign(OV, { cfg, quota, pins, ranking, cands: Object.fromEntries(rows.map((t, i) => [t, res[i]])), at: Date.now() });
+  } catch { OV.cfg = null; }
+  OV.loading = false;
+  return true;
+}
+
+/** Overview card: the Claude Code quota the router reads from Anthropic's headers. */
+function quotaOverviewCard() {
+  const q = OV.quota?.anthropic;
+  const w = q && (q.claim === "seven_day" ? q.seven_day : q.five_hour);
+  const pct = (x) => x ? `${Math.round((x.utilization || 0) * 100)} %` : "—";
+  return overviewCard({
+    iconName: "spark", hue: "#e0532d", title: _tr("ov_quota_card"),
+    badges: [q?.status ? badge(_tr("q_" + q.status), q.status === "allowed" ? "go dot" : q.status === "rejected" ? "warn" : "caution") : badge("—")],
+    body: el("div", { class: "facts" },
+      fact(_tr("q_five_hour"), pct(q?.five_hour)),
+      fact(_tr("q_seven_day"), pct(q?.seven_day)),
+      fact(_tr("ov_quota_reset"), w ? fmtAt(w.resets_at) : "—"),
+      fact(_tr("tr_ranking"), OV.ranking?.updated_at || "—"),
+    ),
+    foot: q?.status === "rejected"
+      ? el("button", { class: "btn flat", type: "button", onclick: () => retry("anthropic").then(() => loadOverviewTiers(true)).then(renderPage) }, icon("refresh"), _tr("tr_retry"))
+      : el("button", { class: "btn flat", type: "button", onclick: () => go("tiers") }, icon("route"), _tr("ov_rows_open")),
+  });
+}
+
+/** Overview panel: each (auto) tier row and the model it would serve now. */
+function tierRowsOverview() {
+  if (!OV.cfg) return null;
+  const effort = OV.cfg.default_effort || "high";
+  const rows = Object.entries(OV.cands);
+  const body = rows.length ? rows.map(([t, d]) => {
+    const first = d?.claude?.available ? { label: claudeName(d.claude.model), host_label: _tr("tr_claude_native"), native: true }
+      : (d?.candidates || []).find((c) => c.available);
+    return el("div", { class: "prow tr-ov" },
+      el("div", { style: "min-width:0" },
+        el("div", { class: "model-name ellipsis", text: `Passerelle: ${TIER_NAME[t]} tier (auto)` }),
+        el("div", { class: "muted small ellipsis", text: first ? _tr("ov_serving", { model: first.label }) + " · " + first.host_label : _tr("ov_all_paused") })),
+      first ? badge(first.native ? "Claude" : _tr("acc_" + first.access), first.native ? "acc" : first.access === "paid" ? "" : "go") : badge(_tr("ov_all_paused"), "caution"),
+      el("span", { class: "tr-score", text: first && !first.native ? fmtScore(first.score) : "" }));
+  }) : [el("div", { class: "prow tr-ov" }, el("span", { class: "muted", text: _tr("ov_rows_none") }))];
+  const pins = (OV.pins || []).map((p) => el("div", { class: "muted small", text: _tr("ov_pin_line", { row: p.row.replace("passerelle/", ""), model: p.key === "native" ? "Claude" : p.key }) }));
+  return [
+    el("div", { class: "sec-row" },
+      el("h2", { class: "sec", text: _tr("ov_rows_title") }),
+      el("span", { class: "muted small", text: _tr("ov_rows_sub", { effort: _tr("e_" + effort) }) })),
+    el("div", { class: "panel" }, ...body),
+    pins.length ? el("div", { class: "tr-pins" }, el("div", { class: "tr-pins-h", text: _tr("ov_pins") }), ...pins) : null,
+  ];
+}
+
+
+// ---------- models page pieces (used by renderModels in app.js) ----------
+const RANK = { at: 0, effort: null, map: new Map(), cfg: null, loading: false };
+
+async function loadRankMap(force = false) {
+  if (RANK.loading || (!force && Date.now() - RANK.at < 60000)) return false;
+  RANK.loading = true;
+  try {
+    const cfg = await call("tiers.config.get");
+    const effort = cfg.default_effort || "high";
+    const models = await call("tiers.models", { effort });
+    Object.assign(RANK, { cfg, effort, map: new Map(models.map((m) => [m.key, m])), at: Date.now() });
+  } catch { /* the daemon predates tier rows: no chip */ }
+  RANK.loading = false;
+  return true;
+}
+
+/** Score and band chip for a catalog model, from the ranking. */
+function rankChip(key) {
+  const m = RANK.map.get(key);
+  if (!m || m.score == null) return null;
+  const tierName = m.tier ? TIER_NAME[m.tier] : _tr("tr_pick_none");
+  return tipped(badge(m.tier ? `${TIER_NAME[m.tier]} · ${fmtScore(m.score)}` : fmtScore(m.score), m.tier ? "acc" : ""), _tr("md_rank_tip", { effort: _tr("e_" + RANK.effort), tier: tierName }));
+}
+
+/** Menu entries that add a model to, or remove it from, each handpicked tier. */
+function handpickMenuItems(key) {
+  if (!RANK.cfg) return [];
+  return ["sep", ...TIER_ROWS.map((t) => {
+    const inside = (RANK.cfg.handpicked[t] || []).includes(key);
+    return {
+      label: _tr(inside ? "md_in_hand" : "md_add_hand", { tier: TIER_NAME[t] }), icon: inside ? "trash" : "plus",
+      onClick: () => act(async () => {
+        const list = RANK.cfg.handpicked[t] || [];
+        const handpicked = { ...RANK.cfg.handpicked, [t]: inside ? list.filter((k) => k !== key) : [...list, key] };
+        RANK.cfg = await call("tiers.config.set", { config: { ...RANK.cfg, handpicked } });
+        TS.cfg = RANK.cfg; OV.at = 0;
+      }, _tr("tr_saved")),
+    };
+  })];
 }

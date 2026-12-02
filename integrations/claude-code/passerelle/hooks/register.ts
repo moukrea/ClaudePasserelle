@@ -15,8 +15,12 @@ import { isAnthropic, isPasserelle, lookup, type Model } from './catalog'
 import {
   callKey,
   contextFor,
+  endedTasks,
+  jobKey,
   NOTE_PREFIXES,
+  relaunchDenial,
   repeatDenial,
+  type Running,
   sleepDenial,
   stripLinePrefixes,
 } from './coach'
@@ -62,7 +66,16 @@ export const rebuild = (
 // Module state lives as long as this load of the module; a reload starts over.
 const modelOf = new Map<string, string>()
 const failures = new Map<string, { count: number; error: string }>()
-const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0 }
+const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0, relaunch: 0 }
+// Background commands seen starting, per agent, until their notification.
+const running = new Map<string, Running[]>()
+const RUNNING_TTL = 2 * 60 * 60 * 1000
+
+const runningFor = (scope: string, now: number): Running[] => {
+  const list = (running.get(scope) ?? []).filter((r) => now - r.at < RUNNING_TTL)
+  running.set(scope, list)
+  return list
+}
 let composed: Composed | undefined
 
 /** The third-party model behind an id, or null when the mod stays out. */
@@ -131,26 +144,40 @@ export const register: Register = (on) => {
     return yield* next(e)
   })
 
-  // A new request from the person starts a fresh count of repeated failures.
+  // A new request from the person starts a fresh count of repeated failures;
+  // a task notification ends the background commands it names.
   on('prompt.submit', ($, e, next) => {
-    failures.clear()
+    if (e.origin?.kind === 'task-notification') {
+      const ended = new Set(endedTasks(e.text ?? ''))
+      for (const [scope, list] of running) running.set(scope, list.filter((r) => !ended.has(r.id)))
+    } else {
+      failures.clear()
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
     if (!(await foreign($, await modelFor($, e.agentId)))) return next(e)
 
+    const agent = e.agentId ?? MAIN
+    const now = await $.clock.now()
     if (e.tool === 'Bash') {
-      const denial = sleepDenial(e.command, e.run_in_background === true)
+      const jobs = runningFor(agent, now)
+      const denial = sleepDenial(e.command, e.run_in_background === true, jobs, now)
       if (denial) {
         counts.sleep++
         return { deny: denial }
       }
+      const again = relaunchDenial(e.command, jobs, now)
+      if (again) {
+        counts.relaunch++
+        return { deny: again }
+      }
     }
 
-    const scope = `${e.agentId ?? MAIN}\u0000`
-    const key = `${scope}${e.tool}\u0000${callKey(e as unknown as Record<string, unknown>)}`
-    const failed = failures.get(key)
+    const scope = `${agent}\u0000`
+    const callId = `${scope}${e.tool}\u0000${callKey(e as unknown as Record<string, unknown>)}`
+    const failed = failures.get(callId)
     if (failed && failed.count >= MAX_FAILURES) {
       counts.repeat++
       return { deny: repeatDenial(e.tool, failed.count, failed.error) }
@@ -167,10 +194,16 @@ export const register: Register = (on) => {
       ran = await next(e)
     }
 
+    if (e.tool === 'Bash' && ran.deny === undefined) {
+      const id = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
+      const job = id ? jobKey(e.command) : null
+      if (id && job) runningFor(agent, now).push({ id, key: job, command: e.command, at: now })
+    }
+
     const wasDenied = ran.deny !== undefined
     if (wasDenied || ran.isError === true) {
       const error = ran.deny ?? ran.text ?? ''
-      failures.set(key, { count: (failed?.count ?? 0) + 1, error })
+      failures.set(callId, { count: (failed?.count ?? 0) + 1, error })
       if (failures.size > 500) failures.delete(failures.keys().next().value!)
       const hint = contextFor(e.tool, error, wasDenied)
       if (hint) {
@@ -202,7 +235,7 @@ export const register: Register = (on) => {
           `System prompt: ${k(composed.sentChars)} characters, full prompt and field manual, instead of ${k(composed.leanChars)}.`,
         )
       lines.push(
-        `Coaching this session: ${counts.sleep} sleep refused, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
+        `Coaching this session: ${counts.sleep} sleep refused, ${counts.relaunch} relaunch refused, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
       )
     } else if (isPasserelle(model)) {
       lines.push(`Model: ${model}, a Claude model served through Passerelle. The mod stays out.`)

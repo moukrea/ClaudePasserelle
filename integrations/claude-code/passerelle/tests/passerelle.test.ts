@@ -113,6 +113,30 @@ test('a foreground sleep is refused for a third-party model, with the way to wai
   expect(ran).toBe(1)
 })
 
+test('a background job is not started twice, and sleep is told to wait for it, until it ends', async ($, on) => {
+  await engine(on, await aliasFor(DEEPSEEK_KEY))
+  const started: string[] = []
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Bash') started.push(e.command)
+    return e.tool === 'Bash' && e.run_in_background ? { result: { backgroundTaskId: 'b42', stdout: '' } } : { result: {} }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  await $.tool.call({ tool: 'Bash', command: './job.sh', run_in_background: true })
+  const sleep = await $.tool.call({ tool: 'Bash', command: 'sleep 30 && cat out/report.txt' })
+  expect(sleep.deny).toContain('still running in the background (task b42')
+  expect(sleep.deny).not.toContain('now')
+  const again = await $.tool.call({ tool: 'Bash', command: 'nohup bash /work/job.sh > /dev/null 2>&1 &' })
+  expect(again.deny).toContain('already running in the background')
+  await $.tool.call({ tool: 'Bash', command: 'cat out/report.txt' })
+  expect(started).toEqual(['./job.sh', 'cat out/report.txt'])
+  await $.prompt.submit({
+    text: '<task-notification><task-id>b42</task-id><status>completed</status></task-notification>',
+    origin: { kind: 'task-notification' },
+  } as never)
+  await $.tool.call({ tool: 'Bash', command: './job.sh' })
+  expect(started).toEqual(['./job.sh', 'cat out/report.txt', './job.sh'])
+})
+
 test('a Claude session keeps its sleep', async ($, on) => {
   await engine(on, 'claude-opus-5-5')
   let ran = 0

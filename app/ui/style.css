@@ -5,6 +5,8 @@
 @font-face { font-family: "Plex"; src: url("fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: block; }
 @font-face { font-family: "Plex"; src: url("fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: block; }
 @font-face { font-family: "Plex"; src: url("fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Plex Mono"; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Plex Mono"; src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: block; }
 
 :root {
   --bg: #f1f1ef; --card: #ffffff; --card-hi: #ffffff; --card-lo: #f7f7f5; --soft: #eeeeec; --soft-2: #e6e6e3; --hover: #f7f7f6;
@@ -470,7 +472,7 @@ input.bad { box-shadow: 0 0 0 2px var(--stop) !important; }
 .web-ico.on { color: var(--accent); background: var(--accent-soft); }
 .web-steps { margin: 6px 0 14px; display: grid; gap: 14px; }
 .path-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
-.path { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 8px 12px; border-radius: 10px; user-select: all; -webkit-user-select: all; word-break: break-all; }
+.path { font: 12.5px "Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 8px 12px; border-radius: 10px; user-select: all; -webkit-user-select: all; word-break: break-all; }
 .acct-item.web-item { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .chip { font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 999px; background: var(--soft-2); color: var(--ink-2); white-space: nowrap; }
 .chip.live { background: var(--accent-soft); color: var(--accent); }
@@ -616,3 +618,25 @@ svg.brand { fill: currentColor; stroke: none; }
   .set-line { flex-wrap: wrap; }
   .set-line > .select-btn { width: 100%; min-width: 0; }
 }
+
+/* -------------------------------------------------------------------------
+   Claude Bascule's restraint: the accent marks one thing (the primary action,
+   the selection); states read as soft pills, as Bascule's .state does.
+   ------------------------------------------------------------------------- */
+.badge.go { background: var(--go-soft); color: var(--go); }
+.badge.caution { background: var(--caution-soft); color: var(--caution); }
+.badge.acc { background: var(--accent-soft); color: var(--accent); }
+.badge.dot { gap: 6px; padding-left: 9px; }
+.badge.dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+/* Peers of equal standing (overview panels, enabled hosts): full surface, no accent ring, nothing dimmed. */
+.card.plain { --surface: var(--card-hi); box-shadow: var(--lift); }
+.card.plain .c-id, .card.plain .m-top, .card.plain .mt-foot, .card.plain .c-head .icon-btn { opacity: 1; }
+.card.plain .avatar { opacity: 1; filter: none; }
+.fact .val.code { font: 400 12.5px "Plex Mono", ui-monospace, monospace; color: var(--ink-2); letter-spacing: 0; min-width: 0; text-align: right; }
+.fact .val.ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .right { text-align: right; }
+.prow .acts .toggle { margin-right: 2px; }
+.fact .name { white-space: nowrap; }
+/* The settings tabs stay in view while a long pane scrolls. */
+.settings-shell .stabs { position: sticky; top: 0; }
+.row .rc .caps { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

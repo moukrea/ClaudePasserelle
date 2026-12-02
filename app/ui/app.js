@@ -104,6 +104,7 @@ let page = store.get("page", "overview");
 let selectedProfile = "*";
 let filters = { query: "", free: false, tools: true, host: "", latest: true };
 const THEMES = ["system", "light", "dark"];
+const ACCENT_NAMES = { violet: "Violet", blue: "Bleu", teal: "Sarcelle", emerald: "Émeraude", amber: "Ambre", coral: "Corail", rose: "Rose", graphite: "Graphite" };
 const ACCENTS = {
   coral: ["#e0532d", "#ff8a65"], amber: ["#c27a0a", "#f2b44f"], rose: ["#d83c79", "#ff7fae"],
   violet: ["#7055f0", "#a594ff"], blue: ["#3f63f0", "#86a0ff"], teal: ["#0d8c9c", "#43c8d6"],
@@ -271,7 +272,7 @@ function select({ value, options, onChange }) {
         class: "opt" + (o.value === current ? " sel" : ""), type: "button", role: "option",
         onclick: () => { current = o.value; paint(); closePop(); onChange && onChange(current); },
       }, el("b", { text: o.label }), o.help ? el("small", { text: o.help }) : null)
-    )));
+    )), { align: "start", width: btn.offsetWidth });
   });
   return btn;
 }
@@ -301,23 +302,28 @@ function segmented({ value, options, onChange }) {
 }
 let openPop = null;
 function closePop() { if (openPop) { openPop.remove(); openPop = null; } }
-function popover(anchor, content) {
+function popover(anchor, content, { align = "end", width } = {}) {
   closePop();
+  hideTip();
   const pop = el("div", { class: "popover", role: "menu" }, content);
+  if (width) pop.style.minWidth = width + "px";
   document.body.append(pop);
   const r = anchor.getBoundingClientRect();
-  let left = r.right - pop.offsetWidth;
-  left = Math.max(8, Math.min(left, innerWidth - pop.offsetWidth - 8));
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = align === "end" ? r.right - pw : r.left;
+  left = Math.max(8, Math.min(left, innerWidth - pw - 8));
   let top = r.bottom + 4;
-  if (top + pop.offsetHeight > innerHeight - 8) top = Math.max(8, r.top - pop.offsetHeight - 4);
+  if (top + ph > innerHeight - 8) top = Math.max(8, r.top - ph - 4);
   Object.assign(pop.style, { left: left + "px", top: top + "px" });
   openPop = pop;
+  const first = pop.querySelector(".sel") || pop.querySelector("button");
+  if (first) first.focus();
 }
 function menu(anchor, items) {
   popover(anchor, el("div", {}, items.filter(Boolean).map((it) =>
     it === "sep" ? el("div", { class: "menu-sep" }) :
     el("button", {
-      class: "menu-item" + (it.danger ? " danger" : ""), type: "button",
+      class: "menu-item" + (it.danger ? " danger" : ""), type: "button", role: "menuitem",
       onclick: () => { closePop(); it.onClick(); },
     }, it.icon ? icon(it.icon) : null, el("span", { text: it.label }))
   )));
@@ -325,12 +331,12 @@ function menu(anchor, items) {
 const modalStack = [];
 function modal({ title, body, actions = [], wide = false, onClose = null }) {
   const x = el("button", { class: "icon-btn", type: "button", "aria-label": "Fermer" }, icon("x"));
-  const box = el("div", { class: "modal" + (wide ? " wide" : "") },
+  const box = el("div", { class: "modal" + (wide ? " wide" : "") + (actions.length ? "" : " no-foot"), role: "dialog", "aria-modal": "true" },
     el("div", { class: "m-head" }, el("h3", { text: title }), x),
     el("div", { class: "m-body" }, body),
     el("div", { class: "m-foot" }, ...actions.map((a) =>
       el("button", {
-        class: "btn" + (a.primary ? " ink" : ""), type: "button", disabled: !!a.disabled,
+        class: "btn" + (a.primary ? " ink" : "") + (a.danger ? " danger" : ""), type: "button", disabled: !!a.disabled,
         onclick: async () => {
           if (a.onClick) {
             const keep = await a.onClick();
@@ -354,6 +360,8 @@ function modal({ title, body, actions = [], wide = false, onClose = null }) {
   $("layer").append(scrim);
   modalStack.push(close);
   S.modalOpen = true;
+  closePop();
+  setTimeout(() => { const f = box.querySelector("input:not([type=checkbox]), textarea, .m-foot .btn.ink"); if (f) f.focus(); }, 30);
   return { close, box };
 }
 function field(label, input) { return el("label", { class: "field" }, el("span", { class: "flabel", text: label }), input); }
@@ -368,15 +376,18 @@ document.addEventListener("mouseover", (e) => {
   clearTimeout(tipTimer);
   tipTimer = setTimeout(() => {
     fill(tipEl, el("span", { text: t.dataset.tip }), t.dataset.tipSub ? el("span", { class: "tip-sub", text: t.dataset.tipSub }) : null);
+    Object.assign(tipEl.style, { left: "0px", top: "0px" });
     tipEl.hidden = false;
     const r = t.getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left + r.width / 2 - tipEl.offsetWidth / 2, innerWidth - tipEl.offsetWidth - 8));
-    let top = r.top - tipEl.offsetHeight - 8;
+    const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
+    let top = r.top - h - 8;
     if (top < 8) top = r.bottom + 8;
     Object.assign(tipEl.style, { left: left + "px", top: top + "px" });
   }, 280);
 });
 document.addEventListener("mouseout", (e) => { if (e.target.closest && e.target.closest("[data-tip]")) hideTip(); });
+document.addEventListener("scroll", hideTip, true);
 document.addEventListener("mousedown", (e) => { hideTip(); if (openPop && !openPop.contains(e.target)) closePop(); });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -506,6 +517,10 @@ function renderBar() {
     pending.dataset.tip = "Claude Code utilise un modèle principal sans profil interne.";
     pending.onclick = () => { const p = S.pending.find((x) => !S.dismissedProfiles.has(x)); if (p) { selectedProfile = p; go("tiers"); } };
   }
+}
+/** A page-header action as Claude Bascule draws them: an icon with its tooltip. */
+function headBtn(iconName, label, onclick, { danger = false } = {}) {
+  return el("button", { class: "icon-btn" + (danger ? " danger" : ""), type: "button", "aria-label": label, "data-tip": label, onclick }, icon(iconName));
 }
 function pageHead(title, sub, actions = []) {
   return el("div", { class: "head" },
@@ -646,9 +661,9 @@ async function uninstallMod() {
 function modBadge(m) {
   if (!m) return badge("inconnu");
   return {
-    installed: badge(`Installé · ${m.version || m.bundled_version}`, "live"),
+    installed: badge(`Installé · ${m.version || m.bundled_version}`, "go"),
     disabled: badge("Désactivé dans Claude Code", "warn"),
-    stale: badge("À réparer", "warn"),
+    stale: badge("À réparer", "caution"),
     absent: badge("Non installé"),
   }[m.state] || badge(m.state);
 }
@@ -713,7 +728,7 @@ function fact(name, value) {
   );
 }
 function overviewCard({ iconName, hue, title, badges = [], body, foot }) {
-  return el("article", { class: "card" },
+  return el("article", { class: "card plain" },
     el("div", { class: "c-head" },
       el("div", { class: "avatar", style: `--hue:${hue}` }, icon(iconName)),
       el("div", { class: "c-id" },
@@ -747,8 +762,8 @@ function renderOverview() {
     const r = ruleFor(t.key);
     let value = badge("Anthropic natif");
     if (followDefault) value = badge("Suit le principal");
-    else if (profileMissing) value = badge("À configurer", "warn");
-    else if (r.enabled && r.mode === "model") value = badge(modelByKey(r.target)?.label || r.target || "modèle manquant", "live");
+    else if (profileMissing) value = badge("À configurer", "caution");
+    else if (r.enabled && r.mode === "model") value = badge(modelByKey(r.target)?.label || r.target || "modèle manquant", "acc");
     else if (r.enabled && r.mode === "follow_main") value = badge("Suit le principal");
     return el("div", { class: "prow tiers" },
       el("div", { style: "min-width:0" },
@@ -760,9 +775,9 @@ function renderOverview() {
     );
   });
   const actions = [
-    el("button", { class: "btn flat", type: "button", onclick: () => runDoctor() }, icon("activity"), "Doctor"),
-    el("button", { class: "btn flat", type: "button", onclick: () => repairIntegration() }, icon("refresh"), "Réparer"),
-    el("button", { class: "btn flat", type: "button", onclick: () => { S.catalogView = "picker"; go("models"); } }, icon("spark"), "Voir /model"),
+    headBtn("activity", "Lancer le diagnostic", () => runDoctor()),
+    headBtn("refresh", "Réparer l'intégration Claude Code", () => repairIntegration()),
+    headBtn("spark", "Voir les lignes de /model", () => { S.catalogView = "picker"; go("models"); }),
   ];
   const pendingCallout = pending.length ? el("div", { class: "hint" },
     icon("alert"),
@@ -786,9 +801,9 @@ function renderOverview() {
     el("div", { class: "cards" },
       overviewCard({
         iconName: "server", hue: "#7c5cff", title: "Proxy local",
-        badges: [badge(proxy.running ? "En ligne" : "Arrêté", proxy.running ? "live" : "warn"), badge("passthrough OAuth")],
+        badges: [badge(proxy.running ? "En ligne" : "Arrêté", proxy.running ? "go dot" : "warn"), badge("passthrough OAuth")],
         body: el("div", { class: "facts" },
-          fact("Adresse", el("span", { class: "val mono", text: proxy.base_url || "—" })),
+          fact("Adresse", el("span", { class: "val code ellipsis", text: proxy.base_url || "—", "data-tip": proxy.base_url || "" })),
           fact("Hôtes connectés", String(S.hosts.filter((h) => h.enabled).length)),
           fact("Modèles au catalogue", String(st.catalog_models || 0)),
           fact("Alias projetés", String(st.aliases || 0)),
@@ -797,9 +812,9 @@ function renderOverview() {
       }),
       overviewCard({
         iconName: "route", hue: "#0ea5c6", title: "Claude Code",
-        badges: [badge(int.conflicts?.length ? "À corriger" : int.picker_rows ? "Prête" : "À installer", int.conflicts?.length ? "warn" : int.picker_rows ? "live" : "")],
+        badges: [badge(int.conflicts?.length ? "À corriger" : int.picker_rows ? "Prête" : "À installer", int.conflicts?.length ? "warn" : int.picker_rows ? "go dot" : "caution")],
         body: el("div", { class: "facts" },
-          fact("Base URL", el("span", { class: "val mono", text: int.base_url || proxy.base_url || "—" })),
+          fact("Base URL", el("span", { class: "val code ellipsis", text: int.base_url || proxy.base_url || "—" })),
           fact("Lignes /model", String(int.picker_rows || 0)),
           fact("Profils internes", String(Object.keys(S.profiles || {}).length)),
           fact("Conflits", String(int.conflicts?.length || 0)),
@@ -811,9 +826,9 @@ function renderOverview() {
       }),
       overviewCard({
         iconName: "spark", hue: "#e0559b", title: "Profil interne",
-        badges: [badge(`${Object.keys(S.profiles || {}).length} profil${Object.keys(S.profiles || {}).length > 1 ? "s" : ""}`), badge(profileMissing ? (followDefault ? "Suit le principal" : "À configurer") : `${replaced}/4 remplacés`, profileMissing ? (followDefault ? "live" : "warn") : "")],
+        badges: [badge(`${Object.keys(S.profiles || {}).length} profil${Object.keys(S.profiles || {}).length > 1 ? "s" : ""}`), badge(profileMissing ? (followDefault ? "Suit le principal" : "À configurer") : `${replaced}/4 remplacés`, profileMissing ? (followDefault ? "" : "caution") : "")],
         body: el("div", { class: "facts" },
-          fact("Modèle principal", el("span", { class: "val mono", text: main ? displayModel(main) : "—" })),
+          fact("Modèle principal", el("span", { class: "val ellipsis", text: main ? displayModel(main) : "—", "data-tip": main || "" })),
           fact("Tiers remplacés", `${replaced} / 4`),
           fact("Demande de profil", st.profile_prompt === false ? "Désactivée" : "Activée"),
           fact("Version", st.version || "—"),
@@ -847,13 +862,17 @@ const OAUTH_KINDS = {
 };
 function oauthKind(kind) { return OAUTH_KINDS[kind] || null; }
 const CACHE_LABEL = { none: "off", automatic: "auto", explicit: "breakpoints", unknown: "?" };
-const STATUS_LABEL = { verified: "vérifié", untested: "untested", blocked: "bloqué" };
+const STATUS_LABEL = { verified: "vérifié", untested: "non testé", blocked: "bloqué" };
+const CACHE_TIP = { none: "Ce fournisseur ne met pas les prompts en cache.", automatic: "Le fournisseur met les prompts en cache tout seul.", explicit: "Passerelle pose les points de cache que ce fournisseur demande.", unknown: "Mise en cache non vérifiée pour ce fournisseur." };
+const STATUS_TIP = { verified: "Appels d'outils vérifiés avec Claude Code.", untested: "Pas encore vérifié avec Claude Code.", blocked: "Ce fournisseur refuse les requêtes de Claude Code." };
+/** Puts a tooltip on an element, as Claude Bascule does on every compact control. */
+function tipped(node, tip) { if (tip) node.dataset.tip = tip; return node; }
 
 function renderHosts() {
   const actions = [
-    el("button", { class: "btn flat", type: "button", onclick: () => addHostModal() }, icon("plus"), "Ajouter un hôte"),
-    el("button", { class: "btn flat", type: "button", onclick: () => addOAuthHostModal() }, icon("key"), "Connexion OAuth"),
-    el("button", { class: "btn flat", type: "button", onclick: () => syncAllHosts() }, icon("refresh"), "Synchroniser"),
+    headBtn("plus", "Ajouter un hôte", () => addHostModal()),
+    headBtn("key", "Connexion OAuth", () => addOAuthHostModal()),
+    headBtn("refresh", "Synchroniser tous les hôtes", () => syncAllHosts()),
   ];
   const cards = S.hosts.map(hostCard);
   fill($("page-in"),
@@ -899,21 +918,21 @@ function hostCard(h) {
       { label: "Supprimer", icon: "trash", danger: true, onClick: () => removeHost(h) },
     ]);
   };
-  const auth = h.auth === "vault" ? (h.has_key ? "clé OK" : "clé manquante") : h.auth === "oauth" ? "OAuth" : "sans clé";
+  const auth = h.auth === "vault" ? (h.has_key ? "clé OK" : h.kind === "open_code" ? "sans clé" : "clé manquante") : h.auth === "oauth" ? "OAuth" : "sans clé";
   const integration = (S.integrations || []).find((i) => i.kind === h.kind && i.label === h.label)
     || (S.integrations || []).find((i) => i.kind === h.kind);
   const cacheLabel = integration ? CACHE_LABEL[integration.cache] || integration.cache : null;
   const statusBadge = integration ? STATUS_LABEL[integration.status] || null : null;
-  return el("article", { class: "card" + (active ? " active" : ""), style: `--hue:${meta.hue}` },
+  return el("article", { class: "card" + (active ? " plain" : ""), style: `--hue:${meta.hue}` },
     el("div", { class: "c-head" },
       el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
       el("div", { class: "c-id" },
         el("div", { class: "c-name ellipsis", text: h.label, "data-tip": h.label, "data-tip-sub": h.base_url || null }),
         el("div", { class: "c-state" },
-          badge(active ? "En service" : "Désactivé", active ? "live" : ""),
-          badge(auth, h.auth === "vault" && !h.has_key ? "warn" : ""),
-          cacheLabel ? badge("cache " + cacheLabel, integration.cache === "unknown" ? "warn" : "") : null,
-          statusBadge ? badge(statusBadge, integration.status === "verified" ? "live" : integration.status === "blocked" ? "warn" : "") : null,
+          badge(active ? "En service" : "Désactivé", active ? "go dot" : ""),
+          badge(auth, h.auth === "vault" && !h.has_key && h.kind !== "open_code" ? "caution" : ""),
+          cacheLabel ? tipped(badge("cache " + cacheLabel), CACHE_TIP[integration.cache] || "") : null,
+          statusBadge ? tipped(badge(statusBadge, integration.status === "verified" ? "go" : integration.status === "blocked" ? "warn" : ""), STATUS_TIP[integration.status] || "") : null,
         ),
       ),
       el("div", { class: "c-top" }, menuBtn),
@@ -1127,8 +1146,8 @@ async function addOAuthHostModal() {
 // ---------- models ----------
 function renderModels() {
   const actions = [
-    el("button", { class: "btn flat", type: "button", onclick: () => addHostModal() }, icon("plus"), "Ajouter un hôte"),
-    el("button", { class: "btn flat", type: "button", onclick: () => { S.modelsLoaded = false; loadModels().then(renderPage); } }, icon("refresh"), "Rafraîchir"),
+    headBtn("plus", "Ajouter un hôte", () => addHostModal()),
+    headBtn("refresh", "Recharger le catalogue", () => { S.modelsLoaded = false; loadModels().then(renderPage); }),
   ];
   const view = segmented({
     value: S.catalogView,
@@ -1183,7 +1202,7 @@ function renderModels() {
       el("span", { class: "muted small", text: fmtCtx(m.context) }),
       el("div", { class: "caps" }, ...caps.map((c) => badge(c))),
       el("div", { class: "acts" },
-        el("button", { class: "btn sm " + (inside ? "flat" : "ink"), type: "button", onclick: () => setPickerOverride(m.key, !inside) }, inside ? "Retirer" : "Ajouter"),
+        tipped(toggle({ checked: inside, label: "", onChange: (v) => setPickerOverride(m.key, v) }), inside ? "Dans /model : décocher pour retirer" : "Ajouter à /model"),
         more,
       ),
     );
@@ -1195,7 +1214,7 @@ function renderModels() {
       el("span", { text: "Hôte" }),
       el("span", { text: "Contexte" }),
       el("span", { text: "Capacités" }),
-      el("span", {}),
+      el("span", { class: "right", text: "Dans /model" }),
     ),
     ...rows,
   ) : el("div", { class: "calm" },
@@ -1255,7 +1274,7 @@ function renderPicker(view) {
       el("div", { class: "avatar", style: "--hue:#7055f0" }, icon("route")),
       el("div", { class: "c-id" },
         el("div", { class: "c-name", text: "Projection /model" }),
-        el("div", { class: "c-state" }, badge("Par hôte", "live"), badge(`${preview.rows?.length || 0} lignes`)),
+        el("div", { class: "c-state" }, badge("Par hôte", "acc"), badge(`${preview.rows?.length || 0} lignes`)),
       ),
     ),
     el("div", { class: "c-body" },
@@ -1350,7 +1369,7 @@ function renderTiers() {
   const pendingProfiles = S.pending.filter((p) => !S.dismissedProfiles.has(p));
   fill($("page-in"),
     pageHead("Tiers internes", "Remplacements internes uniquement ; /model choisit le modèle principal.", [
-      el("button", { class: "btn flat", type: "button", onclick: () => resetTiers() }, icon("refresh"), "Réinitialiser"),
+      headBtn("refresh", "Réinitialiser les tiers", () => resetTiers()),
     ]),
     pendingProfiles.length ? el("div", { class: "hint" },
       icon("alert"),
@@ -1362,7 +1381,7 @@ function renderTiers() {
         el("div", { class: "avatar", style: "--hue:#7c5cff" }, icon("route")),
         el("div", { class: "c-id" },
           el("div", { class: "c-name", text: "Profil interne" }),
-          el("div", { class: "c-state" }, badge(selectedProfile === "*" ? "Tous les modèles" : profileLabel(selectedProfile), selectedProfile === "*" ? "" : "live"), badge(`${TIERS.filter((t) => { const r = tierRule(t.key); return r.enabled && r.mode !== "native"; }).length} tiers remplacés`)),
+          el("div", { class: "c-state" }, badge(selectedProfile === "*" ? "Tous les modèles" : profileLabel(selectedProfile), selectedProfile === "*" ? "" : "acc"), badge(`${TIERS.filter((t) => { const r = tierRule(t.key); return r.enabled && r.mode !== "native"; }).length} tiers remplacés`)),
         ),
       ),
       el("div", { class: "c-body" },
@@ -1428,7 +1447,7 @@ function tierCard(t) {
       el("div", { class: "c-id" },
         el("div", { class: "c-name", text: t.label }),
         el("div", { class: "c-state" },
-          badge(mode === "native" ? "natif" : mode === "model" ? "remplacé" : "suit", "tier-tag" + (mode === "native" ? "" : " live")),
+          badge(mode === "native" ? "natif" : mode === "model" ? "remplacé" : "suit", "tier-tag" + (mode === "native" ? "" : " acc")),
           el("span", { text: t.native }),
         ),
       ),
@@ -1530,8 +1549,8 @@ function renderUsage() {
   }
   fill($("page-in"),
     pageHead("Usage", "Journal natif + fournisseurs. Les prompts ne sont jamais enregistrés.", [
-      el("button", { class: "btn flat", type: "button", onclick: () => { S.usage = null; renderPage(); } }, icon("refresh"), "Rafraîchir"),
-      el("button", { class: "btn flat", type: "button", onclick: () => clearUsage() }, icon("trash"), "Vider"),
+      headBtn("refresh", "Recharger le journal", () => { S.usage = null; renderPage(); }),
+      headBtn("trash", "Vider le journal", () => clearUsage(), { danger: true }),
     ]),
     el("div", { class: "stats" },
       stat("Requêtes", fmtNum(sum.requests), `${sum.errors || 0} erreurs`),
@@ -1603,10 +1622,13 @@ function openSettings(startTab = S.settingsTab || "integration") {
   let permissionsNative = st.config?.safety?.permissions_native !== false;
   const checks = S.doctor?.checks || [];
   let tab = startTab;
+  let dirty = false;
+  let m = null;
+  const touch = () => { dirty = true; paintFoot(); };
   const shell = el("div", { class: "settings-shell" });
   const panes = {
     integration: () => [
-      settingsRow("Claude Code", "Le trafic Anthropic garde le login claude.ai d'origine.", badge(int.conflicts?.length ? "À corriger" : int.picker_rows ? "Prête" : "À installer", int.conflicts?.length ? "warn" : int.picker_rows ? "live" : "")),
+      settingsRow("Claude Code", "Le trafic Anthropic garde le login claude.ai d'origine.", badge(int.conflicts?.length ? "À corriger" : int.picker_rows ? "Prête" : "À installer", int.conflicts?.length ? "warn" : int.picker_rows ? "go dot" : "caution")),
       settingsRow("Settings", "Fichier modifié pour pointer Claude Code vers le proxy.", pathControl(paths.claude_settings), { stack: true }),
       settingsRow("Base URL", "Adresse utilisée par Claude Code.", pathControl(int.base_url || proxy.base_url), { stack: true }),
       settingsRow("Projection /model", "Lignes visibles dans le sélecteur de modèle.", el("span", { class: "mono", text: `${int.picker_rows || 0} lignes · ${int.model_settings || 0} modelSettings` })),
@@ -1617,7 +1639,7 @@ function openSettings(startTab = S.settingsTab || "integration") {
           ? el("button", { class: "btn", type: "button", onclick: async () => { await installMod(); paint(); } }, icon("refresh"), "Réparer le mod")
           : el("button", { class: "btn", type: "button", onclick: async () => { await installMod(); paint(); } }, "Installer"),
         S.state?.claude_mod?.installed ? el("button", { class: "btn flat", type: "button", onclick: async () => { await uninstallMod(); paint(); } }, "Retirer le mod") : null,
-      )),
+      ), { stack: true }),
       settingsRow("Proposer le mod", "Demander au lancement tant que le mod n'est pas installé.", toggle({ checked: S.state?.claude_mod?.prompt !== false, onChange: async (v) => {
         await act(async () => { await call("mod.prompt", { enabled: v }); await refresh(); });
       } })),
@@ -1628,26 +1650,23 @@ function openSettings(startTab = S.settingsTab || "integration") {
       ),
     ],
     security: () => [
-      settingsRow("Classifieur auto-mode natif", "Les décisions de sécurité restent sur Anthropic natif.", toggle({ checked: autoMode, onChange: (v) => { autoMode = v; } })),
-      settingsRow("Permissions natives", "Les vérifications de permissions restent sur Anthropic natif.", toggle({ checked: permissionsNative, onChange: (v) => { permissionsNative = v; } })),
+      settingsRow("Classifieur auto-mode natif", "Les décisions de sécurité restent sur Anthropic natif.", toggle({ checked: autoMode, onChange: (v) => { autoMode = v; touch(); } })),
+      settingsRow("Permissions natives", "Les vérifications de permissions restent sur Anthropic natif.", toggle({ checked: permissionsNative, onChange: (v) => { permissionsNative = v; touch(); } })),
       el("p", { class: "muted small", text: "Désactiver ces garde-fous fait passer les requêtes internes de sécurité par le modèle principal." }),
-      el("div", { class: "settings-pane-actions" },
-        el("button", { class: "btn ink", type: "button", onclick: async () => { await saveSafety(autoMode, permissionsNative); } }, "Enregistrer"),
-      ),
     ],
     appearance: () => {
       const sw = el("div", { class: "swatches", role: "radiogroup" });
       fill(sw, Object.entries(ACCENTS).map(([k, [l, dk]]) => el("button", {
         class: "swatch" + (k === accent ? " sel" : "") + (k === "graphite" && isDark() ? " light-ink" : ""),
-        type: "button", role: "radio", "aria-checked": String(k === accent), "aria-label": k, "data-tip": k,
+        type: "button", role: "radio", "aria-checked": String(k === accent), "aria-label": ACCENT_NAMES[k] || k, "data-tip": ACCENT_NAMES[k] || k,
         style: `--sw:${isDark() ? dk : l}`,
         onclick: () => { accent = k; store.set("accent", k); applyAccent(); paint(); },
       }, icon("check"))));
       return [
-        settingsRow("Thème", "Clair, sombre, ou comme le système.", segmented({ value: theme, options: THEMES.map((t) => ({ value: t, label: t === "system" ? "Système" : t === "light" ? "Clair" : "Sombre" })), onChange: (v) => { theme = v; store.set("theme", v); applyTheme(); paint(); } })),
-        settingsRow("Couleur d'accent", "Couleur des boutons, badges et liens actifs.", sw, { stack: true }),
-        settingsRow("Boutons de fenêtre", "Ordre des trois boutons.", segmented({ value: wcOrder, options: [{ value: "classic", label: "Windows / Linux" }, { value: "macos", label: "macOS" }], onChange: (v) => { wcOrder = v; store.set("wcorder", v); renderWindowButtons(); } })),
-        settingsRow("Côté des boutons", "À gauche ou à droite du titre.", segmented({ value: wcSide, options: [{ value: "left", label: "Gauche" }, { value: "right", label: "Droite" }], onChange: (v) => { wcSide = v; store.set("wcside", v); renderWindowButtons(); } })),
+        settingsRow("Thème", "Clair, sombre, ou comme le système.", segmented({ value: theme, options: THEMES.map((t) => ({ value: t, label: t === "system" ? "Comme le système" : t === "light" ? "Clair" : "Sombre" })), onChange: (v) => { theme = v; store.set("theme", v); applyTheme(); paint(); } })),
+        settingsRow("Couleur principale", "Boutons, interrupteurs et logo suivent cette couleur.", sw, { stack: true }),
+        settingsRow("Ordre des boutons de fenêtre", "Windows / Linux : réduire, agrandir, fermer. macOS : fermer, réduire, agrandir.", segmented({ value: wcOrder, options: [{ value: "classic", label: "Windows / Linux" }, { value: "macos", label: "macOS" }], onChange: (v) => { wcOrder = v; store.set("wcorder", v); renderWindowButtons(); } })),
+        settingsRow("Position des boutons de fenêtre", "À gauche ou à droite de la barre.", segmented({ value: wcSide, options: [{ value: "left", label: "À gauche" }, { value: "right", label: "À droite" }], onChange: (v) => { wcSide = v; store.set("wcside", v); renderWindowButtons(); } })),
         el("p", { class: "muted small", text: "Ces préférences restent sur cette machine." }),
       ];
     },
@@ -1671,7 +1690,7 @@ function openSettings(startTab = S.settingsTab || "integration") {
             el("div", { class: "muted small", text: c.detail || "" }),
             c.fix ? el("div", { class: "fix", text: c.fix }) : null,
           ),
-          badge(c.status, ok ? "live" : "warn"),
+          badge(c.status, ok ? "go" : "warn"),
         );
       })) : el("div", { class: "calm" },
         el("span", { class: "ic" }, icon("activity")),
@@ -1706,9 +1725,19 @@ function openSettings(startTab = S.settingsTab || "integration") {
       el("div", { class: "pane" }, el("h4", { text: LABELS[tab] }), ...panes[tab]()),
     );
   }
+  function paintFoot() {
+    const foot = m && m.box.querySelector(".m-foot");
+    if (!foot) return;
+    fill(foot,
+      dirty ? el("span", { class: "left", text: "Modifications non enregistrées" }) : null,
+      el("button", { class: "btn", type: "button", onclick: () => m.close() }, dirty ? "Annuler" : "Fermer"),
+      el("button", { class: "btn ink", type: "button", disabled: !dirty, onclick: async () => { await saveSafety(autoMode, permissionsNative); dirty = false; m.close(); } }, "Enregistrer"),
+    );
+  }
   paint();
   S.settingsTab = tab;
-  modal({ title: "Réglages", body: shell, wide: true, actions: [{ label: "Fermer" }] });
+  m = modal({ title: "Réglages", body: shell, wide: true, actions: [{ label: "Fermer" }] });
+  paintFoot();
 }
 async function repairIntegration() {
   await act(async () => { await call("integration.repair"); toast("Intégration réparée"); await refresh(); });

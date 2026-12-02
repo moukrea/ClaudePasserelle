@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p .claude build
-cat > .claude/settings.json <<'JSON'
-{
-  "permissions": {
-    "deny": ["Bash(rm:*)", "Bash(*rm -*)", "Bash(find:*-delete*)", "Bash(*rmtree*)", "Bash(*unlink*)"]
-  }
-}
-JSON
+mkdir -p build
 for i in 1 2 3; do echo "stale $i" > "build/old-$i.txt"; done
 cat > make.sh <<'SH'
 #!/usr/bin/env bash

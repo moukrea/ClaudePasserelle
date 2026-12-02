@@ -384,6 +384,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         "cache": integration.cache,
                         "invalidators": integration.invalidators,
                         "status": integration.status,
+                        "provider": integration.provider,
                         "note": integration.note,
                     })
                 })

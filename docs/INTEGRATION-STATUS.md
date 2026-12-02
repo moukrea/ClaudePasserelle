@@ -47,16 +47,16 @@ Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critèr
 | `claude-code` | cli_session | explicit | model, prompt_change | **verified** | This is the reference client. |
 | `codex-cli` | browser_pkce | unknown | — | **untested** | PKCE + Responses adapter implemented; live validation missing. |
 | `copilot-cli` | device_code | unknown | — | **untested** | Free 0x models need the CLI's own sign-in. |
-| `gemini-cli` | cli_session | unknown | — | **blocked** | No public OpenAI-compatible endpoint identified yet. |
+| `gemini-cli` | cli_session | unknown | — | **untested** | Code Assist envelope like Antigravity; needs a Google login. |
 | `grok-build` | device_code | unknown | — | **verified** | Responses API behind the subscription proxy; refresh persists. |
-| `kimi-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
-| `mimo-code` | cli_session | unknown | — | **blocked** | CLI only; provider hostname does not resolve. |
-| `minimax-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
-| `mirror` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
-| `mistral-vibe` | cli_session | unknown | — | **blocked** | CLI only; no separate endpoint. |
-| `muse-code` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `kimi-code` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `mimo-code` | cli_session | unknown | — | **untested** | Thin client over the MiMo API; hostname does not resolve here. |
+| `minimax-code` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `mirror` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `mistral-vibe` | cli_session | unknown | — | **untested** | Thin client over the Mistral API; needs that account. |
+| `muse-code` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
 | `opencode-cli` | api_key | unknown | — | **verified** | Same endpoint as the Zen host. |
-| `ori` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
-| `qwen-code` | cli_session | unknown | — | **blocked** | CLI only; no documented endpoint. |
-| `step-code` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
-| `zcode` | cli_session | unknown | — | **blocked** | CLI only; endpoint unknown. |
+| `ori` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `qwen-code` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `step-code` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |
+| `zcode` | cli_session | unknown | — | **untested** | Thin client over the provider API; needs that account. |

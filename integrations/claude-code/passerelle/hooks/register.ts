@@ -1,0 +1,213 @@
+// The passerelle mod: gives third-party models routed by Passerelle the Claude
+// Code know-how that Claude models learn in training. It acts only on
+// `passerelle/*` models whose upstream is not a Claude model; a Claude session
+// is left byte-identical.
+//
+// 1. Prompt: Claude Code sends recent model ids its short prompt (`lean_body`,
+//    about 7.5k characters), because current Claude models already know the
+//    rest. For a third-party model the mod sends the full prompt the engine
+//    still writes for older Claude models (about 28.7k), then a field manual.
+// 2. Coaching: tool calls are checked against a few rules (coach.ts).
+// 3. A status entry and /passerelle say when the mod is acting.
+
+import type { EngineInterface, PromptComposeSection, Register } from 'claude-code'
+import { isAnthropic, isPasserelle, lookup, type Model } from './catalog'
+import {
+  callKey,
+  contextFor,
+  NOTE_PREFIXES,
+  repeatDenial,
+  sleepDenial,
+  stripLinePrefixes,
+} from './coach'
+import { manual, MANUAL_ID } from './manual'
+
+/** A model id the engine still writes its full prompt for. */
+const FULL_FROM = 'claude-sonnet-4-5'
+/** Lean sections the full prompt already covers in its own words. */
+const LEAN_COVERED = new Set(['lean_body', 'action_caution'])
+const MAIN = ''
+const MAX_FAILURES = 2
+
+type Composed = { model: string; label: string; leanChars: number; sentChars: number }
+
+const chars = (sections: readonly PromptComposeSection[]) =>
+  sections.reduce((n, s) => n + s.text.length, 0)
+
+/**
+ * The full prompt for a third-party model: the engine's full sections, the
+ * environment sections as the lean render wrote them (they describe this
+ * session), lean-only sections, then the manual. Shared sections stay first.
+ */
+export const rebuild = (
+  lean: readonly PromptComposeSection[],
+  full: readonly PromptComposeSection[],
+  label: string,
+): PromptComposeSection[] => {
+  const leanById = new Map(lean.map((s) => [s.id, s]))
+  const base = lean.some((s) => s.id === 'lean_body')
+    ? full.map((s) => (s.id.startsWith('env') && leanById.get(s.id)) || s)
+    : [...lean]
+  const have = new Set(base.map((s) => s.id))
+  const extra = lean.filter((s) => !LEAN_COVERED.has(s.id) && !have.has(s.id))
+  const all = [...base, ...extra]
+  return [
+    ...all.filter((s) => s.scope === 'shared'),
+    ...all.filter((s) => s.scope !== 'shared'),
+    { id: MANUAL_ID, text: manual(label), scope: 'session' },
+  ]
+}
+
+// Module state lives as long as this load of the module; a reload starts over.
+const modelOf = new Map<string, string>()
+const failures = new Map<string, { count: number; error: string }>()
+const counts = { sleep: 0, repeat: 0, prefixes: 0, context: 0 }
+let composed: Composed | undefined
+
+/** The third-party model behind an id, or null when the mod stays out. */
+async function foreign($: EngineInterface, model: string): Promise<Model | null> {
+  if (!isPasserelle(model)) return null
+  const m = await lookup($, model)
+  return m.upstream && isAnthropic(m.upstream) ? null : m
+}
+
+/** The model a loop runs: the last step's, else the session's. */
+async function modelFor($: EngineInterface, agentId: string | undefined): Promise<string> {
+  return modelOf.get(agentId ?? MAIN) ?? (await $.session.model())
+}
+
+/** The version in plugin.json, for /passerelle. */
+async function version($: EngineInterface): Promise<string> {
+  try {
+    const manifest = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))
+    return String(manifest.version ?? '')
+  } catch {
+    return ''
+  }
+}
+
+export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'passerelle',
+      description: 'Show what the Passerelle mod does for the current model',
+    })
+    return next(e)
+  })
+
+  on('prompt.compose', async ($, e, next) => {
+    const lean = await next(e)
+    if (e.traits.includes('bare')) return lean
+    const m = await foreign($, e.model)
+    if (!m) return lean
+    const full = lean.sections.some((s) => s.id === 'lean_body')
+      ? (
+          await $.prompt.compose({
+            ...e,
+            model: FULL_FROM,
+            promptModel: FULL_FROM,
+            traits: e.traits.filter((t) => t !== 'lean'),
+          })
+        ).sections
+      : []
+    const sections = rebuild(lean.sections, full, m.label)
+    composed = {
+      model: e.model,
+      label: m.label,
+      leanChars: chars(lean.sections),
+      sentChars: chars(sections),
+    }
+    return { sections }
+  }).catch(($, e, next) => next(e))
+
+  // Which model each loop runs, so tool calls are judged by their own model.
+  on('turn.step', async function* ($, e, next) {
+    modelOf.set(e.agentId ?? MAIN, e.model)
+    if (!e.agentId) {
+      const m = await foreign($, e.model).catch(() => null)
+      $.ui.status(m ? `passerelle · ${m.label}` : undefined)
+    }
+    return yield* next(e)
+  })
+
+  // A new request from the person starts a fresh count of repeated failures.
+  on('prompt.submit', ($, e, next) => {
+    failures.clear()
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', async ($, e, next) => {
+    if (!(await foreign($, await modelFor($, e.agentId)))) return next(e)
+
+    if (e.tool === 'Bash') {
+      const denial = sleepDenial(e.command, e.run_in_background === true)
+      if (denial) {
+        counts.sleep++
+        return { deny: denial }
+      }
+    }
+
+    const scope = `${e.agentId ?? MAIN}\u0000`
+    const key = `${scope}${e.tool}\u0000${callKey(e as unknown as Record<string, unknown>)}`
+    const failed = failures.get(key)
+    if (failed && failed.count >= MAX_FAILURES) {
+      counts.repeat++
+      return { deny: repeatDenial(e.tool, failed.count, failed.error) }
+    }
+
+    const notes: string[] = []
+    let ran
+    const fixed = e.tool === 'Edit' ? stripLinePrefixes(e.old_string, e.new_string) : null
+    if (e.tool === 'Edit' && fixed) {
+      counts.prefixes++
+      notes.push(NOTE_PREFIXES)
+      ran = await next({ ...e, ...fixed })
+    } else {
+      ran = await next(e)
+    }
+
+    const wasDenied = ran.deny !== undefined
+    if (wasDenied || ran.isError === true) {
+      const error = ran.deny ?? ran.text ?? ''
+      failures.set(key, { count: (failed?.count ?? 0) + 1, error })
+      if (failures.size > 500) failures.delete(failures.keys().next().value!)
+      const hint = contextFor(e.tool, error, wasDenied)
+      if (hint) {
+        counts.context++
+        if (ran.deny !== undefined) return { deny: `${ran.deny}\n\n${hint}` }
+        notes.push(hint)
+      }
+    } else if (!ran.isReadOnly) {
+      // Something changed: a call that failed before may now succeed.
+      for (const k of failures.keys()) if (k.startsWith(scope)) failures.delete(k)
+    }
+
+    return notes.length > 0 && ran.deny === undefined
+      ? { ...ran, context: [...(ran.context ?? []), ...notes] }
+      : ran
+  }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'passerelle' }, async ($) => {
+    const model = await $.session.model()
+    const m = await foreign($, model).catch(() => null)
+    const k = (n: number) => `${(n / 1000).toFixed(1)}k`
+    const lines = [`Passerelle mod ${await version($)}`.trim()]
+    if (m) {
+      lines.push(
+        `Model: ${m.label}${m.upstream ? ` (${m.upstream}${m.host ? ` via ${m.host}` : ''})` : ''}. The mod is active.`,
+      )
+      if (composed?.model === model)
+        lines.push(
+          `System prompt: ${k(composed.sentChars)} characters, full prompt and field manual, instead of ${k(composed.leanChars)}.`,
+        )
+      lines.push(
+        `Coaching this session: ${counts.sleep} sleep refused, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
+      )
+    } else if (isPasserelle(model)) {
+      lines.push(`Model: ${model}, a Claude model served through Passerelle. The mod stays out.`)
+    } else {
+      lines.push(`Model: ${model}, not a Passerelle model. The mod stays out.`)
+    }
+    return { text: lines.join('\n'), isTextDisplayOnly: true }
+  })
+}

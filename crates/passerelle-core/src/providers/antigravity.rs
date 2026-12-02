@@ -131,11 +131,16 @@ pub async fn forward(
         ));
     }
     if !status.is_success() {
+        let retry = upstream.headers().get("retry-after").cloned();
         let text = upstream.text().await.unwrap_or_default();
-        return Ok(api_error(
-            if status == reqwest::StatusCode::BAD_REQUEST { StatusCode::BAD_REQUEST } else { StatusCode::BAD_GATEWAY },
+        let mut response = api_error(
+            error_status(status, &text),
             format!("Antigravity HTTP {status}: {}", text.trim().chars().take(500).collect::<String>()),
-        ));
+        );
+        if let Some(retry) = retry {
+            response.headers_mut().insert("retry-after", retry);
+        }
+        return Ok(response);
     }
 
     if !stream {
@@ -210,12 +215,37 @@ pub async fn credential(client: &reqwest::Client) -> Result<String> {
     )
 }
 
+/// The status Claude Code should see for an upstream failure: an exhausted
+/// model is "overloaded" (529, retried with backoff), a quota is a 429, a bad
+/// request stays a 400, anything else is a gateway error.
+fn error_status(status: reqwest::StatusCode, text: &str) -> StatusCode {
+    match status.as_u16() {
+        400 => StatusCode::BAD_REQUEST,
+        429 if text.contains("MODEL_CAPACITY_EXHAUSTED") => overloaded(),
+        429 => StatusCode::TOO_MANY_REQUESTS,
+        503 | 529 => overloaded(),
+        _ => StatusCode::BAD_GATEWAY,
+    }
+}
+
+fn overloaded() -> StatusCode {
+    StatusCode::from_u16(529).expect("529 is a valid status")
+}
+
+/// An Anthropic-shaped error with its HTTP status: a 200 carrying an error
+/// body reads as a malformed response to Claude Code.
 fn api_error(status: StatusCode, message: impl Into<String>) -> Response {
-    axum::Json(json!({
+    let kind = match status.as_u16() {
+        400 => "invalid_request_error",
+        429 => "rate_limit_error",
+        529 => "overloaded_error",
+        _ => "api_error",
+    };
+    let body = axum::Json(json!({
         "type": "error",
-        "error": {"type": "api_error", "message": message.into()}
-    }))
-    .into_response()
+        "error": {"type": kind, "message": message.into()}
+    }));
+    (status, body).into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +625,17 @@ fn translate_stream(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upstream_failures_keep_an_error_status() {
+        let exhausted = r#"{"error":{"code":503,"status":"UNAVAILABLE","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}"#;
+        assert_eq!(super::error_status(reqwest::StatusCode::SERVICE_UNAVAILABLE, exhausted).as_u16(), 529);
+        assert_eq!(super::error_status(reqwest::StatusCode::TOO_MANY_REQUESTS, "quota").as_u16(), 429);
+        assert_eq!(super::error_status(reqwest::StatusCode::BAD_REQUEST, "bad").as_u16(), 400);
+        assert_eq!(super::error_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "x").as_u16(), 502);
+        let response = super::api_error(super::overloaded(), "no capacity");
+        assert_eq!(response.status().as_u16(), 529);
+    }
+
     use super::*;
 
     #[test]

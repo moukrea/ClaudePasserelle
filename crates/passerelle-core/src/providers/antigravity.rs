@@ -180,6 +180,9 @@ pub async fn forward(
             error_status(status, &text),
             format!("Antigravity HTTP {status}: {}", text.trim().chars().take(500).collect::<String>()),
         );
+        let retry = retry.or_else(|| {
+            retry_delay(&text).and_then(|secs| axum::http::HeaderValue::from_str(&secs.to_string()).ok())
+        });
         if let Some(retry) = retry {
             response.headers_mut().insert("retry-after", retry);
         }
@@ -507,6 +510,16 @@ fn image_part(block: &Value) -> Option<Value> {
 // ---------------------------------------------------------------------------
 // Response translation
 // ---------------------------------------------------------------------------
+
+/// Seconds to wait from a Google error's `RetryInfo.retryDelay` (such as
+/// "3.2s"), rounded up, so Claude Code backs off as long as Google asks.
+fn retry_delay(text: &str) -> Option<u64> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let details = value.pointer("/error/details")?.as_array()?;
+    let delay = details.iter().find_map(|d| d.get("retryDelay").and_then(Value::as_str))?;
+    let secs: f64 = delay.strip_suffix('s')?.parse().ok()?;
+    Some(secs.ceil().max(1.0) as u64)
+}
 
 /// A JSON Schema cut down to the OpenAPI subset Gemini accepts for function
 /// parameters: it refuses `$schema`, `additionalProperties`, `$ref`, `const`,
@@ -885,6 +898,13 @@ mod tests {
         let request = super::translate_request(&replay, "gemini-4-hydrogen-high").unwrap();
         assert_eq!(request["request"]["contents"][1]["parts"][0]["thoughtSignature"], "SIG1");
         assert_eq!(request["request"]["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
+    }
+
+    #[test]
+    fn retry_delay_comes_from_retry_info() {
+        let body = r#"{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo"},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"3.2s"}]}}"#;
+        assert_eq!(super::retry_delay(body), Some(4));
+        assert_eq!(super::retry_delay(r#"{"error":{"code":429}}"#), None);
     }
 
     #[test]

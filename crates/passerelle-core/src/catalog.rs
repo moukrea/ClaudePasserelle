@@ -908,8 +908,12 @@ async fn sync_openai_models(
     let mut models: Vec<ModelRef> = list
         .data
         .into_iter()
-        // OpenCode marks non-chat rows with `type`; Mistral omits it.
-        .filter(|m| m.r#type.as_deref().map(|t| t == "chat").unwrap_or(true))
+        // OpenCode marks non-chat rows with `type`. Mistral now sends `type`
+        // too, but as `base` on every model, so only OpenCode's is a filter.
+        .filter(|m| {
+            host.kind != HostKind::OpenCode
+                || m.r#type.as_deref().map(|t| t == "chat").unwrap_or(true)
+        })
         .filter(|m| !is_non_chat_model(&m.id))
         .filter(|m| !is_product_alias(m))
         .filter(|m| {
@@ -1479,8 +1483,8 @@ mod tests {
     const MISTRAL_BODY: &str = r#"{
       "object": "list",
       "data": [
-        {"id": "mistral-large-4", "max_context_length": 1048576},
-        {"id": "mistral-large-4-0", "max_context_length": 1048576},
+        {"id": "mistral-large-4", "type": "base", "max_context_length": 1048576},
+        {"id": "mistral-large-4-0", "type": "base", "max_context_length": 1048576},
         {"id": "mistral-medium-3-5", "max_context_length": 262144},
         {"id": "mistral-medium-latest", "name": "mistral-medium-latest", "max_context_length": 262144},
         {"id": "mistral-medium-3.5", "name": "mistral-medium-latest", "max_context_length": 262144},

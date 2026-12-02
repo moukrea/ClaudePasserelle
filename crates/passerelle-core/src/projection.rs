@@ -50,12 +50,21 @@ pub fn alias_for(key: &str) -> String {
 }
 
 pub fn behaves_as(model: &ModelRef) -> &'static str {
+    // The window is the part that matters: every 5.x model Claude Code knows
+    // declares 1M, so naming one for a 200K model hands it a window twice its
+    // size and it only compacts once the provider has refused the prompt.
+    // `4-6` is the newest 200K model, and the widest of that generation.
+    //
+    // Output limit and effort are not copied from the target the same way:
+    // `dAd`/`hNa` read them from a served model entry (`runtime.*`), which
+    // modelPicker rows do not create, and `maxEffortLevel` stays the lever for
+    // the effort range.
     if model.context >= 1_000_000 {
         "claude-opus-5-5"
     } else if model.context >= 200_000 {
-        "claude-sonnet-5-5"
+        "claude-opus-4-6"
     } else {
-        "claude-haiku-5-5"
+        "claude-haiku-4-5"
     }
 }
 

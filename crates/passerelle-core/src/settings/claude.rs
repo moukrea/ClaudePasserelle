@@ -136,14 +136,6 @@ pub fn install(
             json!("1"),
         );
         env.insert("CLAUDE_CODE_GATEWAY_HINT_HEADERS".into(), json!("1"));
-        // Claude Code assumes a 1M window for a model it does not recognize
-        // (every Passerelle alias is one), and its own notice names this
-        // variable as the fix. The picker's `autoCompactWindow` only sizes
-        // compaction; it leaves the 1M assumption in place.
-        env.insert(
-            "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT".into(),
-            json!("1"),
-        );
         if auto_mode_native {
             env.insert(
                 "CLAUDE_CODE_AUTO_MODE_MODEL".into(),
@@ -235,7 +227,6 @@ pub fn uninstall(path: &Path, base_url: &str) -> Result<Option<PathBuf>> {
         for key in [
             "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
             "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
-            "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
         ] {
             let ours = env.get(key).and_then(Value::as_str) == Some("1");
             if ours {

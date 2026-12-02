@@ -27,7 +27,9 @@ pub async fn forward(
     virtual_model: &str,
     supported_efforts: &[String],
 ) -> Result<Response> {
-    if host.requires_key() && key.is_none() {
+    // OpenCode Zen serves its free models to anonymous callers (a per-IP
+    // quota), so a Zen host without a key still forwards.
+    if host.requires_key() && key.is_none() && host.kind != HostKind::OpenCode {
         return Ok(api_error(
             StatusCode::BAD_GATEWAY,
             format!("Passerelle: host {} has no API key", host.label),
@@ -145,6 +147,30 @@ pub async fn forward(
                 }
             }
         }
+        // Some models refuse the field outright ("reasoning_effort is not
+        // enabled for this model"): retry once without it.
+        if refuses_any_effort(&text) && openai.get("reasoning_effort").is_some() {
+            let mut retry_body = openai.clone();
+            if let Some(object) = retry_body.as_object_mut() {
+                object.remove("reasoning_effort");
+            }
+            let mut retry_req = client
+                .post(&url)
+                .header("content-type", "application/json")
+                .header("accept-encoding", "identity")
+                .json(&retry_body);
+            if let Some(key) = key {
+                retry_req = host.apply_credential(retry_req, key);
+            }
+            for (name, value) in host.request_headers() {
+                retry_req = retry_req.header(name, value);
+            }
+            if let Ok(retry_response) = retry_req.send().await {
+                if retry_response.status().is_success() {
+                    return finish_success(retry_response, &original, stream, virtual_model).await;
+                }
+            }
+        }
         let mut response = api_error(mapped, format!("{}: {}", host.label, truncate(&text, 800)));
         if let Some(retry) = retry {
             response.headers_mut().insert("retry-after", retry);
@@ -182,6 +208,14 @@ async fn finish_success(
         *out.status_mut() = StatusCode::OK;
         Ok(out)
     }
+}
+
+/// Whether a refusal says the model takes no reasoning effort at all.
+fn refuses_any_effort(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    (lower.contains("reasoning_effort") || lower.contains("reasoning effort"))
+        && (lower.contains("not enabled")
+            || (lower.contains("not supported for this model") && refused_effort_levels(text).is_none()))
 }
 
 /// Recover the accepted effort levels from a provider's refusal.
@@ -391,9 +425,11 @@ fn negotiate_effort<'a>(requested: &'a str, supported: &'a [String]) -> &'a str 
     supported.first().map(String::as_str).unwrap_or("high")
 }
 
+/// Copy a numeric field as it was written: an integer stays an integer, since
+/// strict endpoints (GitHub Copilot) refuse `"max_tokens": 50.0`.
 fn copy_number(original: &Value, out: &mut Map<String, Value>, from: &str, to: &str) {
-    if let Some(value) = original.get(from).and_then(Value::as_f64) {
-        out.insert(to.into(), json!(value));
+    if let Some(value) = original.get(from).filter(|v| v.is_number()) {
+        out.insert(to.into(), value.clone());
     }
 }
 
@@ -1196,6 +1232,23 @@ mod tests {
             translate_request(&original, "gpt-6.2", true, HostKind::CustomOpenAI, &declared)
                 .unwrap();
         assert_eq!(out["reasoning_effort"], "max");
+    }
+
+    #[test]
+    fn integers_stay_integers() {
+        let original = json!({"model":"m","max_tokens":50,"temperature":0.5,"messages":[{"role":"user","content":"hi"}]});
+        let out = translate_request(&original, "kimi-k3", true, HostKind::Copilot, &[]).unwrap();
+        assert_eq!(out["max_tokens"].to_string(), "50");
+        assert_eq!(out["temperature"].to_string(), "0.5");
+    }
+
+    #[test]
+    fn spots_a_model_that_takes_no_effort() {
+        let ministral = r#"{"object":"error","message":"reasoning_effort is not enabled for this model","type":"invalid_request_invalid_args"}"#;
+        assert!(refuses_any_effort(ministral));
+        let levels = r#"{"message":"reasoning_effort xhigh is not supported for this model, supported values: [<ReasoningEffort.high: 'high'>]"}"#;
+        assert!(!refuses_any_effort(levels));
+        assert!(!refuses_any_effort(r#"{"message":"context too long"}"#));
     }
 
     #[test]

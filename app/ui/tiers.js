@@ -41,6 +41,9 @@
     tr_plans_implied: "connected account", tr_plans_cli_no: "forbids third-party CLIs", tr_plans_cli_partial: "third-party CLIs partly allowed",
     tr_enable_rows: "Tier rows in /model", tr_enable_rows_h: "Turn off to keep /model to individual models only.",
     tr_claude_first: "Claude first", tr_claude_first_h: "Use the official Anthropic model of the tier while your Claude Code quota lasts.",
+    tr_partial_hint: "Your {list} plan limits use through third-party CLIs, so auto rows leave its models out. Allow it, or add them to a handpicked row.", tr_partial_allow: "Allow anyway",
+    tr_partial: "Plans with CLI limits", tr_partial_h: "Let auto rows use plans whose terms only partly allow third-party CLIs (GitHub Copilot). Plans that forbid them stay out.",
+    tr_default_effort: "Default effort", tr_default_effort_h: "Effort assumed when a request does not name one.",
     tr_settings: "Tier settings", tr_show_more: "Show {n} more", tr_show_less: "Show fewer",
     ov_rows_title: "Tier rows in /model", ov_rows_sub: "What each row would use now, at {effort} effort.", ov_rows_none: "No tier row in /model.",
     ov_rows_open: "Open tiers", ov_serving: "now: {model}", ov_all_paused: "every candidate is paused", ov_pins: "Conversations",
@@ -83,6 +86,9 @@
     tr_plans_implied: "compte connecté", tr_plans_cli_no: "interdit aux CLI tierces", tr_plans_cli_partial: "CLI tierces en partie autorisées",
     tr_enable_rows: "Lignes tier dans /model", tr_enable_rows_h: "Désactive pour ne garder que des modèles individuels dans /model.",
     tr_claude_first: "Claude d'abord", tr_claude_first_h: "Utilise le modèle Anthropic officiel du tier tant que ton quota Claude Code tient.",
+    tr_partial_hint: "Ton forfait {list} limite l'usage par des CLI tierces : les lignes auto laissent ses modèles de côté. Autorise-le, ou ajoute ses modèles à une ligne handpicked.", tr_partial_allow: "Autoriser quand même",
+    tr_partial: "Forfaits limités en CLI", tr_partial_h: "Laisse les lignes auto utiliser les forfaits dont les conditions n'autorisent qu'en partie les CLI tierces (GitHub Copilot). Ceux qui les interdisent restent exclus.",
+    tr_default_effort: "Effort par défaut", tr_default_effort_h: "Effort supposé quand une requête n'en précise pas.",
     tr_settings: "Réglages des tiers", tr_show_more: "Voir {n} de plus", tr_show_less: "Voir moins",
     ov_rows_title: "Lignes tier dans /model", ov_rows_sub: "Ce que chaque ligne utiliserait maintenant, à l'effort {effort}.", ov_rows_none: "Aucune ligne tier dans /model.",
     ov_rows_open: "Ouvrir les tiers", ov_serving: "maintenant : {model}", ov_all_paused: "tous les candidats sont en pause", ov_pins: "Conversations",
@@ -115,13 +121,42 @@ function fmtAt(ms) {
   return d.toLocaleString(_locale(), opts);
 }
 
+/** "OpenAI: GPT-6 Astra" or "Anthropic Claude Fable 5.2" → the model's own name. */
+function cleanLabel(label) {
+  return String(label || "").replace(/^[^:]{1,40}:\s+/, "").replace(/^(Anthropic|OpenAI|Google|xAI|Mistral AI|Mistral|Meta|DeepSeek|Alibaba|Moonshot AI|MiniMax|Z\.ai)\s+(?=\S)/i, "");
+}
+
+/** Fills fields a daemon may not send yet: availability comes with the router's pauses. */
+function normCands(d) {
+  if (!d) return d;
+  d.candidates = (d.candidates || []).map((c) => ({ available: true, pinned_sessions: 0, ...c, label: cleanLabel(c.label), host_label: c.host_label || hostLabel(c.host_id) }));
+  d.excluded = (d.excluded || []).map((x) => ({ ...x, label: cleanLabel(x.label) }));
+  return d;
+}
+
+/** Providers whose plan the user owns but that auto rows skip because the plan limits third-party CLIs. */
+function partialPlanProviders() {
+  if (TS.mode !== "auto" || TS.cfg?.allow_partial_plans) return [];
+  const out = new Map();
+  for (const d of Object.values(TS.cands || {})) {
+    for (const x of d?.excluded || []) {
+      if (x.reason !== "plan_forbids_cli") continue;
+      const prov = x.provider_key || x.ranking_id.split("-").pop();
+      out.set(prov, PROVIDER_NAME[prov] || prov);
+    }
+  }
+  return [...out.values()];
+}
+
+const PROVIDER_NAME = { copilot: "GitHub Copilot", oc: "OpenCode", or: "OpenRouter", xai: "Grok", openai: "ChatGPT", mistral: "Mistral", google: "Google", anthropic: "Anthropic" };
+
 async function loadTierRows() {
   TS.loading = true;
   try {
-    const [cfg, quota, ranking] = await Promise.all([call("tiers.config.get"), call("quota.status").catch(() => null), call("ranking.status").catch(() => null)]);
-    TS.cfg = cfg; TS.quota = quota; TS.ranking = ranking;
+    const [cfg, quota, ranking, plans] = await Promise.all([call("tiers.config.get"), call("quota.status").catch(() => null), call("ranking.status").catch(() => null), call("plans.get").catch(() => null)]);
+    TS.cfg = cfg; TS.quota = quota; TS.ranking = ranking; TS.plans = plans;
     if (!TS.effort) TS.effort = cfg.default_effort || "high";
-    const res = await Promise.all(TIER_ROWS.map((t) => call("tiers.candidates", { tier: t, mode: TS.mode, effort: TS.effort }).catch((e) => ({ error: String(e) }))));
+    const res = await Promise.all(TIER_ROWS.map((t) => call("tiers.candidates", { tier: t, mode: TS.mode, effort: TS.effort }).then(normCands).catch((e) => ({ error: String(e) }))));
     TS.cands = Object.fromEntries(TIER_ROWS.map((t, i) => [t, res[i]]));
     TS.error = null;
   } catch (e) {
@@ -163,7 +198,7 @@ renderTiers = function renderTierPage() {
     return;
   }
   const head = pageHead(_tr("tr_title"), _tr("tr_sub"), [
-    headBtn("key", _tr("tr_plans"), () => openPlans()),
+    TS.plans ? headBtn("key", _tr("tr_plans"), () => openPlans()) : null,
     headBtn("refresh", _tr("tr_ranking_refresh"), () => act(async () => { TS.ranking = await call("ranking.refresh"); await loadTierRows(); renderPage(); }, _tr("tr_ranking_ok"))),
     headBtn("gear", _tr("tr_settings"), () => openTierSettings()),
   ]);
@@ -180,7 +215,12 @@ renderTiers = function renderTierPage() {
         onclick: async () => { TS.effort = e; await loadTierRows(); renderPage(); },
       }, _tr("e_" + e)))),
   );
-  fill(root, head, statusStrip(), controls,
+  const partial = partialPlanProviders();
+  const partialHint = partial.length ? el("div", { class: "hint" },
+    icon("alert"),
+    el("span", { text: _tr("tr_partial_hint", { list: partial.join(", ") }) }),
+    el("button", { class: "btn", type: "button", onclick: () => saveTierConfig({ allow_partial_plans: true }) }, _tr("tr_partial_allow"))) : null;
+  fill(root, head, statusStrip(), controls, partialHint,
     TS.cfg.enabled ? null : el("div", { class: "hint" }, icon("alert"), el("span", { text: _tr("tr_not_in_model") + " · " + _tr("tr_enable_rows_h") })),
     el("div", { class: "cards tiers tr-cards" }, ...TIER_ROWS.map(tierRowCard)));
 };
@@ -326,7 +366,7 @@ async function retry(key) {
 
 async function openPicker(t) {
   let models = [];
-  try { models = await call("tiers.models", { effort: TS.effort }); } catch (e) { toast(String(e), "bad"); return; }
+  try { models = (await call("tiers.models", { effort: TS.effort })).map((m) => ({ ...m, label: cleanLabel(m.label) })); } catch (e) { toast(String(e), "bad"); return; }
   const chosen = new Set(TS.cfg.handpicked[t] || []);
   const search = el("input", { type: "search", placeholder: _tr("tr_pick_search"), class: "tr-search" });
   const list = el("div", { class: "tr-pick-list" });
@@ -398,10 +438,12 @@ function openTierSettings() {
   const body = el("div", { class: "pane" },
     settingsRow(_tr("tr_enable_rows"), _tr("tr_enable_rows_h"), toggle({ checked: cfg.enabled, onChange: (v) => { cfg.enabled = v; } })),
     settingsRow(_tr("tr_claude_first"), _tr("tr_claude_first_h"), toggle({ checked: cfg.claude_first, onChange: (v) => { cfg.claude_first = v; } })),
+    settingsRow(_tr("tr_partial"), _tr("tr_partial_h"), toggle({ checked: cfg.allow_partial_plans, onChange: (v) => { cfg.allow_partial_plans = v; } })),
+    settingsRow(_tr("tr_default_effort"), _tr("tr_default_effort_h"), select({ value: cfg.default_effort || "high", options: EFFORTS.map((e) => ({ value: e, label: _tr("e_" + e) })), onChange: (v) => { cfg.default_effort = v; } })),
   );
   modal({
     title: _tr("tr_settings"), body,
-    actions: [{ label: _tr("tr_cancel") }, { label: _tr("tr_save"), primary: true, onClick: () => saveTierConfig({ enabled: cfg.enabled, claude_first: cfg.claude_first }) }],
+    actions: [{ label: _tr("tr_cancel") }, { label: _tr("tr_save"), primary: true, onClick: () => saveTierConfig({ enabled: cfg.enabled, claude_first: cfg.claude_first, allow_partial_plans: cfg.allow_partial_plans, default_effort: cfg.default_effort }) }],
   });
 }
 
@@ -416,7 +458,7 @@ async function loadOverviewTiers(force = false) {
     const [cfg, quota, pins, ranking] = await Promise.all([call("tiers.config.get"), call("quota.status").catch(() => null), call("sessions.pins").catch(() => []), call("ranking.status").catch(() => null)]);
     const effort = cfg.default_effort || "high";
     const rows = TIER_ROWS.filter((t) => cfg.enabled && cfg.auto[t]);
-    const res = await Promise.all(rows.map((t) => call("tiers.candidates", { tier: t, mode: "auto", effort }).catch(() => null)));
+    const res = await Promise.all(rows.map((t) => call("tiers.candidates", { tier: t, mode: "auto", effort }).then(normCands).catch(() => null)));
     Object.assign(OV, { cfg, quota, pins, ranking, cands: Object.fromEntries(rows.map((t, i) => [t, res[i]])), at: Date.now() });
   } catch { OV.cfg = null; }
   OV.loading = false;

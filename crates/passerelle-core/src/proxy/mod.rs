@@ -238,7 +238,13 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
             // It never goes through the single-alias path below: the row is
             // not one model.
             {
-                let rows = proxy.state.read().expect("state lock").config.tier_rows.clone();
+                let rows = proxy
+                    .state
+                    .read()
+                    .expect("state lock")
+                    .config
+                    .tier_rows
+                    .clone();
                 if let Some((tier, mode)) = rows.row_for(&model) {
                     if parts.uri.path().ends_with("/count_tokens") {
                         return Ok(estimate_tokens(&model, &bytes));
@@ -286,7 +292,6 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
 
     forward_native(&proxy, parts, bytes, None).await
 }
-
 
 /// Serve a tier row: Claude first while its quota holds, then the session's
 /// pin, then the ranked list. A candidate that refuses before the first byte
@@ -340,11 +345,7 @@ async fn forward_tier_row(
             .unwrap_or(300)
             * 1000;
         let native = if rows.claude_first {
-            st.ranking
-                .snapshot
-                .claude
-                .get(tier.as_str())
-                .cloned()
+            st.ranking.snapshot.claude.get(tier.as_str()).cloned()
         } else {
             None
         };
@@ -368,10 +369,24 @@ async fn forward_tier_row(
                 .or_else(|| st.tiers.paused_until("anthropic", now).map(|p| p.until))
         };
         if blocked.is_none_or(|until| until <= now) {
-            let attempt = forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone(), Some(row.clone())).await;
+            let attempt = forward_native_as(
+                proxy,
+                parts.clone(),
+                bytes.clone(),
+                native.clone(),
+                Some(row.clone()),
+            )
+            .await;
             if let Err(error) = &attempt {
                 tracing::warn!(row = %row, error = %format!("{error:#}"), "the native Claude attempt could not be sent; falling back to the list");
-                record_attempt(proxy, &row, "anthropic", &effort, 502, &format!("{error:#}"));
+                record_attempt(
+                    proxy,
+                    &row,
+                    "anthropic",
+                    &effort,
+                    502,
+                    &format!("{error:#}"),
+                );
                 previous = Some("anthropic".to_string());
             }
             if let Ok(mut response) = attempt {
@@ -510,7 +525,9 @@ fn header_effort(bytes: &[u8]) -> Option<String> {
 
 /// The upstream id inside a catalog key.
 fn upstream_of(key: &str) -> &str {
-    key.split_once('/').map(|(_, upstream)| upstream).unwrap_or(key)
+    key.split_once('/')
+        .map(|(_, upstream)| upstream)
+        .unwrap_or(key)
 }
 
 /// Does this response have to be replaced by the next candidate? A non-success
@@ -552,8 +569,7 @@ async fn needs_fallback(response: &mut Response) -> bool {
     let text = String::from_utf8_lossy(&head);
     let failed = text.contains("\"type\":\"error\"") || text.starts_with("event: error");
     // Rebuild the body with what was read in front of the rest of the stream.
-    let replay = futures_util::stream::once(async move { Ok(head.freeze()) })
-        .chain(stream);
+    let replay = futures_util::stream::once(async move { Ok(head.freeze()) }).chain(stream);
     *response.body_mut() = Body::from_stream(replay);
     *response.headers_mut() = header;
     failed
@@ -562,7 +578,9 @@ async fn needs_fallback(response: &mut Response) -> bool {
 /// Does this candidate have no pause right now?
 fn pause_absent(proxy: &Proxy, key: &str) -> bool {
     let st = proxy.state.read().expect("state lock");
-    st.tiers.paused_until(key, crate::ranking::now_ms()).is_none()
+    st.tiers
+        .paused_until(key, crate::ranking::now_ms())
+        .is_none()
 }
 
 /// Put a pause on a candidate, and persist it.
@@ -605,14 +623,7 @@ async fn response_detail(response: &mut Response) -> String {
 /// Write one usage record for a refused attempt. The winning candidate writes
 /// its own through the usual tap; this one exists so a failed native attempt
 /// leaves a trace like any other.
-fn record_attempt(
-    proxy: &Proxy,
-    row: &str,
-    key: &str,
-    effort: &str,
-    status: u16,
-    detail: &str,
-) {
+fn record_attempt(proxy: &Proxy, row: &str, key: &str, effort: &str, status: u16, detail: &str) {
     let path = proxy.state.read().expect("state lock").paths.usage_file();
     let record = crate::usage::UsageRecord {
         at: crate::store::now_rfc3339(),
@@ -620,7 +631,11 @@ fn record_attempt(
         effort: Some(effort.to_string()),
         requested_model: row.to_string(),
         routed_model: Some(key.to_string()),
-        host_id: Some(key.split_once('/').map(|(h, _)| h.to_string()).unwrap_or_else(|| "anthropic".into())),
+        host_id: Some(
+            key.split_once('/')
+                .map(|(h, _)| h.to_string())
+                .unwrap_or_else(|| "anthropic".into()),
+        ),
         status,
         error: Some(format!("HTTP {status}: {detail}")),
         ..Default::default()
@@ -647,7 +662,10 @@ fn pause_from_response(proxy: &Proxy, key: &str, response: &mut Response) {
     let mut st = proxy.state.write().expect("state lock");
     st.tiers.pause(crate::tiers::Pause {
         key: key.to_string(),
-        host_id: key.split_once('/').map(|(h, _)| h.to_string()).unwrap_or_default(),
+        host_id: key
+            .split_once('/')
+            .map(|(h, _)| h.to_string())
+            .unwrap_or_default(),
         until: now + duration,
         reason,
         since: now,
@@ -717,9 +735,9 @@ fn tier_route(
         .as_deref()
         .map(|main| st.main_is_foreign_non_anthropic(main))
         .unwrap_or(false);
-    let Some(rule) =
-        st.config
-            .tier_for_with_default(main.as_deref(), tier, follow_main_default)
+    let Some(rule) = st
+        .config
+        .tier_for_with_default(main.as_deref(), tier, follow_main_default)
     else {
         // No profile yet: native fallback. The GUI sees the pending profile
         // in `state.pending_profiles` and can ask the user.
@@ -1054,7 +1072,8 @@ async fn forward_route(
     );
     // A tier row is a routing decision worth recording: which row, at which
     // effort, and what refused just before.
-    meta.row = Some(route.virtual_model.clone()).filter(|m| m.starts_with(crate::settings::claude::ALIAS_PREFIX));
+    meta.row = Some(route.virtual_model.clone())
+        .filter(|m| m.starts_with(crate::settings::claude::ALIAS_PREFIX));
     meta.effort = header_effort(&bytes);
     meta.fallback_from = route.fallback_from.clone();
 
@@ -1140,7 +1159,6 @@ async fn forward_route(
         HostKind::Antigravity => {
             let response = crate::providers::antigravity::forward(
                 &proxy.client,
-                &parts.headers,
                 bytes,
                 &route.upstream_id,
                 &route.virtual_model,
@@ -1269,8 +1287,7 @@ async fn forward_anthropic_compatible(
         object.remove("metadata");
     }
 
-    let mut upstream =
-        send_foreign_anthropic(proxy, &parts.headers, &body, host, key).await?;
+    let mut upstream = send_foreign_anthropic(proxy, &parts.headers, &body, host, key).await?;
     let mut status = upstream.status();
 
     // An upstream 404 almost never means "this model does not exist": Passerelle
@@ -1281,8 +1298,7 @@ async fn forward_anthropic_compatible(
     // the model picker.
     if status == reqwest::StatusCode::NOT_FOUND {
         let text = upstream.text().await.unwrap_or_default();
-        let image_mismatch =
-            crate::providers::has_images(&body) && mentions_image_input(&text);
+        let image_mismatch = crate::providers::has_images(&body) && mentions_image_input(&text);
         let removed = if image_mismatch {
             crate::providers::strip_images(&mut body, &target.upstream_id)
         } else {
@@ -1931,7 +1947,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(seen_model.lock().unwrap().as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(
+            seen_model.lock().unwrap().as_deref(),
+            Some("claude-haiku-5-5")
+        );
     }
 
     #[tokio::test]

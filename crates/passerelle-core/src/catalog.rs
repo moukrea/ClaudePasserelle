@@ -130,10 +130,17 @@ fn case_token(token: &str) -> String {
     if lower == "cli" {
         return "CLI".into();
     }
-    if lower.len() <= 4 && lower.ends_with('b') && lower[..lower.len() - 1].chars().all(|c| c.is_ascii_digit()) {
+    if lower.len() <= 4
+        && lower.ends_with('b')
+        && lower[..lower.len() - 1].chars().all(|c| c.is_ascii_digit())
+    {
         return lower;
     }
-    if token.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+    if token
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+    {
         format!("{}{}", &token[..1].to_ascii_uppercase(), &token[1..])
     } else {
         token.to_string()
@@ -178,9 +185,9 @@ fn vendor_from_siblings(id: &str, siblings: &BTreeSet<String>) -> Option<&'stati
 
 fn brand_of(token: &str) -> Option<(&'static str, bool)> {
     match token.to_ascii_lowercase().as_str() {
-        "mistral" | "deepseek" | "qwen" | "meta" | "google" | "openai" | "anthropic" | "microsoft"
-        | "moonshotai" | "nvidia" | "baidu" | "tencent" | "xiaomi" | "upstage" | "cohere"
-        | "sakana" | "bytedance" | "zai" | "z-ai" => Some((brand_name(token), true)),
+        "mistral" | "deepseek" | "qwen" | "meta" | "google" | "openai" | "anthropic"
+        | "microsoft" | "moonshotai" | "nvidia" | "baidu" | "tencent" | "xiaomi" | "upstage"
+        | "cohere" | "sakana" | "bytedance" | "zai" | "z-ai" => Some((brand_name(token), true)),
         "codestral" | "ministral" | "magistral" | "pixtral" | "voxtral" | "devstral" => {
             Some(("Mistral", false))
         }
@@ -263,16 +270,23 @@ fn prettify(upstream_id: &str, kind: HostKind) -> String {
     let mut words: Vec<String> = Vec::new();
     if let Some(brand) = brand {
         let already = tokens.first().is_some_and(|token| {
-            token.to_ascii_lowercase().starts_with(&brand.to_ascii_lowercase())
+            token
+                .to_ascii_lowercase()
+                .starts_with(&brand.to_ascii_lowercase())
         });
         if !already {
             words.push(brand);
         }
     }
     for (index, token) in tokens.iter().enumerate() {
-        let previous = if index == 0 { None } else { Some(&tokens[index - 1]) };
+        let previous = if index == 0 {
+            None
+        } else {
+            Some(&tokens[index - 1])
+        };
         let small_number = token.len() <= 2 && token.chars().all(|c| c.is_ascii_digit());
-        let previous_ends_with_digit = previous.is_some_and(|prev| prev.ends_with(|c: char| c.is_ascii_digit()));
+        let previous_ends_with_digit =
+            previous.is_some_and(|prev| prev.ends_with(|c: char| c.is_ascii_digit()));
         // `3` `5` -> `3.5`, `v4` `1` -> `V4.1`, but `1017` stays a checkpoint.
         if small_number && previous_ends_with_digit && !words.is_empty() {
             let last = words.pop().unwrap();
@@ -323,12 +337,17 @@ fn newer_checkpoint(current: &ModelRef, candidate: &ModelRef) -> bool {
         // than its base `mistral-large-4`, while `-4` is itself a version.
         let build = lower.rsplit_once('-').is_some_and(|(rest, tail)| {
             tail == "0"
-                && rest
-                    .rsplit('-')
-                    .next()
-                    .is_some_and(|version| !version.chars().any(|c| c.is_ascii_alphabetic() && version.len() > 4))
+                && rest.rsplit('-').next().is_some_and(|version| {
+                    !version
+                        .chars()
+                        .any(|c| c.is_ascii_alphabetic() && version.len() > 4)
+                })
         });
-        (concrete, std::cmp::Reverse(usize::from(build)), model.upstream_id.len())
+        (
+            concrete,
+            std::cmp::Reverse(usize::from(build)),
+            model.upstream_id.len(),
+        )
     };
     rank(candidate) > rank(current)
 }
@@ -619,7 +638,11 @@ async fn sync_openrouter(
                 .and_then(|architecture| architecture.input_modalities)
                 .unwrap_or_default();
             let top_provider = m.top_provider.unwrap_or_default();
-            let efforts = m.reasoning.unwrap_or_default().supported_efforts.unwrap_or_default();
+            let efforts = m
+                .reasoning
+                .unwrap_or_default()
+                .supported_efforts
+                .unwrap_or_default();
             let prompt = parse_price_value(pricing.prompt.as_ref());
             let completion = parse_price_value(pricing.completion.as_ref());
             let free = id.ends_with(":free") || (prompt == Some(0.0) && completion == Some(0.0));
@@ -937,12 +960,8 @@ async fn sync_openai_models(
                         &["limits", "max_context_window_tokens"],
                     )
                 });
-            let api_output = nested_u32(m.limit.as_ref(), &["output"]).or_else(|| {
-                nested_u32(
-                    m.capabilities.as_ref(),
-                    &["limits", "max_output_tokens"],
-                )
-            });
+            let api_output = nested_u32(m.limit.as_ref(), &["output"])
+                .or_else(|| nested_u32(m.capabilities.as_ref(), &["limits", "max_output_tokens"]));
             let input_price = nested_f64(m.cost.as_ref(), &["text", "input", "price"]);
             let output_price = nested_f64(m.cost.as_ref(), &["text", "output", "price"]);
             let priced_free = matches!((input_price, output_price), (Some(0.0), Some(0.0)));
@@ -953,7 +972,8 @@ async fn sync_openai_models(
                 .and_then(serde_json::Value::as_array)
                 .map(|items| {
                     items.iter().filter_map(serde_json::Value::as_str).any(|m| {
-                        m.eq_ignore_ascii_case("image") || m.to_ascii_lowercase().starts_with("image/")
+                        m.eq_ignore_ascii_case("image")
+                            || m.to_ascii_lowercase().starts_with("image/")
                     })
                 })
                 .unwrap_or(false);
@@ -984,8 +1004,8 @@ async fn sync_openai_models(
                             128_000
                         }
                     });
-                    let vision = cap_flag(caps, "vision")
-                        .unwrap_or_else(|| lower.contains("pixtral"));
+                    let vision =
+                        cap_flag(caps, "vision").unwrap_or_else(|| lower.contains("pixtral"));
                     let reasoning = cap_flag(caps, "reasoning").unwrap_or_else(|| {
                         lower.contains("magistral")
                             || lower.contains("large-4")
@@ -1016,7 +1036,11 @@ async fn sync_openai_models(
             // `function_calling`; OpenCode: `tools.supported`.
             let tools = cap_flag(caps, "tools")
                 .or_else(|| cap_flag(caps, "function_calling"))
-                .or_else(|| caps.and_then(|c| c.get("supports")).and_then(|s| s.get("tools")).and_then(serde_json::Value::as_bool))
+                .or_else(|| {
+                    caps.and_then(|c| c.get("supports"))
+                        .and_then(|s| s.get("tools"))
+                        .and_then(serde_json::Value::as_bool)
+                })
                 .unwrap_or(true);
             let structured = caps
                 .and_then(|value| value.get("structured_output"))
@@ -1025,9 +1049,8 @@ async fn sync_openai_models(
             let efforts = cap_efforts(caps);
             // `mistral-medium-latest` names the model; the moving alias suffix
             // is noise in a label.
-            let strip_latest = |id: &str| -> String {
-                id.strip_suffix("-latest").unwrap_or(id).to_string()
-            };
+            let strip_latest =
+                |id: &str| -> String { id.strip_suffix("-latest").unwrap_or(id).to_string() };
             let label = m
                 .name
                 .as_deref()
@@ -1068,7 +1091,12 @@ async fn sync_openai_models(
                     cache_read: nested_f64(m.cost.as_ref(), &["text", "input", "cache", "read"]),
                     cache_write: nested_f64(m.cost.as_ref(), &["text", "input", "cache", "write"]),
                 },
-                capabilities_source: if caps.is_some() { "provider" } else { "heuristic" }.into(),
+                capabilities_source: if caps.is_some() {
+                    "provider"
+                } else {
+                    "heuristic"
+                }
+                .into(),
                 last_seen: now.clone(),
                 latest: false,
                 efforts,
@@ -1117,11 +1145,210 @@ fn normalise_labels(models: &mut [ModelRef], kind: HostKind) {
     }
 }
 
+/// Turn Antigravity's catalog into model rows.
+///
+/// The payload is a map keyed by model id, in camelCase
+/// (`{"models": {"gemini-4-hydrogen-high": {"displayName": …}}}`), plus
+/// `groupedModels`, which names the models served as one id per thinking
+/// level: `gemini-4-hydrogen` with `supportedThinkingLevels` low…xhigh is
+/// listed as `gemini-4-hydrogen-low`, `-medium`, `-high`, `-xhigh` (and
+/// `-tiered-<level>` copies on another quota tier). Claude Code picks the
+/// effort per request, so a group becomes one row whose `efforts` are those
+/// levels; the adapter appends the level the request asks for. Autocomplete
+/// models (`tab_*`), the internal safety monitor (`*-sonar`), image
+/// generators (`imageGenerationModelIds`) and models the plan cannot serve
+/// (`-disabled`, `disabled: true`) are left out. Legacy ids the endpoint now
+/// serves as another model carry that model's name (`gemini-2.5-flash` says
+/// "Gemini 3.5 Flash Lite"): when a row's own id is that name, the legacy
+/// aliases go.
+fn antigravity_models(text: &str, host: &Host, now: &str) -> Result<Vec<ModelRef>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct List {
+        #[serde(default)]
+        models: std::collections::BTreeMap<String, Model>,
+        #[serde(default)]
+        grouped_models: std::collections::BTreeMap<String, Group>,
+        #[serde(default)]
+        image_generation_model_ids: Vec<String>,
+    }
+    #[derive(Deserialize, Clone, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct Model {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        max_output_tokens: Option<u32>,
+        #[serde(default)]
+        supports_images: bool,
+        #[serde(default)]
+        supports_thinking: Option<bool>,
+        #[serde(default)]
+        disabled: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Group {
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        supported_thinking_levels: Vec<Level>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Level {
+        thinking_suffix: String,
+    }
+
+    let list: List = serde_json::from_str(text)?;
+    let row = |id: String, m: &Model, label: String, efforts: Vec<String>| ModelRef {
+        family: family_of(&id),
+        key: format!("{}/{}", host.id, id),
+        host_id: host.id.clone(),
+        upstream_id: id,
+        label,
+        context: m.max_tokens.unwrap_or(1_000_000),
+        max_output: m.max_output_tokens.unwrap_or(32_000),
+        tools: true,
+        vision: m.supports_images,
+        pdf: false,
+        reasoning: m.supports_thinking.unwrap_or(true),
+        structured_outputs: false,
+        cache: CacheSupport::Automatic,
+        free: true,
+        pricing: Pricing::default(),
+        capabilities_source: "antigravity".into(),
+        last_seen: now.to_string(),
+        latest: false,
+        efforts,
+        canonical_id: String::new(),
+    };
+
+    let mut rows = Vec::new();
+    let mut grouped = std::collections::BTreeSet::new();
+    for (base, group) in &list.grouped_models {
+        let levels: Vec<String> = group
+            .supported_thinking_levels
+            .iter()
+            .map(|l| l.thinking_suffix.clone())
+            .filter(|level| list.models.contains_key(&format!("{base}-{level}")))
+            .collect();
+        if levels.is_empty() {
+            continue;
+        }
+        for level in &group.supported_thinking_levels {
+            grouped.insert(format!("{base}-{}", level.thinking_suffix));
+            grouped.insert(format!("{base}-tiered-{}", level.thinking_suffix));
+        }
+        // Capabilities are the same at every level; take the first one's.
+        let first = &list.models[&format!("{base}-{}", levels[0])];
+        let label = group.display_name.clone().unwrap_or_else(|| base.clone());
+        rows.push(row(base.clone(), first, label, levels));
+    }
+    for (id, m) in &list.models {
+        if grouped.contains(id)
+            || m.disabled
+            || id.ends_with("-disabled")
+            || id.starts_with("tab_")
+            || id.ends_with("-sonar")
+        {
+            continue;
+        }
+        // `models/gemini-3-flash` -> `gemini-3-flash`.
+        let id = m
+            .name
+            .as_deref()
+            .map(|name| name.rsplit('/').next().unwrap_or(name).to_string())
+            .unwrap_or_else(|| id.clone());
+        if list.image_generation_model_ids.contains(&id) {
+            continue;
+        }
+        let label = m.display_name.clone().unwrap_or_else(|| readable(&id));
+        rows.push(row(id, m, label, Vec::new()));
+    }
+    let slug = |label: &str| label.to_ascii_lowercase().replace(' ', "-");
+    let named: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|m| m.upstream_id == slug(&m.label))
+        .map(|m| m.label.clone())
+        .collect();
+    rows.retain(|m| m.upstream_id == slug(&m.label) || !named.contains(&m.label));
+    Ok(rows)
+}
+
+/// `gemini-3.8-flash-tiered` -> `Gemini 3.8 Flash Tiered`, for a model the
+/// endpoint lists without a display name.
+fn readable(id: &str) -> String {
+    id.split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Antigravity publishes its catalog on the same cloudcode endpoint.
+/// The payload is Gemini-shaped (`models` with `name`/`displayName`), and the
+/// free plan only serves a subset, so keep whatever the account is offered.
+async fn sync_antigravity_models(client: &reqwest::Client, host: &Host) -> Result<HostCatalog> {
+    let url = host.model_list_url()?;
+    let token = crate::providers::antigravity::credential(client).await?;
+    // The cloudcode endpoint is POST-only: a GET answers 404, which is what
+    // made this look like a wrong path rather than a wrong method.
+    let resp = client
+        .post(&url)
+        .bearer_auth(token.trim())
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .header(
+            "user-agent",
+            "antigravity/cli/1.5.21 (aidev_client; os_type=linux)",
+        )
+        .body("{}")
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .with_context(|| format!("Antigravity model list request to {url}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!(
+            "Antigravity model list HTTP {status}: {}",
+            response_snippet(&text)
+        );
+    }
+    let now = crate::store::now_rfc3339();
+    let models = antigravity_models(&text, host, &now).with_context(|| {
+        format!(
+            "parse Antigravity model list ({} bytes): {}",
+            text.len(),
+            response_snippet(&text)
+        )
+    })?;
+    Ok(HostCatalog {
+        fetched_at: now,
+        models,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn antigravity_thinking_levels_become_one_model() {
-        let host = Host { id: "antigravity-1".into(), kind: HostKind::Antigravity, ..Host::default() };
+        let host = Host {
+            id: "antigravity-1".into(),
+            kind: HostKind::Antigravity,
+            ..Host::default()
+        };
         let text = r#"{
           "models": {
             "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": true, "supportsThinking": true},
@@ -1147,7 +1374,15 @@ mod tests {
         }"#;
         let rows = antigravity_models(text, &host, "now").unwrap();
         let ids: Vec<&str> = rows.iter().map(|m| m.upstream_id.as_str()).collect();
-        assert_eq!(ids, vec!["gemini-4-hydrogen", "gemini-3-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash-tiered"]);
+        assert_eq!(
+            ids,
+            vec![
+                "gemini-4-hydrogen",
+                "gemini-3-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash-tiered"
+            ]
+        );
         assert_eq!(rows[3].label, "Gemini 3.8 Flash Tiered");
         let hydrogen = &rows[0];
         assert_eq!(hydrogen.label, "Gemini 4 Hydrogen");
@@ -1280,53 +1515,74 @@ mod tests {
         // Mistral must not brand Z.ai's model as its own.
         assert_eq!(label("glm-5-2"), "Z.ai GLM 5.2");
         assert_eq!(label("zai-glm-5-2"), "Z.ai GLM 5.2");
-        assert_eq!(label("deepseek-v4-1-flash-1017"), "DeepSeek V4.1 Flash 1017");
+        assert_eq!(
+            label("deepseek-v4-1-flash-1017"),
+            "DeepSeek V4.1 Flash 1017"
+        );
         // Its own models keep the Mistral prefix.
         assert_eq!(label("mistral-large-4"), "Mistral Large 4");
     }
 
     #[test]
     fn prettifies_openai_compatible_ids() {
-        assert_eq!(prettify("mistral-large-4", HostKind::Mistral), "Mistral Large 4");
-        assert_eq!(prettify("mistral-medium-3-5", HostKind::Mistral), "Mistral Medium 3.5");
+        assert_eq!(
+            prettify("mistral-large-4", HostKind::Mistral),
+            "Mistral Large 4"
+        );
+        assert_eq!(
+            prettify("mistral-medium-3-5", HostKind::Mistral),
+            "Mistral Medium 3.5"
+        );
         // Third-party ids keep their own vendor, never Mistral.
         assert_eq!(
             prettify("deepseek-v4-1-flash-1017", HostKind::Mistral),
             "DeepSeek V4.1 Flash 1017"
         );
-        assert_eq!(prettify("zai-glm-5-3-flash", HostKind::Mistral), "Z.ai GLM 5.3 Flash");
-        assert_eq!(prettify("codestral-2508", HostKind::Mistral), "Mistral Codestral 2508");
+        assert_eq!(
+            prettify("zai-glm-5-3-flash", HostKind::Mistral),
+            "Z.ai GLM 5.3 Flash"
+        );
+        assert_eq!(
+            prettify("codestral-2508", HostKind::Mistral),
+            "Mistral Codestral 2508"
+        );
         assert_eq!(prettify("gpt-5.2", HostKind::OpenAI), "OpenAI GPT 5.2");
     }
 
     #[test]
     fn one_latest_checkpoint_per_family() {
         let host = Host::new(HostKind::Mistral, "Mistral");
-        let mut models: Vec<ModelRef> = ["mistral-large-2512", "mistral-large-4", "mistral-large-latest", "zai-glm-5", "zai-glm-latest"]
-            .iter()
-            .map(|id| ModelRef {
-                family: family_of(id),
-                key: format!("{}/{id}", host.id),
-                host_id: host.id.clone(),
-                upstream_id: (*id).to_string(),
-                label: prettify(id, HostKind::Mistral),
-                context: 100_000,
-                max_output: 8_000,
-                tools: true,
-                vision: false,
-                pdf: false,
-                reasoning: false,
-                structured_outputs: false,
-                cache: CacheSupport::Automatic,
-                free: false,
-                pricing: Pricing::default(),
-                capabilities_source: "heuristic".into(),
-                last_seen: String::new(),
-                latest: false,
-                efforts: Vec::new(),
-                canonical_id: String::new(),
-            })
-            .collect();
+        let mut models: Vec<ModelRef> = [
+            "mistral-large-2512",
+            "mistral-large-4",
+            "mistral-large-latest",
+            "zai-glm-5",
+            "zai-glm-latest",
+        ]
+        .iter()
+        .map(|id| ModelRef {
+            family: family_of(id),
+            key: format!("{}/{id}", host.id),
+            host_id: host.id.clone(),
+            upstream_id: (*id).to_string(),
+            label: prettify(id, HostKind::Mistral),
+            context: 100_000,
+            max_output: 8_000,
+            tools: true,
+            vision: false,
+            pdf: false,
+            reasoning: false,
+            structured_outputs: false,
+            cache: CacheSupport::Automatic,
+            free: false,
+            pricing: Pricing::default(),
+            capabilities_source: "heuristic".into(),
+            last_seen: String::new(),
+            latest: false,
+            efforts: Vec::new(),
+            canonical_id: String::new(),
+        })
+        .collect();
         mark_latest(&mut models);
         let latest: Vec<&str> = models
             .iter()
@@ -1349,11 +1605,17 @@ mod tests {
         // `mistral-large-2512` and `mistral-large-latest` share one family;
         // `mistral-large-4` is a distinct generation.
         assert_eq!(
-            models.iter().filter(|m| m.family == "mistral-large").count(),
+            models
+                .iter()
+                .filter(|m| m.family == "mistral-large")
+                .count(),
             2
         );
         assert_eq!(
-            models.iter().filter(|m| m.family == "mistral-large-4").count(),
+            models
+                .iter()
+                .filter(|m| m.family == "mistral-large-4")
+                .count(),
             1
         );
         // `zai-` is a vendor prefix, not part of the model name.
@@ -1539,9 +1801,7 @@ mod tests {
       ]
     }"#;
 
-    async fn mock_mistral_with(
-        body: &'static str,
-    ) -> (String, Seen, tokio::task::JoinHandle<()>) {
+    async fn mock_mistral_with(body: &'static str) -> (String, Seen, tokio::task::JoinHandle<()>) {
         async fn models(
             State(seen): State<Seen>,
             headers: HeaderMap,
@@ -1739,196 +1999,4 @@ mod tests {
             Some("Bearer test-key")
         );
     }
-}
-
-/// Turn Antigravity's catalog into model rows.
-///
-/// The payload is a map keyed by model id, in camelCase
-/// (`{"models": {"gemini-4-hydrogen-high": {"displayName": …}}}`), plus
-/// `groupedModels`, which names the models served as one id per thinking
-/// level: `gemini-4-hydrogen` with `supportedThinkingLevels` low…xhigh is
-/// listed as `gemini-4-hydrogen-low`, `-medium`, `-high`, `-xhigh` (and
-/// `-tiered-<level>` copies on another quota tier). Claude Code picks the
-/// effort per request, so a group becomes one row whose `efforts` are those
-/// levels; the adapter appends the level the request asks for. Autocomplete
-/// models (`tab_*`), the internal safety monitor (`*-sonar`), image
-/// generators (`imageGenerationModelIds`) and models the plan cannot serve
-/// (`-disabled`, `disabled: true`) are left out. Legacy ids the endpoint now
-/// serves as another model carry that model's name (`gemini-2.5-flash` says
-/// "Gemini 3.5 Flash Lite"): when a row's own id is that name, the legacy
-/// aliases go.
-fn antigravity_models(text: &str, host: &Host, now: &str) -> Result<Vec<ModelRef>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct List {
-        #[serde(default)]
-        models: std::collections::BTreeMap<String, Model>,
-        #[serde(default)]
-        grouped_models: std::collections::BTreeMap<String, Group>,
-        #[serde(default)]
-        image_generation_model_ids: Vec<String>,
-    }
-    #[derive(Deserialize, Clone, Default)]
-    #[serde(rename_all = "camelCase")]
-    struct Model {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        display_name: Option<String>,
-        #[serde(default)]
-        max_tokens: Option<u32>,
-        #[serde(default)]
-        max_output_tokens: Option<u32>,
-        #[serde(default)]
-        supports_images: bool,
-        #[serde(default)]
-        supports_thinking: Option<bool>,
-        #[serde(default)]
-        disabled: bool,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Group {
-        #[serde(default)]
-        display_name: Option<String>,
-        #[serde(default)]
-        supported_thinking_levels: Vec<Level>,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Level {
-        thinking_suffix: String,
-    }
-
-    let list: List = serde_json::from_str(text)?;
-    let row = |id: String, m: &Model, label: String, efforts: Vec<String>| ModelRef {
-        family: family_of(&id),
-        key: format!("{}/{}", host.id, id),
-        host_id: host.id.clone(),
-        upstream_id: id,
-        label,
-        context: m.max_tokens.unwrap_or(1_000_000),
-        max_output: m.max_output_tokens.unwrap_or(32_000),
-        tools: true,
-        vision: m.supports_images,
-        pdf: false,
-        reasoning: m.supports_thinking.unwrap_or(true),
-        structured_outputs: false,
-        cache: CacheSupport::Automatic,
-        free: true,
-        pricing: Pricing::default(),
-        capabilities_source: "antigravity".into(),
-        last_seen: now.to_string(),
-        latest: false,
-        efforts,
-        canonical_id: String::new(),
-    };
-
-    let mut rows = Vec::new();
-    let mut grouped = std::collections::BTreeSet::new();
-    for (base, group) in &list.grouped_models {
-        let levels: Vec<String> = group
-            .supported_thinking_levels
-            .iter()
-            .map(|l| l.thinking_suffix.clone())
-            .filter(|level| list.models.contains_key(&format!("{base}-{level}")))
-            .collect();
-        if levels.is_empty() {
-            continue;
-        }
-        for level in &group.supported_thinking_levels {
-            grouped.insert(format!("{base}-{}", level.thinking_suffix));
-            grouped.insert(format!("{base}-tiered-{}", level.thinking_suffix));
-        }
-        // Capabilities are the same at every level; take the first one's.
-        let first = &list.models[&format!("{base}-{}", levels[0])];
-        let label = group.display_name.clone().unwrap_or_else(|| base.clone());
-        rows.push(row(base.clone(), first, label, levels));
-    }
-    for (id, m) in &list.models {
-        if grouped.contains(id)
-            || m.disabled
-            || id.ends_with("-disabled")
-            || id.starts_with("tab_")
-            || id.ends_with("-sonar")
-        {
-            continue;
-        }
-        // `models/gemini-3-flash` -> `gemini-3-flash`.
-        let id = m
-            .name
-            .as_deref()
-            .map(|name| name.rsplit('/').next().unwrap_or(name).to_string())
-            .unwrap_or_else(|| id.clone());
-        if list.image_generation_model_ids.contains(&id) {
-            continue;
-        }
-        let label = m.display_name.clone().unwrap_or_else(|| readable(&id));
-        rows.push(row(id, m, label, Vec::new()));
-    }
-    let slug = |label: &str| label.to_ascii_lowercase().replace(' ', "-");
-    let named: std::collections::BTreeSet<String> = rows
-        .iter()
-        .filter(|m| m.upstream_id == slug(&m.label))
-        .map(|m| m.label.clone())
-        .collect();
-    rows.retain(|m| m.upstream_id == slug(&m.label) || !named.contains(&m.label));
-    Ok(rows)
-}
-
-/// `gemini-3.8-flash-tiered` -> `Gemini 3.8 Flash Tiered`, for a model the
-/// endpoint lists without a display name.
-fn readable(id: &str) -> String {
-    id.split(['-', '_'])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Antigravity publishes its catalog on the same cloudcode endpoint.
-/// The payload is Gemini-shaped (`models` with `name`/`displayName`), and the
-/// free plan only serves a subset, so keep whatever the account is offered.
-async fn sync_antigravity_models(
-    client: &reqwest::Client,
-    host: &Host,
-) -> Result<HostCatalog> {
-    let url = host.model_list_url()?;
-    let token = crate::providers::antigravity::credential(client).await?;
-    // The cloudcode endpoint is POST-only: a GET answers 404, which is what
-    // made this look like a wrong path rather than a wrong method.
-    let resp = client
-        .post(&url)
-        .bearer_auth(token.trim())
-        .header("content-type", "application/json")
-        .header("accept", "application/json")
-        .header("user-agent", "antigravity/cli/1.5.21 (aidev_client; os_type=linux)")
-        .body("{}")
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .with_context(|| format!("Antigravity model list request to {url}"))?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        bail!("Antigravity model list HTTP {status}: {}", response_snippet(&text));
-    }
-    let now = crate::store::now_rfc3339();
-    let models = antigravity_models(&text, host, &now).with_context(|| {
-        format!(
-            "parse Antigravity model list ({} bytes): {}",
-            text.len(),
-            response_snippet(&text)
-        )
-    })?;
-    Ok(HostCatalog {
-        fetched_at: now,
-        models,
-    })
 }

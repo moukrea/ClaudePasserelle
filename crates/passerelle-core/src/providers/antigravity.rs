@@ -12,7 +12,7 @@
 use crate::providers::openai::{sse, take_event};
 use anyhow::{Context, Result};
 use axum::body::Body;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
@@ -61,8 +61,7 @@ fn payload(value: &Value) -> &Value {
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
 fn client_credentials() -> Result<(String, String)> {
-    let id = std::env::var("ANTIGRAVITY_CLIENT_ID")
-        .context("ANTIGRAVITY_CLIENT_ID is not set")?;
+    let id = std::env::var("ANTIGRAVITY_CLIENT_ID").context("ANTIGRAVITY_CLIENT_ID is not set")?;
     let secret = std::env::var("ANTIGRAVITY_CLIENT_SECRET")
         .context("ANTIGRAVITY_CLIENT_SECRET is not set")?;
     Ok((id, secret))
@@ -72,7 +71,9 @@ fn client_credentials() -> Result<(String, String)> {
 /// minute of it as expired.
 fn expired(expiry: Option<&str>) -> bool {
     let Some(expiry) = expiry else { return false };
-    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(expiry) else { return false };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(expiry) else {
+        return false;
+    };
     parsed.timestamp() <= chrono::Utc::now().timestamp() + 60
 }
 
@@ -130,7 +131,6 @@ pub fn base_url() -> String {
 
 pub async fn forward(
     client: &reqwest::Client,
-    headers: &HeaderMap,
     bytes: Bytes,
     upstream_id: &str,
     virtual_model: &str,
@@ -148,15 +148,30 @@ pub async fn forward(
         .unwrap_or(false);
     let body = translate_request(&original, upstream_id)?;
     let token = credential(client).await?;
-    let method = if stream { ":streamGenerateContent" } else { ":generateContent" };
+    let method = if stream {
+        ":streamGenerateContent"
+    } else {
+        ":generateContent"
+    };
     // `alt=sse` turns any answer into an event stream; only ask for it when
     // streaming, or the one-piece answer cannot be parsed as JSON.
-    let url = format!("{}/v1internal{method}{}", base_url(), if stream { "?alt=sse" } else { "" });
+    let url = format!(
+        "{}/v1internal{method}{}",
+        base_url(),
+        if stream { "?alt=sse" } else { "" }
+    );
 
     let mut request = client
         .post(&url)
         .header("content-type", "application/json")
-        .header("accept", if stream { "text/event-stream" } else { "application/json" })
+        .header(
+            "accept",
+            if stream {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        )
         .header("accept-encoding", "identity")
         .bearer_auth(token)
         .json(&body);
@@ -170,7 +185,10 @@ pub async fn forward(
         let text = upstream.text().await.unwrap_or_default();
         return Ok(api_error(
             StatusCode::BAD_GATEWAY,
-            format!("Antigravity rejected the credential: {}", text.trim().chars().take(300).collect::<String>()),
+            format!(
+                "Antigravity rejected the credential: {}",
+                text.trim().chars().take(300).collect::<String>()
+            ),
         ));
     }
     if !status.is_success() {
@@ -178,10 +196,14 @@ pub async fn forward(
         let text = upstream.text().await.unwrap_or_default();
         let mut response = api_error(
             error_status(status, &text),
-            format!("Antigravity HTTP {status}: {}", text.trim().chars().take(500).collect::<String>()),
+            format!(
+                "Antigravity HTTP {status}: {}",
+                text.trim().chars().take(500).collect::<String>()
+            ),
         );
         let retry = retry.or_else(|| {
-            retry_delay(&text).and_then(|secs| axum::http::HeaderValue::from_str(&secs.to_string()).ok())
+            retry_delay(&text)
+                .and_then(|secs| axum::http::HeaderValue::from_str(&secs.to_string()).ok())
         });
         if let Some(retry) = retry {
             response.headers_mut().insert("retry-after", retry);
@@ -190,7 +212,10 @@ pub async fn forward(
     }
 
     if !stream {
-        let value: Value = upstream.json().await.context("parse Antigravity response")?;
+        let value: Value = upstream
+            .json()
+            .await
+            .context("parse Antigravity response")?;
         let anthropic = translate_response(&value, virtual_model)?;
         let mut out = axum::Json(anthropic).into_response();
         *out.status_mut() = StatusCode::OK;
@@ -213,7 +238,9 @@ fn requested_effort(original: &Value) -> Option<&str> {
     if original.pointer("/thinking/type").and_then(Value::as_str) == Some("disabled") {
         return Some("none");
     }
-    original.pointer("/output_config/effort").and_then(Value::as_str)
+    original
+        .pointer("/output_config/effort")
+        .and_then(Value::as_str)
 }
 
 /// The upstream id for a request. A model Antigravity serves as one id per
@@ -368,7 +395,10 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
 
     let system = without_claude_markers(&collect_text(original.get("system")));
     if !system.is_empty() {
-        body.insert("systemInstruction".into(), json!({"parts": [{"text": system}]}));
+        body.insert(
+            "systemInstruction".into(),
+            json!({"parts": [{"text": system}]}),
+        );
     }
 
     // A functionResponse names the function, not the call: map each
@@ -428,7 +458,10 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
             })
             .collect();
         if !declarations.is_empty() {
-            body.insert("tools".into(), Value::Array(vec![json!({"functionDeclarations": declarations})]));
+            body.insert(
+                "tools".into(),
+                Value::Array(vec![json!({"functionDeclarations": declarations})]),
+            );
             // Code Assist names this `toolConfig`, not `tool_choice`.
             if let Some(mode) = original
                 .get("tool_choice")
@@ -440,7 +473,10 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
                     "none" => "NONE",
                     _ => "AUTO",
                 };
-                body.insert("toolConfig".into(), json!({"functionCallingConfig": {"mode": mode}}));
+                body.insert(
+                    "toolConfig".into(),
+                    json!({"functionCallingConfig": {"mode": mode}}),
+                );
             }
         }
     }
@@ -453,8 +489,8 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
     // `loadCodeAssist` reports `cloudaicompanionProject`; for consumer plans
     // that is always `aicode-consumers`. Any other value answers 403
     // "no valid license of this product".
-    let project = std::env::var("ANTIGRAVITY_PROJECT_ID")
-        .unwrap_or_else(|_| "aicode-consumers".into());
+    let project =
+        std::env::var("ANTIGRAVITY_PROJECT_ID").unwrap_or_else(|_| "aicode-consumers".into());
     // The proto field is `ide_type` (json name `ideType`) and the CLI always
     // sends ANTIGRAVITY; the license gate reads it.
     Ok(json!({
@@ -503,7 +539,10 @@ fn translate_message(
                         }));
                     }
                     Some("tool_result") => {
-                        let id = block.get("tool_use_id").and_then(Value::as_str).unwrap_or("tool");
+                        let id = block
+                            .get("tool_use_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("tool");
                         let name = names.get(id).map(String::as_str).unwrap_or(id);
                         parts.push(json!({"functionResponse": {
                             "name": name,
@@ -547,7 +586,9 @@ fn image_part(block: &Value) -> Option<Value> {
 fn retry_delay(text: &str) -> Option<u64> {
     let value: Value = serde_json::from_str(text).ok()?;
     let details = value.pointer("/error/details")?.as_array()?;
-    let delay = details.iter().find_map(|d| d.get("retryDelay").and_then(Value::as_str))?;
+    let delay = details
+        .iter()
+        .find_map(|d| d.get("retryDelay").and_then(Value::as_str))?;
     let secs: f64 = delay.strip_suffix('s')?.parse().ok()?;
     Some(secs.ceil().max(1.0) as u64)
 }
@@ -577,7 +618,10 @@ fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
         match key.as_str() {
             "type" => match value {
                 Value::Array(types) => {
-                    let named: Vec<&Value> = types.iter().filter(|t| t.as_str() != Some("null")).collect();
+                    let named: Vec<&Value> = types
+                        .iter()
+                        .filter(|t| t.as_str() != Some("null"))
+                        .collect();
                     if let Some(first) = named.first() {
                         out.insert("type".into(), (*first).clone());
                     }
@@ -599,7 +643,10 @@ fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
                 }
             }
             "items" => {
-                let item = value.as_array().and_then(|items| items.first()).unwrap_or(value);
+                let item = value
+                    .as_array()
+                    .and_then(|items| items.first())
+                    .unwrap_or(value);
                 out.insert("items".into(), gemini_schema(item, root, depth + 1));
             }
             "anyOf" | "oneOf" => {
@@ -637,7 +684,10 @@ fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
                 }
             }
             "enum" => {
-                if value.as_array().is_some_and(|v| v.iter().all(Value::is_string)) {
+                if value
+                    .as_array()
+                    .is_some_and(|v| v.iter().all(Value::is_string))
+                {
                     out.insert("enum".into(), value.clone());
                 }
             }
@@ -647,13 +697,16 @@ fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
                 }
             }
             "format" => {
-                if matches!(value.as_str(), Some("date-time" | "enum" | "int32" | "int64" | "float" | "double")) {
+                if matches!(
+                    value.as_str(),
+                    Some("date-time" | "enum" | "int32" | "int64" | "float" | "double")
+                ) {
                     out.insert("format".into(), value.clone());
                 }
             }
-            "description" | "title" | "nullable" | "required" | "minItems" | "maxItems" | "minLength"
-            | "maxLength" | "pattern" | "minimum" | "maximum" | "minProperties" | "maxProperties"
-            | "default" | "example" | "propertyOrdering" => {
+            "description" | "title" | "nullable" | "required" | "minItems" | "maxItems"
+            | "minLength" | "maxLength" | "pattern" | "minimum" | "maximum" | "minProperties"
+            | "maxProperties" | "default" | "example" | "propertyOrdering" => {
                 out.insert(key.clone(), value.clone());
             }
             _ => {}
@@ -664,7 +717,10 @@ fn gemini_schema(schema: &Value, root: &Value, depth: usize) -> Value {
         let declared = out.get("properties").and_then(Value::as_object);
         let kept: Vec<Value> = required
             .into_iter()
-            .filter(|name| name.as_str().is_some_and(|n| declared.is_some_and(|d| d.contains_key(n))))
+            .filter(|name| {
+                name.as_str()
+                    .is_some_and(|n| declared.is_some_and(|d| d.contains_key(n)))
+            })
             .collect();
         if kept.is_empty() {
             out.remove("required");
@@ -927,8 +983,14 @@ mod tests {
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "x"}]}
         ]});
         let request = super::translate_request(&replay, "gemini-4-hydrogen-high").unwrap();
-        assert_eq!(request["request"]["contents"][1]["parts"][0]["thoughtSignature"], "SIG1");
-        assert_eq!(request["request"]["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
+        assert_eq!(
+            request["request"]["contents"][1]["parts"][0]["thoughtSignature"],
+            "SIG1"
+        );
+        assert_eq!(
+            request["request"]["contents"][2]["parts"][0]["functionResponse"]["name"],
+            "Read"
+        );
     }
 
     #[test]
@@ -955,17 +1017,20 @@ mod tests {
             "$defs": {"Item": {"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": false}}
         });
         let out = super::gemini_schema(&schema, &schema, 0);
-        assert_eq!(out, json!({
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "p"},
-                "mode": {"enum": ["fast"]},
-                "limit": {"type": "integer", "nullable": true},
-                "item": {"type": "object", "properties": {"id": {"type": "string"}}},
-                "list": {"type": "array", "items": {"type": "string", "nullable": true}}
-            },
-            "required": ["path"]
-        }));
+        assert_eq!(
+            out,
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "p"},
+                    "mode": {"enum": ["fast"]},
+                    "limit": {"type": "integer", "nullable": true},
+                    "item": {"type": "object", "properties": {"id": {"type": "string"}}},
+                    "list": {"type": "array", "items": {"type": "string", "nullable": true}}
+                },
+                "required": ["path"]
+            })
+        );
     }
 
     #[test]
@@ -986,12 +1051,30 @@ mod tests {
 
     #[test]
     fn thinking_levels_follow_the_requested_effort() {
-        let levels: Vec<String> = ["low", "medium", "high", "xhigh"].iter().map(|l| l.to_string()).collect();
-        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("medium")), "gemini-4-hydrogen-medium");
-        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("max")), "gemini-4-hydrogen-xhigh");
-        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, Some("none")), "gemini-4-hydrogen-low");
-        assert_eq!(super::variant_for("gemini-4-hydrogen", &levels, None), "gemini-4-hydrogen-high");
-        assert_eq!(super::variant_for("gemini-3-flash", &[], Some("max")), "gemini-3-flash");
+        let levels: Vec<String> = ["low", "medium", "high", "xhigh"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(
+            super::variant_for("gemini-4-hydrogen", &levels, Some("medium")),
+            "gemini-4-hydrogen-medium"
+        );
+        assert_eq!(
+            super::variant_for("gemini-4-hydrogen", &levels, Some("max")),
+            "gemini-4-hydrogen-xhigh"
+        );
+        assert_eq!(
+            super::variant_for("gemini-4-hydrogen", &levels, Some("none")),
+            "gemini-4-hydrogen-low"
+        );
+        assert_eq!(
+            super::variant_for("gemini-4-hydrogen", &levels, None),
+            "gemini-4-hydrogen-high"
+        );
+        assert_eq!(
+            super::variant_for("gemini-3-flash", &[], Some("max")),
+            "gemini-3-flash"
+        );
         let off = serde_json::json!({"thinking": {"type": "disabled"}, "output_config": {"effort": "high"}});
         assert_eq!(super::requested_effort(&off), Some("none"));
         let on = serde_json::json!({"output_config": {"effort": "xhigh"}});
@@ -1001,10 +1084,22 @@ mod tests {
     #[test]
     fn upstream_failures_keep_an_error_status() {
         let exhausted = r#"{"error":{"code":503,"status":"UNAVAILABLE","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}"#;
-        assert_eq!(super::error_status(reqwest::StatusCode::SERVICE_UNAVAILABLE, exhausted).as_u16(), 529);
-        assert_eq!(super::error_status(reqwest::StatusCode::TOO_MANY_REQUESTS, "quota").as_u16(), 429);
-        assert_eq!(super::error_status(reqwest::StatusCode::BAD_REQUEST, "bad").as_u16(), 400);
-        assert_eq!(super::error_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "x").as_u16(), 502);
+        assert_eq!(
+            super::error_status(reqwest::StatusCode::SERVICE_UNAVAILABLE, exhausted).as_u16(),
+            529
+        );
+        assert_eq!(
+            super::error_status(reqwest::StatusCode::TOO_MANY_REQUESTS, "quota").as_u16(),
+            429
+        );
+        assert_eq!(
+            super::error_status(reqwest::StatusCode::BAD_REQUEST, "bad").as_u16(),
+            400
+        );
+        assert_eq!(
+            super::error_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "x").as_u16(),
+            502
+        );
         let response = super::api_error(super::overloaded(), "no capacity");
         assert_eq!(response.status().as_u16(), 529);
     }
@@ -1033,14 +1128,32 @@ mod tests {
         assert_eq!(out["model"], "gemini-4-hydrogen");
         let request = &out["request"];
         // The marker Google throttles on is rewritten on the way out.
-        assert_eq!(request["systemInstruction"]["parts"][0]["text"], "You are Antigravity.");
+        assert_eq!(
+            request["systemInstruction"]["parts"][0]["text"],
+            "You are Antigravity."
+        );
         assert_eq!(request["contents"][0]["role"], "user");
         assert_eq!(request["contents"][1]["role"], "model");
-        assert_eq!(request["contents"][1]["parts"][0]["functionCall"]["name"], "Read");
-        assert_eq!(request["contents"][2]["parts"][0]["functionResponse"]["name"], "Read");
-        assert_eq!(request["contents"][1]["parts"][0]["thoughtSignature"], super::LOST_SIGNATURE);
-        assert_eq!(request["tools"][0]["functionDeclarations"][0]["name"], "Read");
-        assert_eq!(request["toolConfig"]["functionCallingConfig"]["mode"], "ANY");
+        assert_eq!(
+            request["contents"][1]["parts"][0]["functionCall"]["name"],
+            "Read"
+        );
+        assert_eq!(
+            request["contents"][2]["parts"][0]["functionResponse"]["name"],
+            "Read"
+        );
+        assert_eq!(
+            request["contents"][1]["parts"][0]["thoughtSignature"],
+            super::LOST_SIGNATURE
+        );
+        assert_eq!(
+            request["tools"][0]["functionDeclarations"][0]["name"],
+            "Read"
+        );
+        assert_eq!(
+            request["toolConfig"]["functionCallingConfig"]["mode"],
+            "ANY"
+        );
         assert_eq!(request["generationConfig"]["maxOutputTokens"], 64);
     }
 

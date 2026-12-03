@@ -40,6 +40,8 @@ async function engine(on: On, sessionModel: string, files: Record<string, string
   on('fs.read', (_, e) => {
     const path = (e as { path: string }).path
     if (path === '/home/u/.local/state/passerelle/models.json') return { value: JSON.stringify(catalog) }
+    if (path === '/home/u/.local/state/passerelle/names.json' && !(path in files))
+      return { value: JSON.stringify({ hosts: { 'mistral-1': 'Mistral', 'openrouter-1': 'OpenRouter' }, native: { opus: 'claude-opus-5-5' } }) }
     if (path in files) return { value: files[path] }
     if (path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"9.9.9"}' }
     throw new Error(`ENOENT: ${path}`)
@@ -321,7 +323,7 @@ test('/passerelle says what the mod does', async ($, on) => {
 })
 
 // ---------- tier rows ----------
-const ROW = 'passerelle/claude-tier-opus-auto'
+const ROW = 'passerelle/tier/opus-auto'
 const QUOTA = '/home/u/.local/state/passerelle/quota.json'
 const PINS = '/home/u/.local/state/passerelle/pins.json'
 const CONFIG = '/home/u/.config/passerelle/config.toml'
@@ -383,26 +385,38 @@ const served = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
 
 test('a tier row names the model that really served it', async ($, on) => {
   await engine(on, ROW, { [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: DEEPSEEK_KEY }]) })
-  expect(await served($)).toBe('Opus tier → DeepSeek V4.1 Flash · mistral')
+  expect(await served($)).toBe('Opus tier → DeepSeek V4.1 Flash · Mistral')
 })
 
 test('a tier row says Claude when Claude served it', async ($, on) => {
   await engine(on, ROW, { [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: 'anthropic' }]) })
-  expect(await served($)).toBe('Opus tier → Claude Opus')
+  expect(await served($)).toBe('Opus tier → Claude Opus 5.5')
 })
 
 test('before any answer, a tier row shows what it would pick', async ($, on) => {
   await engine(on, ROW, { [QUOTA]: JSON.stringify({ status: 'allowed' }) })
-  expect(await served($)).toBe('Opus tier → Claude Opus')
+  expect(await served($)).toBe('Opus tier → Claude Opus 5.5')
 })
 
 test('a plain alias shows its model and host, a native model nothing', async ($, on) => {
   const deepseek = await aliasFor(DEEPSEEK_KEY)
   await engine(on, deepseek)
-  expect(await served($)).toBe('DeepSeek V4.1 Flash · mistral')
+  expect(await served($)).toBe('DeepSeek V4.1 Flash · Mistral')
 })
 
 test('a native model shows no served-by line', async ($, on) => {
   await engine(on, 'claude-opus-5-5')
   expect(await served($)).toBe(undefined)
+})
+
+test('the ids from before 0.2 still work: hashed alias and claude-tier row', async ($, on) => {
+  const { deepseek } = await engine(on, 'passerelle/claude-tier-opus-auto', { [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: DEEPSEEK_KEY }]) })
+  expect(await served($)).toBe('Opus tier → DeepSeek V4.1 Flash · Mistral')
+  const { sections } = await $.prompt.compose(compose(deepseek))
+  expect(coached(sections.map((s) => s.id))).toBe(true)
+})
+
+test('a readable alias resolves to its model', async ($, on) => {
+  await engine(on, 'passerelle/mistral-1/deepseek-v4.1-flash')
+  expect(await served($)).toBe('DeepSeek V4.1 Flash · Mistral')
 })

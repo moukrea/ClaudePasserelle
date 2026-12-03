@@ -5,6 +5,7 @@
 const LANG_NAMES = { en: "English", fr: "Français" };
 const I18N = {
   en: {
+    host_off_done: "{host} turned off: gone from /model and the tier rows", host_on_done: "{host} turned on",
     usage_effort: "effort {e}", usage_fallback: "fallback from {from}",
     // tabs
     tab_overview: "Overview", tab_hosts: "Hosts", tab_models: "Models", tab_tiers: "Tiers", tab_usage: "Usage",
@@ -202,6 +203,7 @@ const I18N = {
     start_now: "Start now", retry: "Try again",
   },
   fr: {
+    host_off_done: "{host} désactivé : retiré de /model et des lignes tier", host_on_done: "{host} activé",
     usage_effort: "effort {e}", usage_fallback: "repli depuis {from}",
     // tabs
     tab_overview: "Aperçu", tab_hosts: "Hôtes", tab_models: "Modèles", tab_tiers: "Tiers", tab_usage: "Usage",

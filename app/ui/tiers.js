@@ -513,7 +513,7 @@ function tierRowsOverview() {
       first ? badge(first.native ? "Claude" : _tr("acc_" + first.access), first.native ? "acc" : first.access === "paid" ? "" : "go") : badge(_tr("ov_all_paused"), "caution"),
       el("span", { class: "tr-score", text: first && !first.native ? fmtScore(first.score) : "" }));
   }) : [el("div", { class: "prow tr-ov" }, el("span", { class: "muted", text: _tr("ov_rows_none") }))];
-  const rowName = (row) => { const m = /claude-tier-(\w+)-(auto|handpicked)$/.exec(row || ""); return m ? `${TIER_NAME[m[1]]} (${m[2]})` : row; };
+  const rowName = (row) => { const m = /(?:tier\/|claude-tier-)(\w+)-(auto|handpicked)$/.exec(row || ""); return m ? `${TIER_NAME[m[1]]} (${m[2]})` : row; };
   const pinModel = (key) => key === "native" || key === "anthropic" ? "Claude" : (typeof modelByKey === "function" && modelByKey(key)?.label) || key.split("/").slice(1).join("/");
   const pins = [...(OV.pins || [])].sort((a, b) => (b.last_used || 0) - (a.last_used || 0)).slice(0, 5)
     .map((p) => el("div", { class: "muted small ellipsis", text: _tr("ov_pin_line", { row: rowName(p.row), model: cleanLabel(pinModel(p.key)) }) + " · " + fmtAt(p.last_used) }));

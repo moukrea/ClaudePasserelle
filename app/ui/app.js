@@ -200,7 +200,11 @@ function fmtWhen(v) {
 function modelByKey(key) { return S.models.find((m) => m.key === key) || null; }
 function displayModel(id) {
   const alias = (S.preview?.aliases || []).find((a) => a.alias === id || a.key === id);
-  return alias?.label || modelByKey(id)?.label || String(id || "—").replace(/^passerelle\//, "");
+  if (alias?.label) return alias.label;
+  if (modelByKey(id)?.label) return modelByKey(id).label;
+  const row = /^passerelle\/(?:tier\/|claude-tier-)(\w+)-(auto|handpicked)$/.exec(id || "");
+  if (row) return `Passerelle: ${row[1][0].toUpperCase()}${row[1].slice(1)} tier (${row[2]})`;
+  return String(id || "—").replace(/^passerelle\//, "");
 }
 function hostById(id) { return S.hosts.find((h) => h.id === id) || null; }
 function hostLabel(id) { return hostById(id)?.label || id || "—"; }
@@ -888,7 +892,6 @@ function hostCard(h) {
     e.stopPropagation();
     menu(menuBtn, [
       { label: tr("edit"), icon: "gear", onClick: () => editHostModal(h) },
-      { label: h.enabled ? tr("disable") : tr("enable"), onClick: () => toggleHost(h) },
       { label: tr("sync"), icon: "refresh", onClick: () => syncHost(h.id) },
       "sep",
       { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(h) },
@@ -911,7 +914,9 @@ function hostCard(h) {
           statusBadge ? tipped(badge(statusBadge, integration.status === "verified" ? "go" : integration.status === "blocked" ? "warn" : ""), STATUS_TIP[integration.status] || "") : null,
         ),
       ),
-      el("div", { class: "c-top" }, menuBtn),
+      el("div", { class: "c-top" },
+        tipped(toggle({ checked: active, label: "", onChange: () => toggleHost(h) }), active ? tr("disable") : tr("enable")),
+        menuBtn),
     ),
     el("div", { class: "c-body" },
       hostMeter(tr("projected_models"), projected, h.models || 0, tr("not_synced")),
@@ -1034,7 +1039,14 @@ async function syncAllHosts() {
   });
 }
 async function toggleHost(h) {
-  await act(async () => { await call("hosts.update", { id: h.id, enabled: !h.enabled }); await refresh(); await loadModels(); });
+  // A host turned off leaves /model and the tier rows at once; turned on, it comes back.
+  await act(async () => {
+    await call("hosts.update", { id: h.id, enabled: !h.enabled });
+    await call("picker.apply");
+    if (typeof TS !== "undefined") { TS.cfg = null; TS.cands = {}; }
+    if (typeof OV !== "undefined") OV.at = 0;
+    await refresh(); await loadModels();
+  }, h.enabled ? tr("host_off_done", { host: h.label }) : tr("host_on_done", { host: h.label }));
 }
 async function removeHost(h) {
   const m = modal({

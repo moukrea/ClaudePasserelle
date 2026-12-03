@@ -33,8 +33,8 @@ export const aliasFor = async (key: string): Promise<string> => {
   return `passerelle/claude-${hex}`
 }
 
-/** Where Passerelle keeps models.json on each platform (paths.rs). */
-async function catalogPaths($: EngineInterface): Promise<string[]> {
+/** Passerelle's state folders on each platform, most specific first (paths.rs). */
+async function stateDirs($: EngineInterface): Promise<string[]> {
   const [state, xdg, home, local] = await Promise.all([
     $.env.get('PASSERELLE_STATE'),
     $.env.get('XDG_STATE_HOME'),
@@ -48,12 +48,46 @@ async function catalogPaths($: EngineInterface): Promise<string[]> {
     home && `${home}/Library/Application Support/Passerelle`,
     local && `${local}/Passerelle`,
   ]
-  return dirs.filter((d): d is string => !!d).map((d) => `${d}/models.json`)
+  return dirs.filter((d): d is string => !!d)
+}
+
+/** Passerelle's config folders on each platform (paths.rs). */
+async function configDirs($: EngineInterface): Promise<string[]> {
+  const [config, xdg, home, appdata] = await Promise.all([
+    $.env.get('PASSERELLE_CONFIG'),
+    $.env.get('XDG_CONFIG_HOME'),
+    $.env.get('HOME'),
+    $.env.get('APPDATA'),
+  ])
+  const dirs = [
+    config,
+    xdg && `${xdg}/passerelle`,
+    home && `${home}/.config/passerelle`,
+    home && `${home}/Library/Application Support/Passerelle`,
+    appdata && `${appdata}/Passerelle`,
+  ]
+  return dirs.filter((d): d is string => !!d)
+}
+
+async function catalogPaths($: EngineInterface): Promise<string[]> {
+  return (await stateDirs($)).map((d) => `${d}/models.json`)
+}
+
+async function readFirst($: EngineInterface, paths: string[]): Promise<string | null> {
+  for (const path of paths) {
+    try {
+      return await $.fs.read(path)
+    } catch {
+      continue
+    }
+  }
+  return null
 }
 
 const RETRY_MS = 60_000
 
 let byAlias = new Map<string, Model>()
+let byKey = new Map<string, Model>()
 let loadedAt = -Infinity
 let loading: Promise<void> | undefined
 
@@ -67,19 +101,23 @@ async function load($: EngineInterface): Promise<void> {
       }
       const catalog = JSON.parse(text) as Catalog
       const next = new Map<string, Model>()
+      const keys = new Map<string, Model>()
       for (const [hostId, host] of Object.entries(catalog.hosts ?? {})) {
         for (const m of host.models ?? []) {
           if (!m.key) continue
           const alias = await aliasFor(m.key)
-          next.set(alias, {
+          const model = {
             alias,
             label: m.label || m.upstream_id || alias,
             upstream: m.upstream_id ?? '',
             host: m.host_id ?? hostId,
-          })
+          }
+          next.set(alias, model)
+          keys.set(m.key, model)
         }
       }
       byAlias = next
+      byKey = keys
       return
     }
   }
@@ -99,4 +137,59 @@ export async function lookup($: EngineInterface, alias: string): Promise<Model> 
     }
     if (loading) await loading
     return byAlias.get(alias) ?? { alias, label: alias, upstream: '', host: '' }
+}
+
+// ---------- tier rows ----------
+// `passerelle/claude-tier-<tier>-<auto|handpicked>` is not one model: Passerelle
+// serves it with the tier's official Claude model while the Claude Code quota
+// lasts, then with the session's pinned fallback, then down the ranked list
+// (docs/TIERS-CONTRACT.md). The mod stays out whenever a Claude model answers.
+
+const TIER_ROW = /^passerelle\/claude-tier-(fable|opus|sonnet|haiku)-(auto|handpicked)$/
+
+export const tierOf = (model: string): string | null => TIER_ROW.exec(model)?.[1] ?? null
+
+type Quota = { status?: string; resets_at?: number | null }
+type Pin = { session?: string; row?: string; key?: string }
+
+/** `[tier_rows] claude_first` from config.toml; true when absent. */
+const claudeFirst = (toml: string | null): boolean => {
+  const section = toml?.split(/^\[tier_rows\]\s*$/m)[1]?.split(/^\[/m)[0] ?? ''
+  return !/^\s*claude_first\s*=\s*false\b/m.test(section)
+}
+
+/**
+ * The model serving a tier row for this session now, or null when it is the
+ * official Claude model (or a Claude model through another host).
+ */
+export async function tierModel($: EngineInterface, row: string): Promise<Model | null> {
+  const tier = tierOf(row)
+  if (!tier) return null
+  const [states, configs, now] = await Promise.all([stateDirs($), configDirs($), $.clock.now()])
+  const [quotaText, toml, pinsText] = await Promise.all([
+    readFirst($, states.map((d) => `${d}/quota.json`)),
+    readFirst($, configs.map((d) => `${d}/config.toml`)),
+    readFirst($, states.map((d) => `${d}/pins.json`)),
+  ])
+  let quota: Quota = {}
+  try {
+    quota = quotaText ? (JSON.parse(quotaText) as Quota) : {}
+  } catch {}
+  const rejected = quota.status === 'rejected' && (!quota.resets_at || quota.resets_at > now)
+  if (claudeFirst(toml) && !rejected) return null
+  const name = `${tier[0].toUpperCase()}${tier.slice(1)} tier`
+  let pins: Pin[] = []
+  try {
+    const parsed = pinsText ? JSON.parse(pinsText) : []
+    pins = Array.isArray(parsed) ? parsed : Object.values(parsed)
+  } catch {}
+  const session = await $.session.id()
+  const key = pins.find((p) => p.session === session && p.row === row)?.key
+  if (key && key !== 'native') {
+    if (!byKey.has(key)) await lookup($, row)
+    const m = byKey.get(key)
+    if (m && m.upstream && isAnthropic(m.upstream)) return null
+    if (m) return { ...m, alias: row, label: `${m.label} (Passerelle ${name})` }
+  }
+  return { alias: row, label: `Passerelle ${name}`, upstream: '', host: '' }
 }

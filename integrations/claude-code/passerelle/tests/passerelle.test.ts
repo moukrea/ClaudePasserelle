@@ -24,7 +24,7 @@ const DEEPSEEK_KEY = 'mistral-1/deepseek-v4.1-flash'
 const CLAUDE_KEY = 'openrouter-1/anthropic/claude-sonnet-5-5'
 
 /** The engine beneath the mod: prompts, the catalog file, the session's model. */
-async function engine(on: On, sessionModel: string) {
+async function engine(on: On, sessionModel: string, files: Record<string, string> = {}) {
   mock.env(on, { HOME: '/home/u' })
   mock.clock(on, { now: 1_000_000 })
   const catalog = {
@@ -40,10 +40,12 @@ async function engine(on: On, sessionModel: string) {
   on('fs.read', (_, e) => {
     const path = (e as { path: string }).path
     if (path === '/home/u/.local/state/passerelle/models.json') return { value: JSON.stringify(catalog) }
+    if (path in files) return { value: files[path] }
     if (path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"9.9.9"}' }
     throw new Error(`ENOENT: ${path}`)
   })
   on('session.model', () => ({ value: sessionModel }))
+  on('session.id', () => ({ value: 'sess-1' }))
   on('prompt.compose', (_, e) => ({ sections: e.model === 'claude-sonnet-4-5' ? FULL : LEAN }))
   return { deepseek: await aliasFor(DEEPSEEK_KEY), claude: await aliasFor(CLAUDE_KEY) }
 }
@@ -316,4 +318,48 @@ test('/passerelle says what the mod does', async ($, on) => {
   expect(text).toContain('Passerelle mod 9.9.9')
   expect(text).toContain('DeepSeek V4.1 Flash (deepseek-v4.1-flash via mistral-1). The mod is active.')
   expect(text).toContain('System prompt:')
+})
+
+// ---------- tier rows ----------
+const ROW = 'passerelle/claude-tier-opus-auto'
+const QUOTA = '/home/u/.local/state/passerelle/quota.json'
+const PINS = '/home/u/.local/state/passerelle/pins.json'
+const CONFIG = '/home/u/.config/passerelle/config.toml'
+const rejected = (resetsAt: number) => JSON.stringify({ status: 'rejected', resets_at: resetsAt })
+const coached = (ids: string[]) => ids.includes('intro') && ids.length > LEAN.length
+
+test('a tier row served by Claude while the quota lasts gets the engine prompt untouched', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: JSON.stringify({ status: 'allowed_warning' }) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(sections).toEqual(LEAN)
+})
+
+test('a tier row gets the help once the Claude quota is spent', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: rejected(2_000_000) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(coached(sections.map((s) => s.id))).toBe(true)
+})
+
+test('a spent quota whose reset has passed counts as Claude again', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: rejected(500_000) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(sections).toEqual(LEAN)
+})
+
+test('a tier row pinned to a Claude model through another host stays untouched', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: rejected(2_000_000), [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: CLAUDE_KEY }]) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(sections).toEqual(LEAN)
+})
+
+test('a tier row pinned to a third-party model gets the help', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: rejected(2_000_000), [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: DEEPSEEK_KEY }]) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(coached(sections.map((s) => s.id))).toBe(true)
+})
+
+test('with Claude first turned off, a tier row always gets the help', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: JSON.stringify({ status: 'allowed' }), [CONFIG]: '[picker]\nmode = "manual"\n\n[tier_rows]\nenabled = true\nclaude_first = false\n' })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(coached(sections.map((s) => s.id))).toBe(true)
 })

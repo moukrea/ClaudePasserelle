@@ -11,7 +11,7 @@
 // 3. A status entry and /passerelle say when the mod is acting.
 
 import type { EngineInterface, PromptComposeSection, Register } from 'claude-code'
-import { isAnthropic, isPasserelle, lookup, type Model } from './catalog'
+import { isAnthropic, isPasserelle, lookup, type Model, tierOf, tierModel } from './catalog'
 import {
   callKey,
   contextFor,
@@ -96,6 +96,7 @@ let composed: Composed | undefined
 /** The third-party model behind an id, or null when the mod stays out. */
 async function foreign($: EngineInterface, model: string): Promise<Model | null> {
   if (!isPasserelle(model)) return null
+  if (tierOf(model)) return tierModel($, model)
   const m = await lookup($, model)
   return m.upstream && isAnthropic(m.upstream) ? null : m
 }

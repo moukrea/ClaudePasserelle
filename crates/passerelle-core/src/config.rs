@@ -74,12 +74,14 @@ impl Settings {
                 let mut settings: Settings =
                     toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
                 settings.normalize();
-                let before = settings.picker.mode;
-                settings.adopt_tier_rows();
-                // The migration is a one-time rewrite: leaving the old picker
-                // on disk would bring every individual model back on the next
-                // start.
-                if settings.picker.mode != before {
+                // A config written before tier rows existed moves its picker
+                // over once, and the rewrite records `[tier_rows]` so it never
+                // happens again: a person who later picks `free_auto` keeps it.
+                let predates_rows = toml::from_str::<toml::Table>(&text)
+                    .map(|table| !table.contains_key("tier_rows"))
+                    .unwrap_or(false);
+                if predates_rows {
+                    settings.adopt_tier_rows();
                     settings.save(path)?;
                 }
                 Ok(settings)
@@ -99,9 +101,9 @@ impl Settings {
         crate::store::atomic_write(path, text.as_bytes(), 0o600)
     }
 
-    /// The tier rows replace the per-model projection, so a config still on
-    /// `free_auto` (every row of the old picker) moves to `manual` once the
-    /// tier rows are on. Explicit overrides survive: a model the person
+    /// The tier rows replace the per-model projection, so a config from before
+    /// them that is still on `free_auto` (every row of the old picker) moves to
+    /// `manual`, once, at load. Explicit overrides survive: a model the person
     /// forced in stays in `/model`.
     pub fn adopt_tier_rows(&mut self) {
         if !self.tier_rows.enabled {
@@ -715,6 +717,25 @@ mod tests {
         off.tier_rows.enabled = false;
         off.adopt_tier_rows();
         assert_eq!(off.picker.mode, ProjectionMode::FreeAuto);
+    }
+
+    #[test]
+    fn the_picker_moves_once_and_a_later_free_auto_choice_stays() {
+        let dir = std::env::temp_dir().join(format!("passerelle-adopt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        // Written before tier rows: the picker moves to manual, and the file
+        // now records [tier_rows].
+        std::fs::write(&path, "[picker]\nmode = \"free_auto\"\ninclude_free = true\n").unwrap();
+        let first = Settings::load(&path).unwrap();
+        assert_eq!(first.picker.mode, ProjectionMode::Manual);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("[tier_rows]"));
+        // The person then picks free_auto again: it survives a reload.
+        let mut chosen = first;
+        chosen.picker.mode = ProjectionMode::FreeAuto;
+        chosen.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().picker.mode, ProjectionMode::FreeAuto);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

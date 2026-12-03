@@ -1067,16 +1067,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "picker.apply" => {
             let build = {
-                let mut st = state.write().expect("state lock");
-                // Applying the projection is the moment the tier rows take
-                // over: persist the move so a restart does not compute rows
-                // the person never sees.
-                let before = st.config.picker.mode;
-                st.config.adopt_tier_rows();
-                if st.config.picker.mode != before {
-                    st.config.save(&st.paths.config_file())?;
-                    st.rebuild_aliases();
-                }
+                let st = state.read().expect("state lock");
                 st.build_picker()
             };
             let (path, base_url, auto_mode, bypass) = {

@@ -223,32 +223,16 @@ pub async fn run(state: SharedState) -> Result<Value> {
         )
     });
 
-    // Service, Linux only for now.
-    #[cfg(target_os = "linux")]
-    {
-        let out = std::process::Command::new("systemctl")
-            .args(["--user", "is-active", "passerelle.service"])
-            .output();
-        match out {
-            Ok(out) => {
-                let state = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if state == "active" {
-                    checks.push(Check::ok("service", "passerelle.service active"));
-                } else {
-                    checks.push(Check::warn(
-                        "service",
-                        format!("passerelle.service is {state:?}"),
-                        "run `passerelle service start` or `passerelle install`",
-                    ));
-                }
-            }
-            Err(e) => checks.push(Check::warn(
-                "service",
-                format!("cannot run systemctl: {e}"),
-                "start the daemon manually: `passerelle serve`",
-            )),
-        }
-    }
+    let service = crate::service::status(&paths);
+    checks.push(if service.running {
+        Check::ok("service", service.detail)
+    } else {
+        Check::warn(
+            "service",
+            service.detail,
+            "run `passerelle service start` or `passerelle install`",
+        )
+    });
 
     // Preset endpoints: a free provider is only useful if its /models answers.
     // One line per preset, so a glance says which are usable right now.

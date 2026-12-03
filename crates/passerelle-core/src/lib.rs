@@ -17,6 +17,7 @@ pub mod projection;
 pub mod providers;
 pub mod proxy;
 pub mod ranking;
+pub mod service;
 pub mod settings;
 pub mod state;
 pub mod store;

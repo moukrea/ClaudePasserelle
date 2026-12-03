@@ -53,7 +53,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProxyCmd,
     },
-    /// Control the systemd user service (Linux).
+    /// Control the background service (systemd on Linux, launchd on macOS,
+    /// the session start on Windows).
     Service {
         #[command(subcommand)]
         cmd: ServiceCmd,
@@ -306,18 +307,18 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::Service { cmd } => {
-            let action = match cmd {
-                ServiceCmd::Start => "start",
-                ServiceCmd::Stop => "stop",
-                ServiceCmd::Restart => "restart",
-                ServiceCmd::Status => "status",
-            };
-            let status = std::process::Command::new("systemctl")
-                .args(["--user", action, "passerelle.service"])
-                .status()
-                .context("run systemctl --user")?;
-            if !status.success() && action != "status" {
-                anyhow::bail!("systemctl {action} failed: {status}");
+            use passerelle_core::service;
+            match cmd {
+                ServiceCmd::Start => service::start(&paths)?,
+                ServiceCmd::Stop => service::stop(&paths)?,
+                ServiceCmd::Restart => service::restart(&paths)?,
+                ServiceCmd::Status => {
+                    let state = service::status(&paths);
+                    println!("{}", state.detail);
+                    if !state.running {
+                        std::process::exit(3);
+                    }
+                }
             }
             Ok(())
         }

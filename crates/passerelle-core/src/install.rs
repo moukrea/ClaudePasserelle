@@ -1,14 +1,20 @@
 //! Install the daemon as a user service and wire Claude Code to it.
+//!
+//! Where the programs go:
+//!   Linux    ~/.local/bin/passerelle, ~/.local/bin/passerelle-app, a desktop entry
+//!   macOS    ~/Applications/Passerelle.app (put there by dist/install.sh), the
+//!            command linked from ~/.local/bin/passerelle
+//!   Windows  %LOCALAPPDATA%\Programs\Passerelle, a Start menu shortcut
+//! The service itself is in `service.rs`.
 
 use crate::catalog::CatalogCache;
 use crate::config::Settings;
 use crate::hosts::Hosts;
 use crate::paths::Paths;
 use crate::settings::claude;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default)]
@@ -43,9 +49,12 @@ pub async fn install(paths: &Paths, config: &mut Settings, opts: &InstallOptions
     }
 
     if !opts.settings_only && !opts.no_service {
+        // Windows cannot replace a running program: stop the old service first.
+        #[cfg(windows)]
+        crate::service::stop(paths).ok();
         install_binary(&mut actions)?;
         install_app(&mut actions)?;
-        install_service(paths, &mut actions)?;
+        crate::service::install(paths, &mut actions)?;
         crate::proxy::wait_healthy(&base_url, Duration::from_secs(10))
             .await
             .context("service did not become healthy; Claude settings were not modified")?;
@@ -92,7 +101,7 @@ pub async fn install(paths: &Paths, config: &mut Settings, opts: &InstallOptions
 pub async fn uninstall(paths: &Paths, config: &Settings, opts: &InstallOptions) -> Result<Value> {
     let mut actions = Vec::new();
     if !opts.settings_only {
-        if let Err(e) = uninstall_service(&mut actions) {
+        if let Err(e) = crate::service::uninstall(paths, &mut actions) {
             actions.push(format!("service removal warning: {e:#}"));
         }
         uninstall_app(&mut actions);
@@ -119,51 +128,150 @@ fn replace_file(source: &Path, target: &Path) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
+    // A running program cannot be overwritten on Windows, but it can be
+    // renamed out of the way.
+    #[cfg(windows)]
+    if target.exists() {
+        let old = target.with_extension("old");
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(target, &old);
+    }
     std::fs::rename(&tmp, target)
         .with_context(|| format!("rename {} -> {}", tmp.display(), target.display()))?;
     Ok(())
 }
 
+/// `name` with the platform's program suffix.
+pub fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+pub(crate) fn home_dir() -> PathBuf {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(key)
+        .or_else(|| std::env::var_os("HOME"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Where `passerelle` and `passerelle-app` are installed (the command's folder
+/// on macOS, where the real programs stay in the app bundle).
+pub fn bin_dir() -> PathBuf {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home_dir().join("AppData").join("Local"))
+            .join("Programs")
+            .join("Passerelle")
+    } else {
+        home_dir().join(".local").join("bin")
+    }
+}
+
+/// The app bundle this program runs from (`…/Passerelle.app/Contents/MacOS/passerelle`).
+#[cfg(target_os = "macos")]
+fn bundle_dir() -> Option<PathBuf> {
+    let current = std::env::current_exe().ok()?;
+    let macos = current.parent()?;
+    let bundle = macos.parent()?.parent()?;
+    (bundle.extension().is_some_and(|e| e == "app") && macos.ends_with("Contents/MacOS"))
+        .then(|| bundle.to_path_buf())
+}
+
+/// The daemon the service runs: the installed copy, or on macOS the one inside
+/// the app bundle.
+pub fn daemon_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = bundle_dir() {
+        return bundle.join("Contents").join("MacOS").join("passerelle");
+    }
+    bin_dir().join(exe("passerelle"))
+}
+
+/// The app next to the daemon.
+pub fn app_path() -> PathBuf {
+    daemon_path().with_file_name(exe("passerelle-app"))
+}
+
+fn install_binary(actions: &mut Vec<String>) -> Result<()> {
+    let current = std::env::current_exe().context("resolve current binary")?;
+    let bin_dir = bin_dir();
+    let target = bin_dir.join(exe("passerelle"));
+    std::fs::create_dir_all(&bin_dir)?;
+    #[cfg(target_os = "macos")]
+    if bundle_dir().is_some() {
+        // The program stays in the bundle; the command is a link to it.
+        let _ = std::fs::remove_file(&target);
+        std::os::unix::fs::symlink(&current, &target)
+            .with_context(|| format!("link {}", target.display()))?;
+        actions.push(format!(
+            "linked {} -> {}",
+            target.display(),
+            current.display()
+        ));
+        return Ok(());
+    }
+    if current != target {
+        replace_file(&current, &target)?;
+        actions.push(format!("installed {}", target.display()));
+    } else {
+        actions.push(format!("binary already at {}", target.display()));
+    }
+    #[cfg(windows)]
+    add_to_user_path(&bin_dir, actions);
+    Ok(())
+}
+
 fn install_app(actions: &mut Vec<String>) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if bundle_dir().is_some() {
+        actions.push("app already in its bundle".into());
+        return Ok(());
+    }
     let current = std::env::current_exe().context("resolve current binary")?;
     let Some(parent) = current.parent() else {
         actions.push("GUI binary not found next to the daemon".into());
         return Ok(());
     };
-    let source = parent.join("passerelle-app");
-    if !source.exists() {
-        actions.push("GUI binary not found next to the daemon; install it separately".into());
-        return Ok(());
+    let source = parent.join(exe("passerelle-app"));
+    let target = bin_dir().join(exe("passerelle-app"));
+    if source != target {
+        if !source.exists() {
+            actions.push("GUI binary not found next to the daemon; install it separately".into());
+            return Ok(());
+        }
+        std::fs::create_dir_all(bin_dir())?;
+        replace_file(&source, &target)?;
+        actions.push(format!("installed {}", target.display()));
     }
-    let bin_dir = home_dir().join(".local").join("bin");
-    let target = bin_dir.join("passerelle-app");
-    std::fs::create_dir_all(&bin_dir)?;
-    replace_file(&source, &target)?;
-    actions.push(format!("installed {}", target.display()));
+    launcher(&target, actions)
+}
 
+/// The desktop entry and its icon.
+#[cfg(target_os = "linux")]
+fn launcher(app: &Path, actions: &mut Vec<String>) -> Result<()> {
     // The brand icon (tools/make-icons.py), named in the desktop entry.
     let icons = home_dir()
         .join(".local")
         .join("share")
         .join("icons")
         .join("hicolor");
-    for (dir, bytes) in [
+    for (dir, name, bytes) in [
         (
             "256x256/apps",
+            "passerelle.png",
             &include_bytes!("../../../assets/icon-256.png")[..],
         ),
         (
             "scalable/apps",
+            "passerelle.svg",
             &include_bytes!("../../../assets/icon.svg")[..],
         ),
     ] {
         let folder = icons.join(dir);
         std::fs::create_dir_all(&folder)?;
-        let name = if dir.starts_with("scalable") {
-            "passerelle.svg"
-        } else {
-            "passerelle.png"
-        };
         crate::store::atomic_write(&folder.join(name), bytes, 0o644)?;
     }
 
@@ -172,156 +280,103 @@ fn install_app(actions: &mut Vec<String>) -> Result<()> {
     let desktop = desktop_dir.join("passerelle.desktop");
     let _ = std::fs::remove_file(desktop_dir.join("claude-passerelle.desktop"));
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Passerelle\nComment=Use any model in Claude Code\nExec={}/.local/bin/passerelle-app\nIcon=passerelle\nTerminal=false\nCategories=Development;Utility;\n",
-        home_dir().display()
+        "[Desktop Entry]\nType=Application\nName=Passerelle\nComment=Use any model in Claude Code\nExec={}\nIcon=passerelle\nTerminal=false\nCategories=Development;Utility;\nStartupWMClass=passerelle\n",
+        app.display()
     );
     crate::store::atomic_write(&desktop, content.as_bytes(), 0o644)?;
     actions.push(format!("wrote {}", desktop.display()));
     Ok(())
 }
 
-fn uninstall_app(actions: &mut Vec<String>) {
-    let bin = home_dir().join(".local").join("bin").join("passerelle-app");
-    let applications = home_dir().join(".local").join("share").join("applications");
-    let desktop = applications.join("passerelle.desktop");
-    let legacy_desktop = applications.join("claude-passerelle.desktop");
-    let _ = std::fs::remove_file(&bin);
-    let _ = std::fs::remove_file(&desktop);
-    let _ = std::fs::remove_file(&legacy_desktop);
-    let icons = home_dir()
-        .join(".local")
-        .join("share")
-        .join("icons")
-        .join("hicolor");
-    let _ = std::fs::remove_file(icons.join("256x256/apps/passerelle.png"));
-    let _ = std::fs::remove_file(icons.join("scalable/apps/passerelle.svg"));
-    actions.push("removed GUI binary, icon and desktop entry".into());
-}
-
-fn install_binary(actions: &mut Vec<String>) -> Result<()> {
-    let current = std::env::current_exe().context("resolve current binary")?;
-    let bin_dir = home_dir().join(".local").join("bin");
-    let target = bin_dir.join("passerelle");
-    std::fs::create_dir_all(&bin_dir)?;
-    if current != target {
-        replace_file(&current, &target)?;
-        actions.push(format!("installed {}", target.display()));
-    } else {
-        actions.push(format!("binary already at {}", target.display()));
-    }
-    Ok(())
-}
-
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join(".config"))
-}
-
-fn service_unit_path() -> PathBuf {
-    config_home()
-        .join("systemd")
-        .join("user")
-        .join("passerelle.service")
-}
-
-#[cfg(target_os = "linux")]
-fn install_service(_paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
-    let unit = service_unit_path();
-    let content = r#"[Unit]
-Description=Passerelle proxy for Claude Code
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=%h/.local/bin/passerelle serve
-Restart=on-failure
-RestartSec=2
-Environment=RUST_LOG=info
-
-[Install]
-WantedBy=default.target
-"#;
-    crate::store::atomic_write(&unit, content.as_bytes(), 0o600)?;
-    actions.push(format!("wrote {}", unit.display()));
-    run("systemctl", &["--user", "daemon-reload"])?;
-    run("systemctl", &["--user", "enable", "passerelle.service"])?;
-    run("systemctl", &["--user", "restart", "passerelle.service"])?;
-    actions.push("systemd user service enabled and restarted".into());
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn install_service(_paths: &Paths, _actions: &mut Vec<String>) -> Result<()> {
-    bail!("service install is only implemented on Linux in this slice")
-}
-
-#[cfg(target_os = "linux")]
-fn uninstall_service(actions: &mut Vec<String>) -> Result<()> {
-    let _ = run(
-        "systemctl",
-        &["--user", "disable", "--now", "passerelle.service"],
+/// A Start menu shortcut.
+#[cfg(windows)]
+fn launcher(app: &Path, actions: &mut Vec<String>) -> Result<()> {
+    let lnk = start_menu_shortcut();
+    let quote = |p: &Path| p.display().to_string().replace('\'', "''");
+    let script = format!(
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); $s.TargetPath = '{app}'; $s.WorkingDirectory = '{dir}'; $s.IconLocation = '{app},0'; $s.Description = 'Use any model in Claude Code'; $s.Save()",
+        lnk = quote(&lnk),
+        app = quote(app),
+        dir = quote(app.parent().unwrap_or(app)),
     );
-    let unit = service_unit_path();
-    let _ = std::fs::remove_file(&unit);
-    let _ = run("systemctl", &["--user", "daemon-reload"]);
-    actions.push("systemd user service stopped and removed".into());
+    crate::service::run(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+    )?;
+    actions.push(format!("wrote {}", lnk.display()));
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn uninstall_service(_actions: &mut Vec<String>) -> Result<()> {
+#[cfg(not(any(target_os = "linux", windows)))]
+fn launcher(_app: &Path, _actions: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn run(program: &str, args: &[&str]) -> Result<()> {
-    let out = Command::new(program)
-        .args(args)
+#[cfg(windows)]
+fn start_menu_shortcut() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Passerelle.lnk")
+}
+
+/// Put the install folder on the user's PATH, for the `passerelle` command.
+#[cfg(windows)]
+fn add_to_user_path(dir: &Path, actions: &mut Vec<String>) {
+    let dir = dir.display().to_string().replace('\'', "''");
+    let script = format!(
+        "$d = '{dir}'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not (($p -split ';') -contains $d)) {{ [Environment]::SetEnvironmentVariable('Path', ((@($p, $d) | Where-Object {{ $_ }}) -join ';'), 'User'); 'added' }}"
+    );
+    if let Ok(out) = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
-        .with_context(|| format!("run {program} {}", args.join(" ")))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!(
-            "{} {} failed: {}{}",
-            program,
-            args.join(" "),
-            out.status,
-            if stderr.trim().is_empty() {
-                String::new()
-            } else {
-                format!(": {}", stderr.trim())
-            }
-        );
+    {
+        if String::from_utf8_lossy(&out.stdout).contains("added") {
+            actions.push(format!("added {dir} to your PATH"));
+        }
     }
-    Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn run(_program: &str, _args: &[&str]) -> Result<()> {
-    Ok(())
+fn uninstall_app(actions: &mut Vec<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::fs::remove_file(bin_dir().join("passerelle-app"));
+        let applications = home_dir().join(".local").join("share").join("applications");
+        let _ = std::fs::remove_file(applications.join("passerelle.desktop"));
+        let _ = std::fs::remove_file(applications.join("claude-passerelle.desktop"));
+        let icons = home_dir()
+            .join(".local")
+            .join("share")
+            .join("icons")
+            .join("hicolor");
+        let _ = std::fs::remove_file(icons.join("256x256/apps/passerelle.png"));
+        let _ = std::fs::remove_file(icons.join("scalable/apps/passerelle.svg"));
+        actions.push("removed GUI binary, icon and desktop entry".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // The command link; the app bundle is the person's to move to the bin.
+        let link = bin_dir().join("passerelle");
+        if link.is_symlink() {
+            let _ = std::fs::remove_file(&link);
+            actions.push(format!("removed {}", link.display()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        // The running programs cannot delete themselves: the folder stays.
+        let _ = std::fs::remove_file(start_menu_shortcut());
+        actions.push("removed the Start menu shortcut".into());
+    }
 }
 
 /// True when the current process is the installed daemon (not a dev build).
 pub fn installed_binary() -> Option<PathBuf> {
     let current = std::env::current_exe().ok()?;
-    let target = home_dir().join(".local").join("bin").join("passerelle");
+    let target = daemon_path();
     (current == target).then_some(target)
-}
-
-pub fn service_unit() -> PathBuf {
-    service_unit_path()
-}
-
-pub fn is_service_file(path: &Path) -> bool {
-    path == service_unit_path()
 }

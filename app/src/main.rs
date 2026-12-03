@@ -46,6 +46,15 @@ fn open_url(url: String) -> Result<(), String> {
 #[tauri::command]
 fn start_daemon() -> Result<(), String> {
     let paths = Paths::from_env();
+    // Windows: the daemon is this app without a window, so no console opens.
+    #[cfg(windows)]
+    return passerelle_core::service::start(&paths).map_err(|e| format!("{e:#}"));
+    #[cfg(not(windows))]
+    start_daemon_unix(paths)
+}
+
+#[cfg(not(windows))]
+fn start_daemon_unix(paths: Paths) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&paths.state);
     let log = paths.update_log();
     let log_file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
@@ -67,7 +76,43 @@ fn start_daemon() -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// `passerelle-app --service`: the daemon itself, with no window. Windows
+/// starts it this way at sign-in, since `passerelle.exe` is a console program.
+fn serve() -> ! {
+    let paths = Paths::from_env();
+    // No console to write to: the log goes to service.log in the state folder.
+    let _ = std::fs::create_dir_all(&paths.state);
+    if let Ok(log) = std::fs::File::create(paths.state.join("service.log")) {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+            .with_target(false)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(log))
+            .init();
+    }
+    let code = match tokio::runtime::Runtime::new() {
+        Ok(rt) => match rt.block_on(async {
+            let config = passerelle_core::config::Settings::load(&paths.config_file())?;
+            passerelle_core::daemon::run(paths, config).await
+        }) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("passerelle: {e:#}");
+                1
+            }
+        },
+        Err(e) => {
+            eprintln!("passerelle: {e}");
+            1
+        }
+    };
+    std::process::exit(code)
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--service") {
+        serve();
+    }
     #[cfg(target_os = "linux")]
     {
         gtk::glib::set_prgname(Some("passerelle"));

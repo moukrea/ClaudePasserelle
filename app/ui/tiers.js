@@ -12,7 +12,7 @@
     tr_effort: "Effort", tr_effort_help: "The order changes with the effort Claude Code asks for.",
     e_max: "Max", e_xhigh: "X-high", e_high: "High", e_medium: "Medium", e_low: "Low", e_minimal: "Minimal", e_none: "None",
     tr_row_label: "{tier} tier", tr_in_model: "Shown in /model", tr_not_in_model: "Not in /model",
-    tr_band: "Score {low} to {high}", tr_band_top: "Score {low} and up", tr_band_ref: "reference {model} · {score}",
+    tr_band: "Score {low} to {high}", tr_band_top: "Score {low} and up", tr_band_bottom: "Score below {high}", tr_band_ref: "reference {model} · {score}",
     tr_policy: "Order", pol_free_first: "Free and plan first", pol_best_score: "Best score", pol_value: "Value for money",
     pol_free_first_h: "Free, then included in a plan you have, then paid per token; best score first in each group.",
     pol_best_score_h: "Highest score at this effort, whatever it costs.",
@@ -60,7 +60,7 @@
     tr_effort: "Effort", tr_effort_help: "L'ordre change avec l'effort demandé par Claude Code.",
     e_max: "Max", e_xhigh: "Très haut", e_high: "Haut", e_medium: "Moyen", e_low: "Bas", e_minimal: "Minimal", e_none: "Aucun",
     tr_row_label: "Tier {tier}", tr_in_model: "Visible dans /model", tr_not_in_model: "Absent de /model",
-    tr_band: "Score de {low} à {high}", tr_band_top: "Score de {low} et plus", tr_band_ref: "référence {model} · {score}",
+    tr_band: "Score de {low} à {high}", tr_band_top: "Score de {low} et plus", tr_band_bottom: "Score sous {high}", tr_band_ref: "référence {model} · {score}",
     tr_policy: "Ordre", pol_free_first: "Gratuit et forfait d'abord", pol_best_score: "Meilleur score", pol_value: "Rapport qualité/prix",
     pol_free_first_h: "Gratuit, puis inclus dans un forfait que tu as, puis payé au token ; le meilleur score d'abord dans chaque groupe.",
     pol_best_score_h: "Le meilleur score à cet effort, quel qu'en soit le prix.",
@@ -171,10 +171,17 @@ async function loadTierRows() {
   TS.loading = false;
 }
 
+/** Saves the tier settings, then rewrites /model so rows appear or go at once. */
+async function setTierConfig(config) {
+  const saved = await call("tiers.config.set", { config });
+  await call("picker.apply");
+  return saved;
+}
+
 async function saveTierConfig(patch) {
   const config = { ...TS.cfg, ...patch };
   await act(async () => {
-    TS.cfg = await call("tiers.config.set", { config });
+    TS.cfg = await setTierConfig(config);
     await loadTierRows();
     renderPage();
   }, _tr("tr_saved"));
@@ -278,7 +285,7 @@ function tierRowCard(t) {
   const auto = TS.mode === "auto";
   const shown = cfg.enabled && (auto ? cfg.auto[t] : (cfg.handpicked[t] || []).length > 0);
   const b = data.band;
-  const bandText = b ? (b.high == null ? _tr("tr_band_top", { low: fmtScore(b.low) }) : _tr("tr_band", { low: fmtScore(b.low), high: fmtScore(b.high) })) : "";
+  const bandText = b ? (b.high == null ? _tr("tr_band_top", { low: fmtScore(b.low) }) : b.low == null ? _tr("tr_band_bottom", { high: fmtScore(b.high) }) : _tr("tr_band", { low: fmtScore(b.low), high: fmtScore(b.high) })) : "";
   const list = data.candidates || [];
   const rowToggle = auto ? toggle({ checked: !!cfg.auto[t], onChange: (v) => saveTierConfig({ auto: { ...cfg.auto, [t]: v } }) }) : null;
   const head = el("div", { class: "c-head" },
@@ -506,7 +513,10 @@ function tierRowsOverview() {
       first ? badge(first.native ? "Claude" : _tr("acc_" + first.access), first.native ? "acc" : first.access === "paid" ? "" : "go") : badge(_tr("ov_all_paused"), "caution"),
       el("span", { class: "tr-score", text: first && !first.native ? fmtScore(first.score) : "" }));
   }) : [el("div", { class: "prow tr-ov" }, el("span", { class: "muted", text: _tr("ov_rows_none") }))];
-  const pins = (OV.pins || []).map((p) => el("div", { class: "muted small", text: _tr("ov_pin_line", { row: p.row.replace("passerelle/", ""), model: p.key === "native" ? "Claude" : p.key }) }));
+  const rowName = (row) => { const m = /claude-tier-(\w+)-(auto|handpicked)$/.exec(row || ""); return m ? `${TIER_NAME[m[1]]} (${m[2]})` : row; };
+  const pinModel = (key) => key === "native" || key === "anthropic" ? "Claude" : (typeof modelByKey === "function" && modelByKey(key)?.label) || key.split("/").slice(1).join("/");
+  const pins = [...(OV.pins || [])].sort((a, b) => (b.last_used || 0) - (a.last_used || 0)).slice(0, 5)
+    .map((p) => el("div", { class: "muted small ellipsis", text: _tr("ov_pin_line", { row: rowName(p.row), model: cleanLabel(pinModel(p.key)) }) + " · " + fmtAt(p.last_used) }));
   return [
     el("div", { class: "sec-row" },
       el("h2", { class: "sec", text: _tr("ov_rows_title") }),
@@ -551,7 +561,7 @@ function handpickMenuItems(key) {
       onClick: () => act(async () => {
         const list = RANK.cfg.handpicked[t] || [];
         const handpicked = { ...RANK.cfg.handpicked, [t]: inside ? list.filter((k) => k !== key) : [...list, key] };
-        RANK.cfg = await call("tiers.config.set", { config: { ...RANK.cfg, handpicked } });
+        RANK.cfg = await setTierConfig({ ...RANK.cfg, handpicked });
         TS.cfg = RANK.cfg; OV.at = 0;
       }, _tr("tr_saved")),
     };
@@ -574,7 +584,7 @@ function rankingPane(repaint) {
   if (SP.error) return [el("div", { class: "hint" }, icon("alert"), el("span", { text: SP.error }))];
   if (!SP.cfg) return [el("div", { class: "calm" }, el("span", { class: "ic" }, icon("route")), el("span", { text: "…" }))];
   const save = (patch) => act(async () => {
-    SP.cfg = await call("tiers.config.set", { config: { ...SP.cfg, ...patch } });
+    SP.cfg = await setTierConfig({ ...SP.cfg, ...patch });
     TS.cfg = SP.cfg; RANK.cfg = SP.cfg; TS.cands = {}; OV.at = 0; RANK.at = 0;
     repaint(); if (page === "tiers" || page === "overview") { if (page === "tiers") await loadTierRows(); renderPage(); }
   }, _tr("tr_saved"));

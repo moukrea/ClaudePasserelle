@@ -1,218 +1,141 @@
-# Passerelle
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.png">
+    <img src="assets/header-light.png" alt="Passerelle" height="72">
+  </picture>
+</p>
 
-Use any model in Claude Code, without giving up native Claude.
+<p align="center">
+  <b>Passerelle is an independent, free and open-source tool. It is not made by Anthropic,<br>
+  not affiliated with Anthropic, and not endorsed or sponsored by Anthropic.</b><br>
+  <sub>Claude and Claude Code are trademarks of Anthropic.</sub>
+</p>
 
-Passerelle is a local Rust daemon + Tauri app that sits between Claude Code and its providers.
-Anthropic traffic keeps Claude Code's own claude.ai OAuth login and is forwarded byte-for-byte; projected
-foreign models (OpenRouter free, Mistral, OpenAI, Ollama, custom) are routed through the same
-`ANTHROPIC_BASE_URL` endpoint.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
+    <img src="assets/screenshot-light.png" alt="Passerelle: tier rows that use Claude first, then a ranked list of other models" width="860">
+  </picture>
+</p>
 
-> Independent tool, not affiliated with Anthropic. Anthropic does not officially support routing Claude
-> Code to non-Claude models; this is an experimental, local-first tool.
+Passerelle lets Claude Code use models from other providers **without** giving up native Claude:
+Claude models keep your claude.ai sign-in, the others show up next to them in `/model`.
 
-## Status
+- **Claude stays native**: Claude Code keeps its own claude.ai sign-in, and its requests to Claude
+  are forwarded to Anthropic byte for byte, prompt cache included.
+- **Other providers in `/model`**: OpenRouter, OpenCode Zen, Mistral, OpenAI (API key, or ChatGPT
+  sign-in, experimental), Ollama, GitHub Copilot, Grok Build, Antigravity, CodeBuddy Code, any
+  OpenAI-compatible endpoint, and more built-in providers from the command line. A model is named
+  `passerelle/<provider>/<model id>`, for example `passerelle/openrouter/openai/gpt-6-astra`.
+- **Tier rows**: `Passerelle: Opus tier (auto)` and its Fable, Sonnet and Haiku siblings use Claude
+  while your quota lasts, then the best model you can reach, at the effort of each request.
+- **Free and plan first**: by default a row tries free models, then the ones included in a plan you
+  have, then paid ones. A model whose free quota is spent or that is rate-limited is paused until
+  it can answer again.
+- **Internal requests follow your choice**: when the main model is not Claude, subagents,
+  compaction and titles use that model too; you can pick another one for each tier.
+- **Safety stays on Claude**: Claude Code's auto-mode classifier keeps using native Claude.
+- **Usage at a glance**: every request, Claude or not, with tokens, cache and cost. Prompts are
+  never recorded.
+- **Two languages**: English and French.
 
-This repository currently implements the first slices of the plan:
+Your API keys and sign-ins stay on your computer, in a private file. The proxy only listens on
+`127.0.0.1`, and Passerelle reads your Claude quota from the answers Claude Code already gets: it
+never calls Anthropic on its own.
 
-- native Anthropic passthrough (OAuth, SSE, cache markers, headers) and health endpoint;
-- OpenRouter host with API-key auth;
-- dynamic OpenRouter `/models` sync and free-model detection;
-- Mistral/OpenAI-compatible catalogs: provider metadata (`name`, `aliases`, `capabilities`,
-  `max_context_length`) is used instead of guessing, readable labels, model families, and a
-  `/model` projection that keeps only the newest checkpoint of each family (dozens of Mistral ids
-  collapse to 12 rows); `passerelle models --all` lists every checkpoint;
-- per-model effort negotiation: OpenRouter's `supported_efforts` is carried into the catalog and
-  the adapter picks a level the provider accepts (`max`/`xhigh` reach the upstream; Mistral has no
-  `medium`, OpenAI stops at `high`), so `/effort` never turns into a 400; mid-conversation effort
-  updates from Claude Code are folded into the request-level effort for foreign providers, which
-  do not all support `configuration_update`;
-- Claude Code `/model` projection (stable `passerelle/claude-*` aliases, `behavesAs`, `modelSettings`, per-host policy: all / free only / selection);
-- stable aliases keep routing after a projection change (provider policy, `latest_only`, catalog
-  refresh) as long as the model is still in the catalog, so a session pinned to an old `/model`
-  row does not fail with "model may not exist";
-- image input on text-only models: Claude Code replays earlier screenshots on every turn, so
-  Passerelle replaces image blocks with a visible note when the routed model has no vision
-  capability (vision models receive the image unchanged); upstream 404s are reported as gateway
-  errors instead of being translated by Claude Code into "the selected model may not exist";
-- Haiku/Sonnet/Opus/Fable tier routing, including forced full model IDs and virtual response model names;
-- context guard for mapped models;
-- per-main-model internal profiles: an explicit `/model` choice is never remapped; when the main model is a non-Anthropic model served by Passerelle, internal Haiku/Sonnet/Opus/Fable/Mythos requests follow that same model by default, and the GUI lets you override each tier; Anthropic main models keep the native fallback;
-- safety toggle keeping the auto-mode classifier and permission checks on native Anthropic;
-- OpenAI-compatible translation adapter (Chat Completions: OpenAI API key, Mistral, Ollama, custom);
-- experimental OpenAI ChatGPT OAuth (Codex PKCE) with the Codex Responses adapter;
-- model compatibility probes (small tool call) from the Models page;
-- usage journal (native + foreign, metadata only) and Usage dashboard;
-- Tauri 2 shell with a static UI (hosts, models, tiers, `/model`, usage, settings, doctor);
-- CLI daemon/control socket, source installer and first `install`/`doctor` path;
-- free CLI tiers as hosts: OpenCode Zen (`open_code`, public catalog, per-IP daily free quota),
-  Grok Build (`grok`, device login or `auth grok-import` to adopt `~/.grok/auth.json`),
-  GitHub Copilot and CodeBuddy Code (`copilot`, `codebuddy`) behind the same host shape;
-- per-host credential header (`auth_header`), so a provider that wants a raw key in `X-Api-Key`
-  (CodeBuddy) works alongside bearer hosts;
-- generic OAuth device-code flow (`oauth/device.rs`) shared by Copilot and Grok, with per-host
-  refresh in the proxy.
+## Install
 
-### Free-tier status (what is verified, what is not)
+You need [Claude Code](https://docs.anthropic.com/claude-code) installed.
 
-Verified end to end against the live providers:
-
-- **OpenCode Zen** — catalog syncs without credentials; the free models are usable until the
-  per-IP daily quota is reached (`429 FreeUsageLimitError`, `retry-after` ~15 h). The quota is
-  shared with the OpenCode CLI on the same machine.
-- **Grok Build** — device login and `auth grok-import` both work; the Responses adapter is
-  verified with a real tool call (`200`). The official CLI sends
-  `x-grok-client-version`, `x-grok-client-identifier`, `x-grok-client-mode` and
-  `x-grok-model-override`; all four are required by the subscription proxy.
-- **GitHub Copilot** — the catalog syncs (36-46 models) with a raw GitHub token and
-  `copilot-integration-id: copilot-developer-cli`, but **no chat completion has been
-  verified**: the account used for testing returns `model_not_supported` on every model. The
-  device-code login (`auth copilot`) is implemented and starts correctly, but the token exchange
-  has **not** been completed against a live account, so the free "0x" models are untested.
-
-Not yet verified:
-
-- **CodeBuddy Code** — the `state` handshake is verified against the live endpoint
-  (`POST /v2/plugin/auth/state?platform=CLI`, payload wrapped in `data`). The token polling step
-  (`CODEBUDDY_TOKEN_URL`) is **untested**: no account was available to finish a login. The
-  endpoints are community-documented, not published by Tencent, and are overridable by
-  environment variable.
-- **Antigravity** — verified end to end (HTTP 200 with a real tool call). The
-  endpoint is POST-only and wraps the public generateContent shape in the Code
-  Assist envelope `{"model": <bare id>, "project": "aicode-consumers",
-  "request": {…}}`, with `toolConfig` instead of `tool_choice`; `models/…` is a
-  404 and any project other than `aicode-consumers` is a 403 "no valid
-  license". The license gate also reads the `user-agent`, so the CLI's is sent
-  verbatim. The OAuth token comes from the CLI's keyring bundle
-  (`ANTIGRAVITY_TOKEN_FILE`) and is refreshed with the CLI's public OAuth
-  client when it expires; that client is configured through
-  `ANTIGRAVITY_CLIENT_ID` / `ANTIGRAVITY_CLIENT_SECRET` and is never committed.
-  Capacity is best-effort: a 503 "No capacity" is transient and a retry
-  succeeds.
-  The credential is accepted (no 401), only the route is unknown.
-
-Still to come:
-
-- an updater tied to GitHub releases;
-- macOS/Windows service packaging (the Windows loopback control API is in place);
-- the Antigravity free-tier quota (weekly, capacity permitting);
-- finishing the Copilot and CodeBuddy logins against real accounts;
-- more end-to-end tests and a real OpenAI OAuth validation.
-
-## Architecture
-
-```
-Claude Code ── ANTHROPIC_BASE_URL ──▶ passerelle daemon
-                                        ├─ native passthrough ──▶ api.anthropic.com
-                                        ├─ OpenRouter ──────────▶ openrouter.ai/api/v1/messages
-                                        ├─ OpenAI-compatible ───▶ Chat Completions
-                                        ├─ ChatGPT OAuth ───────▶ chatgpt.com/backend-api/codex/responses
-                                        └─ control socket ◀────── passerelle CLI / Tauri app
-```
-
-- `crates/passerelle-core`: config, proxy, providers, catalog, projection, settings merge, control socket.
-- `crates/passerelle`: CLI + daemon.
-- `app`: Tauri thin client; UI is static HTML/CSS/JS (no npm), with a custom title bar and a daemon/control-socket split.
-
-## Install from source
-
-On Linux or macOS, with Rust and the Tauri WebKit dependencies installed:
+**Linux**: open a terminal and run
 
 ```sh
-./dist/install.sh
+curl -fsSL https://github.com/moukrea/passerelle/releases/latest/download/install.sh | sh
 ```
 
-It builds the daemon and the GUI, installs both in `~/.local/bin`, creates the
-systemd user service on Linux, and wires Claude Code with a backup of
-`~/.claude/settings.json`. macOS service packaging is still on the list.
+The same command updates Passerelle. It installs for your user only (no administrator rights),
+starts with your session (systemd user service) and points Claude Code at it: it sets
+`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`, after a backup of that file.
 
-## Development
+> Linux: x86_64, with systemd and WebKitGTK 4.1 (present on most desktops; the installer tells you if it is missing).
+> macOS and Windows: no package and no background service yet; build from source ([CONTRIBUTING.md](CONTRIBUTING.md)).
+> Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: Claude Code would stop using its claude.ai sign-in.
 
-Prerequisites on Linux: Rust stable, `webkit2gtk-4.1`, `gtk+-3.0`, `libsoup-3.0`.
+## First steps
 
-```sh
-cargo build
-cargo test
-```
+1. Open **Passerelle**. The overview shows the local proxy online and Claude Code ready.
+2. In **Hosts**, click **Add a host** and pick a provider: OpenCode Zen needs no key, OpenRouter
+   needs an API key (its free models are found by themselves), Grok Build signs in with a code in
+   your browser.
+3. In a new Claude Code session, open `/model`: the tier rows are there. To add a single model,
+   switch it on in the **In /model** column of the **Models** page.
 
-Run the daemon on a dedicated config (useful for spikes; never touches `~/.claude`):
+## Tier rows
 
-```sh
-export PASSERELLE_CONFIG=/tmp/passerelle/config
-export PASSERELLE_STATE=/tmp/passerelle/state
-export PASSERELLE_CLAUDE_DIR=/tmp/passerelle/claude
-target/debug/passerelle serve
-```
+A tier row is one entry of `/model` (`passerelle/tier/opus-auto`, shown as
+`Passerelle: Opus tier (auto)`) that picks its model at each request:
 
-In another terminal, add an OpenRouter host (the key is stored in the local vault):
+- **Claude first**: the official Claude model of the tier, on your own sign-in, as long as your
+  Claude Code quota lasts.
+- **Then a ranked list**: models of comparable strength that your hosts can reach, ordered by
+  their score at the effort of the request (**Free and plan first**, **Best score** or
+  **Value for money**). A model that fails on quota, rate limit or capacity is paused and the next
+  one answers.
+- **(auto) or (handpicked)**: an `(auto)` row follows the ranking; a `(handpicked)` row follows the
+  list you build for that tier.
+- **Plans you have**: declare them with **My plans** on the **Tiers** page so their models count
+  as included; plans proven by a connected account are ticked already. Plans whose terms forbid third-party CLIs stay
+  out.
 
-```sh
-target/debug/passerelle hosts add openrouter "OpenRouter perso" --api-key sk-or-...
-```
+The ranking comes from this repository ([`data/passerelle.json`](data/passerelle.json)): the
+daemon fetches it once a day and carries a copy for offline starts.
 
-Then project the free models into Claude Code and apply:
+## The Claude Code mod (optional)
 
-```sh
-target/debug/passerelle picker preview
-target/debug/passerelle picker apply
-```
+Passerelle can install a mod (a Claude Code plugin) that helps non-Claude models: it gives them
+the harness instructions and reflexes Claude learned in training, that is the full system
+prompt, a field manual and corrections when errors happen. It changes nothing when you use a
+Claude model.
 
-Route a tier to a model (for example Haiku → the free model):
+Nothing is installed without your asking: the app offers it at launch, or use
+**Settings → Claude Code mod**, or `passerelle mod install`. Claude Code picks it up at its next
+start; a mod you turned off in `/plugin` is never turned back on. Its source is in
+[`integrations/claude-code/`](integrations/claude-code/).
 
-```sh
-target/debug/passerelle tiers set haiku or-1/deepseek/deepseek-v3.2:free
-```
+## The model ranking
 
-ChatGPT OAuth (experimental, Codex Responses adapter):
+The repository also maintains the ranking the tier rows use: a bilingual (French/English)
+dashboard of the models that can drive a coding agent in a CLI, with official prices, free
+offers, subscription plans, the providers' official CLIs, Artificial Analysis scores and agentic
+benchmarks. It is kept up to date by the `update-model-ranking` Claude Code skill
+(`.claude/skills/update-model-ranking/`); start Claude Code in this repository and ask
+"update the model ranking".
 
-```sh
-target/debug/passerelle hosts add openai "ChatGPT"
-target/debug/passerelle auth openai --host-id <host-id>
-```
-
-Launch the GUI (it connects to the same control socket):
-
-```sh
-target/debug/passerelle-app
-```
-
-## Important
-
-- Do **not** set `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` if you want Claude Code to keep using
-  its claude.ai login. Passerelle only sets `ANTHROPIC_BASE_URL` and the first-party/hint flags.
-- The API keys of foreign providers are stored locally in `~/.local/state/passerelle/vault.json`
-  (0600). OS keyring integration is planned.
-- The default proxy listens on `127.0.0.1:8790`. Do not expose it on a public interface.
-- Free models can train on prompts and are rate-limited; check the provider's terms.
-
-## License
-
-MIT.
-
-## Model ranking
-
-The repo also carries the `update-model-ranking` Claude Code skill and its data: a bilingual
-(French/English) ranking of the models that can drive a coding agent in a CLI — OpenRouter catalogue with
-tool calling and direct providers, official prices, free offers, subscription plans (models covered, use
-allowed in a third-party CLI), the providers' official CLIs (free use, free plan), Artificial Analysis
-scores (per reasoning effort) and agentic benchmarks (Terminal-Bench, SWE-bench, DeepSWE), merged into one
-score detailed on hover. It is meant to feed Passerelle's provider and free-tier choices.
-
-- `.claude/skills/update-model-ranking/`: the skill (`SKILL.md`, `references/`, `tools/` in Python 3
-  without dependencies and Node, `config/` with manual decisions and the English translation memory,
-  `template/` for the page, `reports/`; `work/` is scratch, gitignored).
-- `data/state.json`: the persisted state (published datasets, raw sources, artifact documents, history).
-- `.env`: secrets (gitignored), template in `.env.example`; `ARTIFICIAL_ANALYSIS_API_KEY` enables the
-  Artificial Analysis API (without it, AA scores come from archived pages).
-
-View the dashboard (standalone page, independent of claude.ai, rebuilt from `data/state.json` on every
-request):
+View it (a standalone page rebuilt from `data/state.json` on every request):
 
 ```sh
 python3 -I .claude/skills/update-model-ranking/tools/serve.py                      # http://localhost:8730/
-python3 -I .claude/skills/update-model-ranking/tools/serve.py --host 0.0.0.0       # local network, no auth
 python3 -I .claude/skills/update-model-ranking/tools/serve.py --export ~/ranking   # static copy to host anywhere
 ```
 
-Update it: start Claude Code in this repo and ask « mets à jour le classement » or "update the model
-ranking"; the skill answers in the language of the request and runs collection, compilation, report,
-state save (and the claude.ai artifact on request).
+## Uninstall
+
+- **Linux**: `passerelle uninstall; rm -f ~/.local/bin/passerelle ~/.local/share/icons/hicolor/256x256/apps/passerelle.png ~/.local/share/icons/hicolor/scalable/apps/passerelle.svg`
+
+`passerelle uninstall` stops and removes the service, the app, its desktop entry and the mod, and
+takes Passerelle's keys out of `~/.claude/settings.json`. Your settings and API keys stay in
+private folders ([docs/internals.md](docs/internals.md#folders)) until you delete them.
+
+## Questions
+
+- **Is it allowed?** Anthropic does not officially support routing Claude Code to non-Claude
+  models: Passerelle is an experimental, local-first tool. Check that your use follows
+  [Anthropic's terms](https://www.anthropic.com/legal) and those of each provider you add.
+- **Where do my prompts go?** To the provider of the model that answers. Free models can train on
+  prompts and are rate-limited; check each provider's terms.
+- **Which providers are verified?** See [docs/internals.md](docs/internals.md#providers).
+- **Something is wrong?** Run `passerelle doctor`, then
+  [open an issue](https://github.com/moukrea/passerelle/issues).
+- **Want to help?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+MIT licence.

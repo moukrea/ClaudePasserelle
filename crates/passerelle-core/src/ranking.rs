@@ -357,7 +357,7 @@ pub fn host_kinds(provider_key: &str) -> &'static [HostKind] {
         "openai" => &[HostKind::OpenAI],
         "mistral" => &[HostKind::Mistral],
         "google" => &[HostKind::Antigravity],
-        "anthropic" => &[HostKind::AnthropicNative],
+        "anthropic" => &[HostKind::AnthropicNative, HostKind::CustomAnthropic],
         _ => &[],
     }
 }

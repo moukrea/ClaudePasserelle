@@ -27,6 +27,15 @@ pub const PRESETS: &[Preset] = &[
         base_url: Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
         auth_header: None,
     },
+    // Pay-per-token Anthropic API, distinct from the Claude account Claude
+    // Code signs in with.
+    Preset {
+        kind: HostKind::CustomAnthropic,
+        key: "anthropic",
+        label: "Anthropic API",
+        base_url: Some("https://api.anthropic.com/v1"),
+        auth_header: Some("x-api-key"),
+    },
     Preset {
         kind: HostKind::CustomOpenAI,
         key: "baidu",
@@ -143,7 +152,7 @@ pub const PRESETS: &[Preset] = &[
         kind: HostKind::CustomOpenAI,
         key: "xiaomi",
         label: "Xiaomi MiMo",
-        base_url: Some("https://api.mimo.ai/v1"),
+        base_url: Some("https://api.xiaomimimo.com/v1"),
         auth_header: None,
     },
     Preset {
@@ -154,6 +163,105 @@ pub const PRESETS: &[Preset] = &[
         auth_header: None,
     },
 ];
+
+/// A subscription served at its own address: choosing the plan on an account
+/// moves the account there, since the plain API bills per token even while
+/// the plan has quota left. Read from each provider's docs (2026-12).
+pub struct PlanEndpoint {
+    /// The ranking's provider key.
+    pub provider_key: &'static str,
+    /// Plans whose name starts with this, as the ranking export spells them.
+    pub plan_prefix: &'static str,
+    /// OpenAI-compatible base URL.
+    pub base_url: &'static str,
+    /// Where the person gets the plan's own key, when it is not the API key.
+    pub key_url: Option<&'static str>,
+}
+
+pub const PLAN_ENDPOINTS: &[PlanEndpoint] = &[
+    PlanEndpoint {
+        provider_key: "alibaba",
+        plan_prefix: "Model Studio Token Plan",
+        base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        key_url: Some(
+            "https://modelstudio.console.alibabacloud.com/subscription/token-plan/personal",
+        ),
+    },
+    PlanEndpoint {
+        provider_key: "alibaba",
+        plan_prefix: "Model Studio Coding Plan",
+        base_url: "https://coding-intl.dashscope.aliyuncs.com/v1",
+        key_url: Some("https://modelstudio.console.alibabacloud.com"),
+    },
+    PlanEndpoint {
+        provider_key: "byteplus",
+        plan_prefix: "ModelArk Coding Plan",
+        base_url: "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
+        key_url: Some("https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey"),
+    },
+    PlanEndpoint {
+        provider_key: "moonshot",
+        plan_prefix: "Kimi ",
+        base_url: "https://api.kimi.ai/coding/v1",
+        key_url: Some("https://www.kimi.ai/code/console"),
+    },
+    PlanEndpoint {
+        provider_key: "oc",
+        plan_prefix: "OpenCode Go",
+        base_url: "https://opencode.ai/inference/go/openai/v1",
+        key_url: Some("https://opencode.ai/auth"),
+    },
+    PlanEndpoint {
+        provider_key: "stepfun",
+        plan_prefix: "Step Plan",
+        base_url: "https://api.stepfun.ai/step_plan/v1",
+        key_url: None,
+    },
+    PlanEndpoint {
+        provider_key: "tencent",
+        plan_prefix: "TokenHub Token Plan",
+        base_url: "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
+        key_url: Some("https://console.tencentcloud.com/tokenhub/tokenplan"),
+    },
+    PlanEndpoint {
+        provider_key: "xiaomi",
+        plan_prefix: "Token Plan",
+        base_url: "https://token-plan-sgp.xiaomimimo.com/v1",
+        key_url: Some("https://platform.xiaomimimo.com"),
+    },
+    PlanEndpoint {
+        provider_key: "zai",
+        plan_prefix: "GLM Coding Plan",
+        base_url: "https://api.z.ai/api/coding/paas/v4",
+        key_url: Some("https://z.ai/manage-apikey/apikey-list"),
+    },
+];
+
+/// The address of a plan, when it has its own.
+pub fn plan_endpoint(provider_key: &str, plan: &str) -> Option<&'static PlanEndpoint> {
+    PLAN_ENDPOINTS
+        .iter()
+        .find(|e| e.provider_key == provider_key && plan.starts_with(e.plan_prefix))
+}
+
+/// The provider a plan address belongs to.
+pub fn provider_of_plan_url(base: &str) -> Option<&'static str> {
+    let base = base.trim_end_matches('/');
+    PLAN_ENDPOINTS
+        .iter()
+        .find(|e| e.base_url.trim_end_matches('/') == base)
+        .map(|e| e.provider_key)
+}
+
+/// The preset of a provider key (`alibaba` → `alibaba-qwen`).
+pub fn preset_for_provider(provider_key: &str) -> Option<&'static Preset> {
+    let key = match provider_key {
+        "alibaba" => "alibaba-qwen",
+        "microsoft" => "microsoft-foundry",
+        other => other,
+    };
+    find(key)
+}
 
 pub fn find(key: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|preset| preset.key == key)

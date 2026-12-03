@@ -153,9 +153,12 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         .iter()
         .filter(|p| Some(p.provider_key.as_str()) == provider_key)
         .map(|p| {
+            let endpoint = crate::hosts::catalog::plan_endpoint(&p.provider_key, &p.plan);
             json!({ "plan": p.plan, "plan_en": p.plan_en, "price": p.price,
                     "price_en": p.price_en, "cli_ok": p.cli_ok,
-                    "free": plan_is_free(&st.ranking.snapshot, p) })
+                    "free": plan_is_free(&st.ranking.snapshot, p),
+                    "base_url": endpoint.map(|e| e.base_url),
+                    "key_url": endpoint.and_then(|e| e.key_url) })
         })
         .collect();
     let plan = host.plan.clone().or_else(|| {
@@ -314,6 +317,9 @@ pub fn plans_with_free(snapshot: &crate::ranking::Snapshot) -> Vec<Value> {
         .map(|p| {
             let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
             v["free"] = json!(plan_is_free(snapshot, p));
+            let endpoint = crate::hosts::catalog::plan_endpoint(&p.provider_key, &p.plan);
+            v["base_url"] = json!(endpoint.map(|e| e.base_url));
+            v["key_url"] = json!(endpoint.and_then(|e| e.key_url));
             v
         })
         .collect()

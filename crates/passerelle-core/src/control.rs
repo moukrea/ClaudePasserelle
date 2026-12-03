@@ -481,6 +481,17 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
                 host.enabled = enabled;
             }
+            // The subscription, before the first sync: a plan with its own
+            // address must list its models there, with its own key.
+            if let Some(plan) = params
+                .get("plan")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                host.plan = Some(plan.to_string());
+                host.follow_plan();
+            }
             if let Some(headers) = params.get("headers").and_then(Value::as_object) {
                 for (name, value) in headers {
                     if let Some(value) = value.as_str() {
@@ -559,6 +570,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         .map(str::trim)
                         .filter(|p| !p.is_empty())
                         .map(str::to_string);
+                    host.follow_plan();
                 }
                 if let Some(base) = params.get("base_url").and_then(Value::as_str) {
                     host.base_url = if base.trim().is_empty() {

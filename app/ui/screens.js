@@ -21,7 +21,10 @@
     ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
     ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day",
     ad_w_antigravity_h: "Gemini and more through Antigravity's own sign-in, free", ad_w_gemini_key: "Gemini API key",
-    ad_w_oauth_h: "Sign in with your account", ad_w_local: "Local server",
+    ad_w_oauth_h: "Sign in with your account",
+    ad_plan_own: "This plan has its own address: Claude Passerelle uses it, so requests count against the plan, not per token.",
+    ad_plan_key: "The plan's key (not the plain API key)",
+    ad_w_anthropic_h: "Paid per token, separate from the Claude account Claude Code uses: it takes over when your quota runs out", ad_w_local: "Local server",
     ad_none: "Nothing to fill in: the free models work without an account.",
     pv_sub: "Who answers when Claude Code asks. Claude Passerelle remembers limits and tries again by itself.",
     pv_add: "Add a provider", pv_sync_all: "Sync all", pv_plans: "My subscriptions",
@@ -69,7 +72,10 @@
     ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
     ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour",
     ad_w_antigravity_h: "Gemini et d’autres via la connexion d’Antigravity, gratuit", ad_w_gemini_key: "Clé d’API Gemini",
-    ad_w_oauth_h: "Connexion avec votre compte", ad_w_local: "Serveur local",
+    ad_w_oauth_h: "Connexion avec votre compte",
+    ad_plan_own: "Cet abonnement a sa propre adresse : Claude Passerelle l’utilise, pour que les requêtes comptent sur l’abonnement et non au jeton.",
+    ad_plan_key: "La clé de l’abonnement (pas la clé d’API classique)",
+    ad_w_anthropic_h: "Payé au jeton, distinct du compte Claude de Claude Code : prend le relais quand votre quota est épuisé", ad_w_local: "Serveur local",
     ad_none: "Rien à remplir : les modèles gratuits marchent sans compte.",
     pv_sub: "Qui répond quand Claude Code demande. Claude Passerelle retient les limites et réessaie tout seul.",
     pv_add: "Ajouter un fournisseur", pv_sync_all: "Tout synchroniser", pv_plans: "Mes abonnements",
@@ -278,7 +284,7 @@ function menuButton(items) {
 // plain API key; each way says how to sign in. Adding the same provider again
 // makes a second account, under its own name.
 const KEY_URLS = {
-  or: "https://openrouter.ai/settings/keys", openai: "https://platform.openai.com/api-keys",
+  anthropic: "https://console.anthropic.com/settings/keys", or: "https://openrouter.ai/settings/keys", openai: "https://platform.openai.com/api-keys",
   mistral: "https://console.mistral.ai/api-keys", oc: "https://opencode.ai/auth",
   deepseek: "https://platform.deepseek.com/api_keys", google: "https://aistudio.google.com/apikey",
   groq: "https://console.groq.com/keys", xai: "https://console.x.ai", cohere: "https://dashboard.cohere.com/api-keys",
@@ -293,7 +299,7 @@ function addProviders() {
   const keyWay = (extra = {}) => ({ id: "key", label: tr("ad_w_key"), help: tr("ad_w_key_h"), flow: "key", ...extra });
   // Plans that forbid third-party CLIs are shown greyed with the reason, not hidden.
   const planWays = (plans, flow) => (plans || []).map((pl) => ({
-    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free,
+    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free, keyUrl: pl.key_url, own: !!pl.base_url,
     disabled: pl.cli_ok === "no", help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl),
   }));
   const list = [
@@ -301,6 +307,8 @@ function addProviders() {
       { id: "zen-free", label: tr("ad_w_zen_free"), help: tr("ad_w_zen_free_h"), flow: "none", free: true },
       keyWay({ label: tr("ad_w_zen_key"), help: tr("ad_w_key_h") }),
       ...planWays(pls, "key")] },
+    // The API key only: Claude subscriptions are Claude Code's own sign-in.
+    { pk: "anthropic", label: "Anthropic API", kind: "custom_anthropic", preset: "anthropic", ways: () => [keyWay({ help: tr("ad_w_anthropic_h") })] },
     { pk: "or", label: "OpenRouter", kind: "openrouter", ways: () => [
       { id: "free", label: tr("ad_w_free"), help: tr("ad_w_or_free_h"), flow: "key", free: true }, keyWay()] },
     { pk: "copilot", label: "GitHub Copilot", kind: "copilot", ways: (pls) => planWays(pls, "oauth") },
@@ -317,7 +325,7 @@ function addProviders() {
       ...planWays(pls, "key").map((w) => ({ ...w, kind: "custom_openai", preset: "tencent" })),
       ...(preset("tencent") ? [keyWay({ kind: "custom_openai", preset: "tencent" })] : [])] },
   ];
-  const taken = new Set(["xai", "google", "tencent"]);
+  const taken = new Set(["anthropic", "xai", "google", "tencent"]);
   for (const p of S.presets || []) {
     if (taken.has(p.key)) continue;
     const pk = PRESET_PK[p.key] || p.key;
@@ -383,7 +391,7 @@ async function addProviderFlow() {
       onclick: () => { if (w.disabled) return; way = w; if (w.base) base = w.base; paintWays(); paintAuth(); },
     }, el("span", { class: "ad-radio" }), el("span", { class: "ad-way-t" }, el("b", { text: w.label }), w.help ? el("small", { text: w.help }) : null), w.free ? badge(tr("ad_free"), "go") : null)));
     const paintAuth = () => {
-      const keyUrl = KEY_URLS[pv.pk];
+      const keyUrl = way.keyUrl || KEY_URLS[pv.pk];
       const f = way.flow;
       fill(authBox,
         field(tr("ad_name"), el("input", { class: "p-input", type: "text", value: name, oninput: (e) => { name = e.target.value; } })),
@@ -392,7 +400,8 @@ async function addProviderFlow() {
         f === "none" ? el("p", { class: "p-modal-note", text: tr("ad_none") }) : null,
         f === "custom" ? field(tr("ad_custom_url"), el("input", { class: "p-input", type: "text", value: base, placeholder: "https://…/v1", oninput: (e) => { base = e.target.value; } })) : null,
         f === "url" ? field(tr("ad_url"), el("input", { class: "p-input", type: "text", value: base, oninput: (e) => { base = e.target.value; } })) : null,
-        f === "key" || f === "custom" ? field(tr(way.free ? "ad_key_opt" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
+        way.own ? el("p", { class: "p-modal-note", text: tr("ad_plan_own") }) : null,
+        f === "key" || f === "custom" ? field(tr(way.free ? "ad_key_opt" : way.keyUrl ? "ad_plan_key" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
         (f === "key" || f === "custom") && keyUrl ? el("button", { class: "btn flat sm ad-link", type: "button", onclick: () => openUrl(keyUrl) }, icon("external"), tr("ad_key_get")) : null);
       fill(go, f === "oauth" || f === "cli" ? tr("ad_connect") : tr("ad_add"));
     };
@@ -403,11 +412,10 @@ async function addProviderFlow() {
       const presetKey = way.preset || pv.preset;
       const out = await act(async () => {
         const added = await call("hosts.add", {
-          kind, label: (name || pv.label).trim(), preset: presetKey,
+          kind, label: (name || pv.label).trim(), preset: presetKey, plan: way.plan,
           base_url: !oauth && base.trim() ? base.trim() : undefined,
           api_key: !oauth && key.trim() ? key.trim() : undefined,
         });
-        if (way.plan && added.host?.id) await call("hosts.update", { id: added.host.id, plan: way.plan });
         return added;
       });
       if (!out) { go.disabled = false; return; }

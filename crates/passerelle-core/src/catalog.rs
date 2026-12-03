@@ -478,9 +478,8 @@ pub async fn sync_host(
         | HostKind::CodeBuddy => sync_openai_models(client, host, api_key).await,
         HostKind::Grok => sync_openai_models(client, host, api_key).await,
         HostKind::Antigravity => sync_antigravity_models(client, host).await,
-        HostKind::CustomAnthropic => {
-            bail!("model discovery is not implemented for custom Anthropic hosts yet")
-        }
+        // Anthropic's `/v1/models` has the same `data[].id` shape.
+        HostKind::CustomAnthropic => sync_openai_models(client, host, api_key).await,
         HostKind::AnthropicNative => bail!("the native Anthropic host has no catalog"),
     }
 }
@@ -797,7 +796,15 @@ async fn sync_openai_models(
         .header(reqwest::header::ACCEPT, "application/json")
         .timeout(Duration::from_secs(30));
     if let Some(key) = normalize_api_key(api_key) {
-        req = req.bearer_auth(key);
+        // An Anthropic-shaped host reads its key from `x-api-key`.
+        req = if host.kind == HostKind::CustomAnthropic {
+            host.apply_credential(req, key)
+        } else {
+            req.bearer_auth(key)
+        };
+    }
+    if host.kind == HostKind::CustomAnthropic {
+        req = req.header("anthropic-version", "2023-06-01");
     }
     for (name, value) in host.request_headers() {
         req = req.header(name, value);

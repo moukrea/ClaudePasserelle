@@ -260,6 +260,9 @@ impl Host {
             HostKind::CodeBuddy => "tencent",
             _ => {
                 let base = self.base_url.as_deref()?.trim_end_matches('/');
+                if let Some(key) = catalog::provider_of_plan_url(base) {
+                    return Some(key);
+                }
                 let preset = catalog::PRESETS
                     .iter()
                     .find(|p| p.base_url.is_some_and(|u| u.trim_end_matches('/') == base))?;
@@ -270,6 +273,32 @@ impl Host {
                 }
             }
         })
+    }
+
+    /// Move the account to its plan's address, or back to the provider's
+    /// plain one. An address the person typed (neither of those) is kept.
+    pub fn follow_plan(&mut self) {
+        let Some(key) = self.provider_key() else {
+            return;
+        };
+        let plain = match self.kind {
+            HostKind::OpenCode => self.kind.default_base_url(),
+            _ => catalog::preset_for_provider(key).and_then(|p| p.base_url),
+        };
+        let current = self.base_url.as_deref().map(|u| u.trim_end_matches('/'));
+        let ours = current.is_none()
+            || current == plain.map(|u| u.trim_end_matches('/'))
+            || current.is_some_and(|u| catalog::provider_of_plan_url(u).is_some());
+        if !ours {
+            return;
+        }
+        let target = self
+            .plan
+            .as_deref()
+            .and_then(|plan| catalog::plan_endpoint(key, plan))
+            .map(|e| e.base_url)
+            .or(plain);
+        self.base_url = target.map(str::to_string);
     }
 
     pub fn base_url(&self) -> Result<String> {
@@ -445,6 +474,27 @@ impl Hosts {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_account_follows_its_plan_address_and_back() {
+        let preset = catalog::find("zai").unwrap();
+        let mut host = catalog::host_for(preset, "Z.ai");
+        host.plan = Some("GLM Coding Plan Pro".into());
+        host.follow_plan();
+        assert_eq!(
+            host.base_url.as_deref(),
+            Some("https://api.z.ai/api/coding/paas/v4")
+        );
+        assert_eq!(host.provider_key(), Some("zai"));
+        host.plan = None;
+        host.follow_plan();
+        assert_eq!(host.base_url.as_deref(), preset.base_url);
+        // An address the person typed stays.
+        host.base_url = Some("https://my.proxy/v1".into());
+        host.plan = Some("GLM Coding Plan Pro".into());
+        host.follow_plan();
+        assert_eq!(host.base_url.as_deref(), Some("https://my.proxy/v1"));
+    }
     use super::*;
 
     #[test]

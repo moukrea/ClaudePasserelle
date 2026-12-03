@@ -252,7 +252,7 @@ const LOGO_BY_KIND = {
   ollama: "ollama", anthropic_native: "claude-color", claude_code: "claudecode-color",
 };
 const LOGO_BY_PROVIDER = {
-  xai: "xai", google: "gemini-color", tencent: "hunyuan-color", alibaba: "qwen-color", baidu: "wenxin-color",
+  anthropic: "anthropic", xai: "xai", google: "gemini-color", tencent: "hunyuan-color", alibaba: "qwen-color", baidu: "wenxin-color",
   byteplus: "bytedance-color", cerebras: "cerebras-color", cohere: "cohere-color", deepseek: "deepseek-color",
   groq: "groq", meta: "meta-color", microsoft: "azureai-color", minimax: "minimax-color", moonshot: "kimi",
   nvidia: "nvidia-color", reflection: "reflection-color", stepfun: "stepfun-color", xiaomi: "xiaomimimo", zai: "zai",

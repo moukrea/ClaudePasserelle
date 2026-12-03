@@ -149,7 +149,13 @@ export's plans, for the GUI's picker.
 `owned` includes every enabled host's `plan`.
 ### `plans.set { "owned": [OwnedPlan] }` → same as `plans.get`
 ### `hosts.update { "id", "plan": "OpenCode Go" | null, … }`
-Sets or clears the account's subscription.
+Sets or clears the account's subscription (`hosts.add` takes `plan` too, set
+before the first sync). A plan served at its own address
+(`hosts::catalog::PLAN_ENDPOINTS`: GLM Coding Plan, Kimi Code, Alibaba Token
+and Coding Plans, Step Plan, ModelArk Coding Plan, TokenHub Token Plan, MiMo
+Token Plan, OpenCode Go) moves the account there, and clearing it moves the
+account back; an address the person typed is kept. Plans in `providers.status`
+and `plans.get` carry that `base_url` and the `key_url` of the plan's own key.
 
 ### `tiers.config.get` → `TierRowsSettings`
 ### `tiers.config.set { "config": TierRowsSettings }` → `TierRowsSettings`

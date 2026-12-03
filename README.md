@@ -27,15 +27,23 @@ the best model you can reach.
 - **Tiers instead of a dead end**: the Fable, Opus, Sonnet and Haiku tiers use Claude while your
   quota lasts, then a model of the same strength from your other providers, free and included in
   your plans first.
-- **Your providers in one place**: OpenRouter, OpenCode Zen, Mistral, OpenAI or ChatGPT, GitHub
-  Copilot, Grok Build, Antigravity, CodeBuddy Code, Ollama and any OpenAI-compatible service, each
-  with its switch, its credits and its limits.
+- **Your providers in one place**: an Anthropic API key, OpenRouter, OpenCode (Zen and Go),
+  Mistral, OpenAI or ChatGPT, GitHub Copilot, Grok Build, Antigravity, CodeBuddy Code, the coding
+  plans of Z.ai, Kimi, MiniMax, Alibaba, StepFun, Xiaomi MiMo and others, Ollama and any
+  OpenAI-compatible service. One row per account, each with its name, its plan, its switch, its
+  credits and its limits; add the same provider twice for two accounts.
+- **Native only in one click**: the switch in the top bar sets every provider aside (out of
+  `/model` and the tiers) and brings them back, settings kept.
+- **Claude Bascule, if you use it**: when your Claude quota runs out, Claude Passerelle sees it first and
+  asks [Claude Bascule](https://github.com/moukrea/ClaudeBascule) to move Claude Code to your next
+  Claude account.
 - **Limits remembered**: a provider that hits a limit is set aside until it can answer again,
   then used again by itself.
 - **Every model, ranked**: the Models screen ranks them best first; put the ones you like in
   `/model` in one click.
-- **Usage at a glance**: every request, Claude or not, with tokens, cache and cost. Prompts are
-  never recorded.
+- **Usage at a glance**: tokens, cache and cost, Claude or not, the share of each model and the
+  last requests. Prompts are never recorded.
+- **Updates in one click**: a button appears in the top bar when a new version is out.
 - **Two languages**: English and French.
 
 Your API keys and sign-ins stay on your computer. The proxy only listens on `127.0.0.1`, and
@@ -58,7 +66,8 @@ curl -fsSL https://github.com/moukrea/ClaudePasserelle/releases/latest/download/
 irm https://github.com/moukrea/ClaudePasserelle/releases/latest/download/install.ps1 | iex
 ```
 
-The same command updates Claude Passerelle. It installs for your user only (no administrator
+The same command updates Claude Passerelle; the app also offers each new version itself (see
+[Updates](#updates)). It installs for your user only (no administrator
 rights), starts with your session and points Claude Code at it (`ANTHROPIC_BASE_URL` in
 `~/.claude/settings.json`, saved first).
 
@@ -71,9 +80,12 @@ rights), starts with your session and points Claude Code at it (`ANTHROPIC_BASE_
 1. Open **Claude Passerelle**. The **Providers** screen lists Claude Code and every provider you add,
    each with its switch, its state (working, limit reached until a given time, key refused) and
    its credits when the provider reports them.
-2. Click **Add a provider** and pick one: the right sign-in follows. OpenCode Zen needs no key,
-   OpenRouter needs an API key (its free models are found by themselves), GitHub Copilot and Grok
-   Build sign in through your browser.
+2. Click **Add a provider** and pick one, then how you reach it: free, an API key, or one of
+   its plans (plans whose terms forbid third-party CLIs are shown greyed). The right sign-in
+   follows: OpenCode Zen needs no key, OpenRouter and the Anthropic API need an API key, GitHub
+   Copilot and Grok Build sign in through your browser. A plan with its own address (Z.ai GLM
+   Coding Plan, Kimi, OpenCode Go…) is reached there by itself. Providers with free models say
+   how many, before you add them.
 3. In a new Claude Code session, open `/model`: the tiers are there. To add a single model,
    switch it on in the **Models** screen, which ranks every model best first.
 
@@ -85,17 +97,17 @@ A tier is one entry of `/model` (`passerelle/tier/opus-auto`, shown as
 - **Claude first**: the official Claude model of the tier, on your own sign-in, as long as your
   Claude Code quota lasts.
 - **Then a ranked list**: models of comparable strength that your hosts can reach, ordered by
-  their score at the effort of the request (**Free and plan first**, **Best score** or
-  **Value for money**). A model that fails on quota, rate limit or capacity is paused and the next
-  one answers.
+  their score at the effort of the request: **Best score** or **Value for money**, best or worst
+  first, with an optional priority among **Plans**, **API tokens** and **Free**. A model that
+  fails on quota, rate limit or capacity is paused and the next one answers.
 - **(auto) or (handpicked)**: an `(auto)` row follows the ranking, minus the models you switch off
   on the **Tiers** screen; a `(handpicked)` row follows the list you build for that tier.
 - **Limits remembered**: a provider that refuses on quota or rate limit is set aside until the
   time it gives. When it gives none, Claude Passerelle tries again later, and waits longer each time it is
   refused again. **Test** on the Providers screen tries it at once.
-- **Plans you have**: declare them with **My subscriptions** (Providers or Tiers screen) so their
-  models count as included; plans proven by a connected account are ticked already. Plans whose
-  terms forbid third-party CLIs stay out.
+- **Plans you have**: pick each account's plan on its row of the Providers screen, so its models
+  count as included; plans proven by a connected account are set already. Plans whose terms
+  forbid third-party CLIs stay out.
 - **Claude Code's own calls follow**: when a tier is the main model, the subagents, compaction and
   titles that Claude Code sends to Fable, Opus, Sonnet or Haiku go through the matching tier.
   Claude Code's auto-mode safety classifier keeps using native Claude.
@@ -105,6 +117,26 @@ Other models are named `passerelle/<provider>/<model id>` in `/model`, for examp
 
 The ranking comes from this repository ([`data/passerelle.json`](data/passerelle.json)): the
 daemon fetches it once a day and carries a copy for offline starts.
+
+## Claude Bascule (optional)
+
+[Claude Bascule](https://github.com/moukrea/ClaudeBascule) switches Claude Code between your
+Claude accounts. Every Claude Code request goes through Claude Passerelle, so a quota refusal is seen here
+the moment it happens: turn on **Settings → Integration → Claude Bascule** and Claude Passerelle runs
+`bascule limit` at once, which moves Claude Code to the next account that has quota left. No
+token, email or account name is passed: Bascule knows which account is active. The refused
+request goes back to Claude Code as it came; Claude Code uses the new account from its next
+request, and Bascule offers to resume the sessions the limit stopped. Settings shows what Bascule
+answered last.
+
+## Updates
+
+The daemon looks for a new release on GitHub when it starts and every hour (and the app when its
+window opens). When there is one, an **Update** button appears in the top bar: it shows what is
+new since your version, then installs it in the background with the same command as above, and
+the app closes and opens again by itself. Nothing installs without your click. Turn the check
+off, or check now, in **Settings → About**. If an update does not finish, its output is in
+`update.log` in the state folder ([docs/internals.md](docs/internals.md#folders)).
 
 ## The Claude Code mod (optional)
 

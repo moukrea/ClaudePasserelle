@@ -28,6 +28,8 @@ pub async fn run(paths: Paths, config: Settings) -> Result<()> {
         0o600,
     )?;
 
+    let update_task = tokio::spawn(crate::update::watch(state.clone()));
+
     let control_state = state.clone();
     let control_task = tokio::spawn(async move {
         if let Err(e) = crate::control::serve(control_state).await {
@@ -40,6 +42,7 @@ pub async fn run(paths: Paths, config: Settings) -> Result<()> {
 
     proxy.stop().await;
     control_task.abort();
+    update_task.abort();
     crate::control::cleanup_socket(&paths.control_socket());
     let _ = std::fs::remove_file(paths.pid_file());
     Ok(())

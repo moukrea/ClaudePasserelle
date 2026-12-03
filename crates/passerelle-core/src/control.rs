@@ -318,6 +318,36 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             snapshot["integration"] = serde_json::to_value(integration(state)?)?;
             Ok(snapshot)
         }
+        // The bar's quick switch: native only, or native plus providers.
+        "routing.native_only" => {
+            let on = params
+                .get("on")
+                .and_then(Value::as_bool)
+                .context("routing.native_only needs on")?;
+            let mut st = state.write().expect("state lock");
+            st.config.routing.native_only = on;
+            st.hosts.suspended = on;
+            let path = st.paths.config_file();
+            st.config.save(&path)?;
+            st.refresh_ranking_match();
+            st.rebuild_aliases();
+            Ok(json!({ "native_only": on }))
+        }
+        "bascule.status" => {
+            let st = state.read().expect("state lock");
+            Ok(crate::bascule::status(&st))
+        }
+        "bascule.set" => {
+            let on = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .context("bascule.set needs enabled")?;
+            let mut st = state.write().expect("state lock");
+            st.config.bascule.enabled = on;
+            let path = st.paths.config_file();
+            st.config.save(&path)?;
+            Ok(crate::bascule::status(&st))
+        }
         "settings.get" => {
             let st = state.read().expect("state lock");
             Ok(serde_json::to_value(&st.config)?)
@@ -335,6 +365,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 next.save(&st.paths.config_file())?;
             }
             let mut st = state.write().expect("state lock");
+            st.hosts.suspended = next.routing.native_only;
             st.config = next.clone();
             st.rebuild_aliases();
             Ok(serde_json::to_value(next)?)
@@ -1909,7 +1940,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         "doctor.run" => crate::doctor::run(state.clone()).await,
         "events.recent" => Ok(json!([])),
         "logs.tail" => Ok(json!([])),
-        "update.check" => Ok(json!({"available": false})),
+        "update.check" => {
+            let fresh = crate::update::check(&reqwest::Client::new(), crate::VERSION).await;
+            state.write().expect("state lock").update = fresh.clone();
+            Ok(serde_json::to_value(fresh)?)
+        }
         other => bail!("unknown control method {other:?}"),
     }
 }

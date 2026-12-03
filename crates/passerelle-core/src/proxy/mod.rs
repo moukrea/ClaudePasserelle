@@ -962,19 +962,27 @@ async fn forward_native(
         builder = builder.header(name, value);
     }
 
+    let sent_at = crate::ranking::now_ms();
     let upstream = builder.send().await.context("send upstream request")?;
     let status = upstream.status();
     let headers = upstream.headers().clone();
     // The quota headers describe the whole account, whatever model answered,
     // and must be read before the response is handed on.
     if parts.uri.path() == "/v1/messages" {
+        let mut refused = false;
         if let Ok(mut st) = proxy.state.write() {
             if st.tiers.quota.observe(&headers) {
+                refused = crate::bascule::is_refusal(status.as_u16(), &st.tiers.quota);
                 let snapshot = st.tiers.quota.clone();
                 let path = st.paths.quota_file();
                 drop(st);
                 let _ = crate::store::write_json(&path, &snapshot);
             }
+        }
+        // Claude Bascule moves Claude Code to another account; the refusal
+        // itself still goes back to Claude Code as it came.
+        if refused {
+            crate::bascule::report(proxy.state.clone(), sent_at);
         }
     }
     let stream = upstream.bytes_stream();

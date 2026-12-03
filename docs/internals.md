@@ -89,6 +89,28 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
   refresh in the proxy;
 - the Claude Code mod (`integrations/claude-code/`), embedded in the binary and installed on request
   (`passerelle mod install`).
+- one host per account, each with its own plan (`Host.plan`); a plan with its own endpoint
+  (`PLAN_ENDPOINTS` in `hosts/catalog.rs`: Z.ai GLM Coding Plan, Kimi, OpenCode Go, Alibaba,
+  BytePlus, StepFun, Tencent, Xiaomi MiMo) moves the host there and back; an Anthropic API key is
+  a `custom_anthropic` host on `api.anthropic.com` with `x-api-key`;
+- native only (`routing.native_only`, control method `routing.native_only {on}`, the switch in
+  the app's top bar): every host is set aside from routing, `/model` and the tiers while each
+  keeps its own switch;
+- self-update as in Claude Bascule (`update.rs`): the daemon reads GitHub's release list at start
+  and every hour of wall-clock time while `app.check_updates` is on, and publishes
+  `update {current, latest, available, notes, url, checked_at, error}` in its state;
+  `update.check` checks on demand. Only the app applies an update (`apply_update`): it runs the
+  install one-liner detached (its own `systemd-run --user` unit on Linux, a hidden breakaway
+  process on Windows), output in `update.log`; the installer checks `SHA256SUMS`, replaces the
+  binaries, restarts the service and opens the app again;
+- the Claude Bascule integration (`bascule.rs`, `bascule.enabled`): a native `/v1/messages`
+  answer that is a 429 with `anthropic-ratelimit-unified-status: rejected` (not
+  `representative-claim = overage`) runs `bascule limit --source passerelle --claim <claim>
+  --resets-at <unix s> --request-at-ms <request start>`, one at a time, in the background. Nothing
+  identifies the account: Bascule knows the active one, and ignores a refusal that started before
+  its last switch. The 429 goes back to Claude Code unchanged and is not replayed. On a switch the
+  Claude quota read here is forgotten, so the tier rows try Claude again. `bascule.status` and
+  the state's `bascule` give the setting, whether the command is found, and the last answer.
 
 ## Providers
 

@@ -2,6 +2,7 @@
 //! for Claude Code. The daemon owns the proxy, the catalog and the control socket.
 //! The Tauri app and the CLI are both thin clients over the control socket.
 
+pub mod bascule;
 pub mod catalog;
 pub mod claude_mod;
 pub mod config;
@@ -22,6 +23,7 @@ pub mod settings;
 pub mod state;
 pub mod store;
 pub mod tiers;
+pub mod update;
 pub mod usage;
 pub mod vault;
 

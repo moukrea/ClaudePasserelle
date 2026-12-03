@@ -28,6 +28,8 @@ pub struct Settings {
     pub plans: Vec<OwnedPlan>,
     pub safety: SafetySettings,
     pub routing: RoutingSettings,
+    /// Tell Claude Bascule when Claude Code's own quota is reached.
+    pub bascule: BasculeSettings,
     pub usage: UsageSettings,
     /// The passerelle mod for Claude Code (crate::claude_mod).
     pub claude_mod: ClaudeModSettings,
@@ -61,6 +63,7 @@ impl Default for Settings {
             plans: Vec::new(),
             safety: SafetySettings::default(),
             routing: RoutingSettings::default(),
+            bascule: BasculeSettings::default(),
             usage: UsageSettings::default(),
             claude_mod: ClaudeModSettings::default(),
         }
@@ -729,9 +732,21 @@ impl Default for SafetySettings {
     }
 }
 
+/// The Claude Bascule integration: Claude Passerelle sees Claude Code's quota
+/// refusals first (every request goes through it) and asks Bascule to move
+/// Claude Code to the next account that has quota left.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BasculeSettings {
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoutingSettings {
+    /// Native only: every provider is set aside (out of /model and the tier
+    /// lists) without touching each one's own switch.
+    pub native_only: bool,
     /// If every foreign target fails before the first byte, use the native tier.
     pub fallback_native: bool,
     pub log_bodies: bool,
@@ -743,6 +758,7 @@ pub struct RoutingSettings {
 impl Default for RoutingSettings {
     fn default() -> Self {
         RoutingSettings {
+            native_only: false,
             fallback_native: false,
             log_bodies: false,
             connect_timeout_secs: 30,

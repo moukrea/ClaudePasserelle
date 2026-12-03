@@ -95,6 +95,7 @@ const ICON = {
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   minus: "M5 12h14",
   square: "M5 5h14v14H5z",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
 };
 
 let S = {
@@ -378,13 +379,28 @@ function modal({ title, body, actions = [], wide = false, onClose = null }) {
     S.modalOpen = modalStack.length > 0;
     if (onClose) { try { onClose(); } catch {} }
   }
-  x.onclick = close;
+  let closable = true;
+  x.onclick = () => { if (closable) close(); };
   $("layer").append(scrim);
   modalStack.push(close);
   S.modalOpen = true;
   closePop();
   setTimeout(() => { const f = box.querySelector("input:not([type=checkbox]), textarea, .m-foot .btn.ink"); if (f) f.focus(); }, 30);
-  return { close, box };
+  const foot = box.querySelector(".m-foot");
+  const actionBtn = (a) => el("button", {
+    class: "btn" + (a.primary ? " ink" : "") + (a.danger ? " danger" : ""), type: "button", disabled: !!a.disabled,
+    onclick: async () => { if (a.onClick) { const keep = await a.onClick(api); if (keep === false) return; } close(); },
+  }, a.icon ? icon(a.icon) : null, a.label);
+  const api = {
+    close, box,
+    open: () => scrim.isConnected,
+    setTitle: (t) => { box.querySelector(".m-head h3").textContent = t; },
+    setBody: (b) => fill(box.querySelector(".m-body"), b),
+    setActions: (list) => { fill(foot, ...list.map(actionBtn)); box.classList.toggle("no-foot", !list.length); },
+    // An installing dialog cannot be closed: the installer closes the window.
+    setClosable: (on) => { closable = on; x.hidden = !on; scrim.onmousedown = on ? (e) => { if (e.target === scrim) close(); } : null; },
+  };
+  return api;
 }
 function field(label, input) { return el("label", { class: "field" }, el("span", { class: "flabel", text: label }), input); }
 
@@ -522,6 +538,109 @@ function setOnline(ok) {
   fill(link, lamp, el("span", { class: "lt", text: ok ? tr("proxy_on") : tr("proxy_off") }));
   link.dataset.tip = ok ? tr("proxy_on_tip") : tr("proxy_off_tip");
 }
+// ---------- updates (as in Claude Bascule) ----------
+function renderUpdatePill() {
+  const up = S.state?.update || {};
+  const updEl = $("upd");
+  updEl.hidden = !up.available;
+  if (up.available) fill(updEl, el("button", { class: "upd-pill", type: "button", "data-tip": tr("update_tip", { v: up.latest }), onclick: openUpdate }, icon("download"), el("span", { text: tr("update_pill") })));
+}
+function notesView(md) {
+  const box = el("div", { class: "notes" });
+  let list = null;
+  for (const raw of String(md || "").split(/\r?\n/)) {
+    const line = raw.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
+    if (!line) { list = null; continue; }
+    if (/^Install or update/.test(line)) continue;
+    if (/^#\s/.test(line)) { list = null; box.append(el("div", { class: "notes-ver", text: line.replace(/^#\s*/, "") })); continue; }
+    if (/^#{2,6}\s/.test(line)) {
+      list = null;
+      const h = line.replace(/^#+\s*/, "");
+      const k = { "New": "notes_new", "Fixes": "notes_fixes", "Faster": "notes_faster", "Breaking changes": "notes_breaking", "Other changes": "notes_other" }[h];
+      box.append(el("h5", { text: k ? tr(k) : h }));
+      continue;
+    }
+    if (/^[-*]\s/.test(line)) { if (!list) { list = el("ul"); box.append(list); } list.append(el("li", { text: line.slice(2) })); continue; }
+    list = null;
+    box.append(el("p", { text: line }));
+  }
+  return box;
+}
+// What is new, then an installing state the window cannot leave (the installer closes and
+// reopens the app); if the app is still here after two minutes, it did not work.
+function updHero(title, sub) {
+  return el("div", { class: "upd-hero" }, el("div", { class: "mark big", "aria-hidden": "true" }, el("span", { class: "glyph" })),
+    el("div", { class: "upd-hero-t" }, el("div", { class: "upd-v", text: title }), el("div", { class: "muted", text: sub })));
+}
+function openUpdate() {
+  // What the daemon knew may be an hour old: look again before offering.
+  const m0 = modal({ title: tr("update_avail_title"), body: el("div", { class: "wait" }, el("span", { class: "spinner" }), tr("update_checking")) });
+  call("update.check").then((fresh) => {
+    if (!m0.open()) return;
+    m0.close();
+    if (fresh && S.state) S.state.update = fresh;
+    if (fresh && !fresh.available && !fresh.error) {
+      modal({ title: tr("update_none_title"), body: el("p", { text: tr("update_none", { v: fresh.current }) }), actions: [{ label: tr("close"), primary: true }] });
+      renderUpdatePill();
+      return;
+    }
+    showUpdate();
+  }).catch(() => { if (m0.open()) { m0.close(); showUpdate(); } });
+}
+function showUpdate() {
+  const up = S.state?.update || {};
+  const ask = () => [
+    { label: tr("update_later") },
+    { label: tr("update_go"), primary: true, icon: "download", onClick: (m) => { install(m); return false; } },
+  ];
+  const offer = () => el("div", { class: "upd" },
+    updHero(`Claude Passerelle ${up.latest}`, tr("update_body", { c: up.current })),
+    up.notes ? el("div", { class: "upd-notes" }, el("div", { class: "upd-h", text: tr("update_notes") }), notesView(up.notes)) : null);
+  async function install(m) {
+    m.setTitle(tr("update_installing_title"));
+    m.setClosable(false);
+    m.setActions([]);
+    m.setBody(el("div", { class: "upd" },
+      updHero(tr("update_installing", { v: up.latest }), tr("update_restart_note")),
+      el("div", { class: "progress indeterminate", role: "progressbar", "aria-label": tr("update_installing_title") }, el("span"))));
+    const failed = (why) => {
+      m.setTitle(tr("update_avail_title"));
+      m.setClosable(true);
+      m.setBody(el("div", { class: "upd" }, updHero(`Claude Passerelle ${up.latest}`, tr("update_failed")), why ? el("p", { class: "muted small", text: why }) : null));
+      m.setActions(ask());
+    };
+    try { await invoke("apply_update"); } catch (e) { failed(String(e)); return; }
+    setTimeout(() => { if (m.open()) failed(""); }, 120000);
+  }
+  modal({ title: tr("update_avail_title"), body: offer(), actions: ask() });
+}
+/** A window opened after a while, or brought back after an hour: look now, not at the next hourly check. */
+function maybeCheckUpdate(maxAge) {
+  const st = S.state;
+  if (!st || st.config?.app?.check_updates === false) return;
+  const up = st.update || {};
+  if (!up.checked_at || Date.now() - up.checked_at > maxAge) call("update.check").then((r) => { st.update = r; renderUpdatePill(); }).catch(() => {});
+}
+window.addEventListener("focus", () => maybeCheckUpdate(3600000));
+
+// ---------- quick switch: native only / native + providers ----------
+async function setNativeOnly(on) {
+  await act(async () => {
+    await call("routing.native_only", { on });
+    await refresh();
+  });
+}
+function renderModeSwitch() {
+  const box = $("mode");
+  const nativeOnly = !!S.state?.native_only;
+  box.hidden = !S.state || S.offline;
+  box.dataset.tip = tr(nativeOnly ? "mode_native_tip" : "mode_all_tip");
+  fill(box, ...[[true, tr("mode_native")], [false, tr("mode_all")]].map(([v, label]) => el("button", {
+    type: "button", class: v === nativeOnly ? "sel" : "", "aria-pressed": String(v === nativeOnly),
+    onclick: () => { if (v !== nativeOnly) setNativeOnly(v); },
+  }, label)));
+}
+
 function renderBar() {
   const counts = { hosts: S.hosts.length || null, tiers: null, models: null, usage: null };
   for (const [p, label] of PAGES) {
@@ -534,6 +653,8 @@ function renderBar() {
   moveTabIndicator(!firstBar);
   firstBar = false;
   setOnline(!S.offline && !!S.state?.proxy?.running);
+  renderUpdatePill();
+  renderModeSwitch();
   const pending = $("pending");
   const modReminder = S.modLater && modOffered();
   pending.hidden = !modReminder;
@@ -939,10 +1060,26 @@ async function clearUsage() {
 }
 
 // ---------- settings ----------
-function settingsRow(label, help, control, { stack = false } = {}) {
+/** Claude Bascule: told at once when Claude Code's own quota is refused here. */
+function basculeRow() {
+  const b = S.state?.bascule || {};
+  const last = b.last || {};
+  const a = last.answer || null;
+  let note = "";
+  if (last.error) note = tr("bascule_err", { e: shortError(last.error) });
+  else if (a?.switched) note = tr("bascule_switched", { from: a.from || "?", to: a.to || "?" });
+  else if (a) note = tr("bascule_reason_" + (a.reason || "none"), { a: a.back?.account || "", t: a.back?.at_ms ? new Date(a.back.at_ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : "" });
+  const when = last.reported_at ? new Date(last.reported_at).toLocaleString(locale(), { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : "";
+  return settingsRow(tr("s_bascule"), tr("s_bascule_help"), el("div", { class: "caps" },
+    b.installed ? null : badge(tr("bascule_missing"), "caution"),
+    toggle({ checked: !!b.enabled, onChange: (v) => act(async () => { await call("bascule.set", { enabled: v }); S.state = await call("state"); }) }),
+  ), note ? { stack: false, extra: el("div", { class: "muted small", text: (when ? when + " · " : "") + note }) } : {});
+}
+
+function settingsRow(label, help, control, { stack = false, extra = null } = {}) {
   return el("div", { class: "row" + (stack ? " stack" : "") },
     el("div", { class: "rl", text: label }),
-    help ? el("div", { class: "rh", text: help }) : null,
+    help ? el("div", { class: "rh" }, help, extra) : extra,
     el("div", { class: "rc" }, control),
   );
 }
@@ -979,6 +1116,7 @@ function openSettings(startTab = S.settingsTab || "integration") {
           : el("button", { class: "btn", type: "button", onclick: async () => { await installMod(); paint(); } }, tr("install")),
         S.state?.claude_mod?.installed ? el("button", { class: "btn flat", type: "button", onclick: async () => { await uninstallMod(); paint(); } }, tr("remove_mod")) : null,
       ), { stack: true }),
+      basculeRow(),
       settingsRow(tr("s_offer_mod"), tr("s_offer_mod_help"), toggle({ checked: S.state?.claude_mod?.prompt !== false, onChange: async (v) => {
         await act(async () => { await call("mod.prompt", { enabled: v }); await refresh(); });
       } })),
@@ -1041,20 +1179,39 @@ function openSettings(startTab = S.settingsTab || "integration") {
         el("span", { text: tr("doctor_empty") }),
       ),
     ],
-    about: () => [
-      el("div", { class: "about" },
-        el("div", { class: "mark big", "aria-hidden": "true" }, el("span", { class: "glyph" })),
-        el("div", {},
-          el("div", { class: "about-name", text: "Claude Passerelle" }),
-          el("div", { class: "muted", text: tr("version_v", { v: st.version || "?" }) }),
-          el("div", { class: "about-st", text: tr("about_st") }),
+    about: () => {
+      const up = S.state?.update || {};
+      const status = up.available ? tr("update_avail", { v: up.latest }) : up.error ? tr("update_err", { e: up.error }) : up.checked_at ? tr("up_to_date") : "";
+      const when = up.checked_at ? tr("checked_at", { t: new Date(up.checked_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) }) : "";
+      const checkBtn = el("button", { class: "btn", type: "button", onclick: async () => {
+        checkBtn.disabled = true;
+        try { const r = await call("update.check"); if (S.state) S.state.update = r; renderUpdatePill(); } catch (e) { toast(String(e), "bad"); }
+        paint();
+      } }, icon("refresh"), tr("check_now"));
+      const checking = st.config?.app?.check_updates !== false;
+      return [
+        el("div", { class: "about" },
+          el("div", { class: "mark big", "aria-hidden": "true" }, el("span", { class: "glyph" })),
+          el("div", {},
+            el("div", { class: "about-name", text: "Claude Passerelle" }),
+            el("div", { class: "muted", text: tr("version_v", { v: up.current || st.version || "?" }) }),
+            el("div", { class: "about-st" + (up.available ? " hot" : up.error ? " bad" : ""), text: [status, when].filter(Boolean).join(" · ") }),
+          ),
+          el("div", { class: "about-act" }, up.available
+            ? el("button", { class: "btn ink", type: "button", onclick: () => { m.close(); openUpdate(); } }, icon("download"), tr("update_go"))
+            : checkBtn),
         ),
-        el("div", { class: "about-act" },
-          el("button", { class: "btn flat", type: "button", onclick: () => invoke("open_url", { url: "https://github.com/moukrea/ClaudePasserelle" }).catch((e) => toast(String(e), "bad")) }, icon("external"), tr("source")),
-        ),
-      ),
-      el("p", { class: "muted small", text: tr("about_note") }),
-    ],
+        settingsRow(tr("s_check_updates"), tr("h_check_updates"), toggle({ checked: checking, onChange: (v) => act(async () => {
+          const cfg = await call("settings.get");
+          cfg.app = { ...(cfg.app || {}), check_updates: v };
+          await call("settings.set", { settings: cfg });
+          S.state = await call("state");
+        }) })),
+        el("p", { class: "muted small" },
+          el("a", { href: "#", onclick: (e) => { e.preventDefault(); invoke("open_url", { url: "https://github.com/moukrea/ClaudePasserelle" }).catch((er) => toast(String(er), "bad")); } }, tr("source")),
+          " · ", tr("about_note")),
+      ];
+    },
   };
   const LABELS = trMap("set_", Object.keys(panes));
   function paint() {
@@ -1147,6 +1304,7 @@ async function boot() {
   await loadModels();
   renderPage();
   maybePromptMod();
+  maybeCheckUpdate(600000);
   setInterval(async () => {
     const was = S.offline;
     try {

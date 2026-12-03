@@ -418,6 +418,10 @@ impl Host {
 pub struct Hosts {
     #[serde(rename = "host")]
     pub hosts: Vec<Host>,
+    /// Native only (`routing.native_only`): no host serves, whatever its
+    /// own switch says. Not saved: the setting is the source.
+    #[serde(skip)]
+    pub suspended: bool,
 }
 
 impl Hosts {
@@ -468,12 +472,27 @@ impl Hosts {
     }
 
     pub fn enabled(&self) -> impl Iterator<Item = &Host> {
-        self.hosts.iter().filter(|h| h.enabled)
+        let suspended = self.suspended;
+        self.hosts.iter().filter(move |h| h.enabled && !suspended)
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn native_only_sets_every_host_aside() {
+        let mut hosts = super::Hosts::default();
+        hosts.hosts.push(super::Host {
+            id: "a".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(hosts.enabled().count(), 1);
+        hosts.suspended = true;
+        assert_eq!(hosts.enabled().count(), 0);
+        assert!(hosts.hosts[0].enabled, "each host keeps its own switch");
+    }
 
     #[test]
     fn an_account_follows_its_plan_address_and_back() {

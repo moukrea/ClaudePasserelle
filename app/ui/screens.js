@@ -130,7 +130,7 @@ function renderProviders() {
     return;
   }
   const hosts = PV.list.filter((p) => p.id !== "claude-code");
-  const list = el("div", { class: "pv-list" });
+  const list = el("div", { class: "pv-list" + (S.state?.native_only ? " native-only" : "") });
   const paint = () => {
     const shown = PV.list.filter((p) => matches(PV.query, p.id === "claude-code" ? "Claude Code Anthropic" : p.label,
       p.kind, p.provider_key, p.plan, p.base_url, PROVIDER_NAME[p.provider_key]));
@@ -143,6 +143,8 @@ function renderProviders() {
       headBtn("refresh", tr("pv_sync_all"), () => syncAllHosts()),
       el("button", { class: "btn ink", type: "button", onclick: () => addProviderFlow() }, icon("plus"), tr("pv_add")),
     ]),
+    S.state?.native_only ? el("div", { class: "pv-native" }, icon("alert"), el("span", { text: tr("pv_native_only") }),
+      el("button", { class: "btn", type: "button", onclick: () => setNativeOnly(false) }, tr("pv_native_only_go"))) : null,
     el("div", { class: "toolbar sc-toolbar" }, searchBox("providers", PV.query, tr("pv_search"), (v) => { PV.query = v; paint(); })),
     list,
     hosts.length ? null : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("plus")), el("span", { text: tr("pv_empty") })),
@@ -183,7 +185,7 @@ function claudeCodeRow(p) {
   const win = (label, w) => w
     ? meterRow(label, Math.round((w.utilization || 0) * 100), 100, `${Math.round((w.utilization || 0) * 100)} %`, w.resets_at ? tr("pv_resets", { t: fmtAt(w.resets_at) }) : "")
     : meterRow(label, 0, 0, "—");
-  return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
+  return el("article", { class: "pv-row pv-cc" + (p.enabled ? "" : " off") },
     providerAvatar("claude_code"),
     el("div", { class: "pv-id" },
       el("div", { class: "pv-name", text: "Claude Code" }),

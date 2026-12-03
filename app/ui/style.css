@@ -822,3 +822,15 @@ svg.brand { fill: currentColor; stroke: none; }
 .sc-toolbar .sc-search { max-width: 360px; height: 38px; }
 .tr-toolbar .sc-search { flex: 1 1 200px; max-width: 300px; height: 38px; margin-right: auto; }
 .ad-flow > .sc-search { height: 40px; }
+
+/* quick switch in the bar: native only / native + providers */
+.mode-sw { display: inline-flex; background: var(--soft); border-radius: 999px; padding: 3px; gap: 2px; }
+.mode-sw button { border: 0; background: none; height: 26px; padding: 0 11px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--ink-3); transition: color .2s, background .2s; white-space: nowrap; }
+.mode-sw button:hover { color: var(--ink); }
+.mode-sw button.sel { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.frame.booting #mode { visibility: hidden; }
+.pv-native { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 14px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 10%, var(--card)); font-size: 13.5px; color: var(--ink-2); }
+.pv-native > svg { width: 17px; height: 17px; color: var(--accent); flex: none; }
+.pv-native span { flex: 1; min-width: 0; }
+.pv-list.native-only .pv-row:not(.pv-cc) { opacity: .5; }
+.pv-native { margin-bottom: 0; }

@@ -37,13 +37,18 @@ pub struct AppState {
     pub ranking: Ranking,
     /// Quota, pauses and pins of the tier router.
     pub tiers: TierState,
+    /// The last look for a newer release.
+    pub update: crate::update::UpdateState,
+    /// The last report to Claude Bascule.
+    pub bascule: crate::bascule::BasculeState,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
 
 impl AppState {
     pub fn load(paths: Paths, config: Settings) -> Result<Self> {
-        let hosts = Hosts::load(&paths.hosts_file())?;
+        let mut hosts = Hosts::load(&paths.hosts_file())?;
+        hosts.suspended = config.routing.native_only;
         let vault = Vault::load(&paths.vault_file())?;
         let catalog = CatalogCache::load(&paths.models_cache())?;
         let mut state = AppState {
@@ -60,6 +65,11 @@ impl AppState {
             last_main_model: None,
             ranking: Ranking::default(),
             tiers: TierState::default(),
+            update: crate::update::UpdateState {
+                current: crate::VERSION.to_string(),
+                ..Default::default()
+            },
+            bascule: Default::default(),
         };
         state.refresh_ranking_match();
         state.rebuild_aliases();
@@ -83,6 +93,11 @@ impl AppState {
             last_main_model: None,
             ranking: Ranking::default(),
             tiers: TierState::default(),
+            update: crate::update::UpdateState {
+                current: crate::VERSION.to_string(),
+                ..Default::default()
+            },
+            bascule: Default::default(),
         }
     }
 
@@ -316,6 +331,9 @@ impl AppState {
 
         serde_json::json!({
             "version": self.version,
+            "update": self.update,
+            "native_only": self.config.routing.native_only,
+            "bascule": crate::bascule::status(self),
             "started_at": self.started_at,
             "proxy": self.proxy,
             "config": self.config,

@@ -167,7 +167,7 @@ export const register: Register = (on) => {
     if (!e.agentId) {
       const m = await foreign($, e.model).catch(() => null)
       const shown = await servedLabel($, e.model).catch(() => undefined)
-      $.ui.status(shown ? `passerelle · ${shown}` : undefined)
+      $.ui.status(shown)
       // Switching between Claude and a third-party model mid-thread: render the
       // tool descriptions again, once, for the new kind of model.
       const isForeign = m !== null
@@ -179,7 +179,7 @@ export const register: Register = (on) => {
     // The answer is in: Passerelle has pinned the model that really served it.
     if (!e.agentId && tierOf(e.model)) {
       const shown = await servedLabel($, e.model).catch(() => undefined)
-      $.ui.status(shown ? `passerelle · ${shown}` : undefined)
+      $.ui.status(shown)
     }
     return result
   })
@@ -333,6 +333,8 @@ export const register: Register = (on) => {
       lines.push(
         `Coaching this session: ${counts.sleep} sleep refused, ${counts.relaunch} relaunch refused, ${counts.poll} polling refused, ${counts.follow} follow refused, ${counts.needsUser} user-only failures noted, ${counts.ampersand} trailing & turned into background, ${counts.notified} completions coached, ${counts.repeat} repeated failure refused, ${counts.prefixes} Edit fixed, ${counts.context} hint added.`,
       )
+    } else if (tierOf(model)) {
+      lines.push(`Model: ${model}, served by a Claude model right now. The mod stays out.`)
     } else if (isPasserelle(model)) {
       lines.push(`Model: ${model}, a Claude model served through Passerelle. The mod stays out.`)
     } else {

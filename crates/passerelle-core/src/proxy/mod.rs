@@ -284,7 +284,7 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
         }
     }
 
-    forward_native(&proxy, parts, bytes).await
+    forward_native(&proxy, parts, bytes, None).await
 }
 
 /// The route a tier row settles on for this request.
@@ -384,7 +384,7 @@ async fn forward_tier_row(
                 .or_else(|| st.tiers.paused_until("anthropic", now).map(|p| p.until))
         };
         if blocked.is_none_or(|until| until <= now) {
-            let attempt = forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone()).await;
+            let attempt = forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone(), Some(row.clone())).await;
             if let Err(error) = &attempt {
                 tracing::warn!(row = %row, error = %format!("{error:#}"), "the native Claude attempt could not be sent; falling back to the list");
                 record_attempt(proxy, &row, "anthropic", &effort, 502, &format!("{error:#}"));
@@ -472,7 +472,7 @@ async fn forward_tier_row(
         let key = choice.key().to_string();
         let response = match &choice {
             TierChoice::Native(model) => {
-                forward_native_as(proxy, parts.clone(), bytes.clone(), model.clone()).await
+                forward_native_as(proxy, parts.clone(), bytes.clone(), model.clone(), Some(row.clone())).await
             }
             TierChoice::Candidate(candidate) => {
                 let Some((host_id, upstream_id)) = candidate.key.split_once('/') else {
@@ -684,6 +684,7 @@ async fn forward_native_as(
     parts: axum::http::request::Parts,
     bytes: Bytes,
     model: String,
+    row: Option<String>,
 ) -> Result<Response> {
     let mut body: Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
@@ -691,7 +692,7 @@ async fn forward_native_as(
         object.insert("model".into(), Value::String(model));
     }
     let bytes = Bytes::from(serde_json::to_vec(&body)?);
-    forward_native(proxy, parts, bytes).await
+    forward_native(proxy, parts, bytes, row).await
 }
 
 fn request_model(bytes: &[u8]) -> Option<String> {
@@ -877,10 +878,12 @@ fn estimate_tokens(model: &str, bytes: &[u8]) -> Response {
     .into_response()
 }
 
+/// `row`: the tier row this native request serves, for the usage record.
 async fn forward_native(
     proxy: &Proxy,
     parts: axum::http::request::Parts,
     bytes: Bytes,
+    row: Option<String>,
 ) -> Result<Response> {
     let native_model = if parts.uri.path() == "/v1/messages" {
         request_model(&bytes)
@@ -944,12 +947,13 @@ async fn forward_native(
             let tier = classify_tier(&model).map(|t| t.as_str().to_string());
             let mut meta = crate::usage::from_headers(
                 &parts.headers,
-                model.clone(),
+                row.clone().unwrap_or_else(|| model.clone()),
                 model,
                 "anthropic".into(),
                 tier,
                 None,
             );
+            meta.row = row;
             meta.quota_status = headers
                 .get("anthropic-ratelimit-unified-status")
                 .and_then(|v| v.to_str().ok())

@@ -384,9 +384,13 @@ async fn forward_tier_row(
                 .or_else(|| st.tiers.paused_until("anthropic", now).map(|p| p.until))
         };
         if blocked.is_none_or(|until| until <= now) {
-            if let Ok(mut response) =
-                forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone()).await
-            {
+            let attempt = forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone()).await;
+            if let Err(error) = &attempt {
+                tracing::warn!(row = %row, error = %format!("{error:#}"), "the native Claude attempt could not be sent; falling back to the list");
+                record_attempt(proxy, &row, "anthropic", &effort, 502, &format!("{error:#}"));
+                previous = Some("anthropic".to_string());
+            }
+            if let Ok(mut response) = attempt {
                 if !needs_fallback(&mut response).await {
                     let mut st = proxy.state.write().expect("state lock");
                     if !session.is_empty() {
@@ -895,6 +899,11 @@ async fn forward_native(
 
     for (name, value) in parts.headers.iter() {
         if name == "host" || is_hop_by_hop(name) {
+            continue;
+        }
+        // The body may have been rewritten (a tier row renames the model):
+        // the client sets the length of what it actually sends.
+        if name == axum::http::header::CONTENT_LENGTH {
             continue;
         }
         // The usage tap parses SSE; ask for identity so it sees plain events.
@@ -1888,6 +1897,57 @@ mod tests {
         );
 
         handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_tier_row_is_served_by_claude_while_the_quota_holds() {
+        use axum::routing::post;
+        use std::sync::Mutex;
+
+        // The native upstream: it records the model it was asked for. The
+        // renamed body is shorter than the original, so a stale
+        // content-length would make this request fail before it is sent.
+        let seen_model = Arc::new(Mutex::new(None::<String>));
+        let seen = seen_model.clone();
+        let mock = Router::new().route(
+            "/v1/messages",
+            post(move |body: Bytes| async move {
+                let value: Value = serde_json::from_slice(&body).unwrap();
+                *seen.lock().unwrap() =
+                    value.get("model").and_then(Value::as_str).map(str::to_string);
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    r#"{"id":"msg_native","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":1}}"#,
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+        let mut config = crate::config::Settings::default();
+        config.proxy.listen = "127.0.0.1:0".into();
+        config.proxy.native_upstream = format!("http://{mock_addr}");
+        config.profile_prompt = false;
+        let paths = crate::paths::Paths::for_root(
+            std::env::temp_dir().join(format!("passerelle-row-test-{}", uuid::Uuid::new_v4())),
+        );
+        let state = Arc::new(std::sync::RwLock::new(AppState::new(paths, config)));
+        let handle = start(state).await.unwrap();
+        let resp = reqwest::Client::new()
+            .post(format!("{}/v1/messages", handle.base_url()))
+            .header("x-claude-code-session-id", "sess-row")
+            .json(&json!({
+                "model": "passerelle/claude-tier-haiku-auto",
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(seen_model.lock().unwrap().as_deref(), Some("claude-haiku-5-5"));
     }
 
     #[tokio::test]

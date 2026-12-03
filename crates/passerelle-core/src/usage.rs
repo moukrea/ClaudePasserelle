@@ -108,11 +108,12 @@ fn pricing_cost(meta: &Meta, input: u64, output: u64, read: u64, write: u64) -> 
         per_mtok(output, p.output),
         per_mtok(read, p.cache_read),
         per_mtok(write, p.cache_write),
-    ] {
-        if let Some(part) = part {
-            cost += part;
-            any = true;
-        }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        cost += part;
+        any = true;
     }
     any.then_some(cost)
 }
@@ -261,9 +262,10 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
                     }
                     buf.extend_from_slice(&bytes);
                     // A one-piece answer is read whole once it has arrived.
-                    while is_sse {
-                        let Some(event) = crate::providers::openai::take_event(&mut buf) else { break };
-                        parse_usage_event(&event, &mut input, &mut output, &mut read, &mut write);
+                    if is_sse {
+                        while let Some(event) = crate::providers::openai::take_event(&mut buf) {
+                            parse_usage_event(&event, &mut input, &mut output, &mut read, &mut write);
+                        }
                     }
                     yield Ok::<Bytes, axum::Error>(bytes);
                 }

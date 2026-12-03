@@ -23,6 +23,7 @@ pub fn base_url() -> String {
         .to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn forward(
     client: &reqwest::Client,
     base: &str,

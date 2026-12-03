@@ -266,8 +266,8 @@ pub fn build_with_tiers(
         let mut tiers = tier_rows_inner(hosts, cache, tier_rows, picker, ranking);
         // The tier rows come first: they are the way in.
         tiers.rows.append(&mut out.rows);
-        tiers.model_settings.extend(out.model_settings.into_iter());
-        tiers.aliases.extend(out.aliases.into_iter());
+        tiers.model_settings.extend(out.model_settings);
+        tiers.aliases.extend(out.aliases);
         return tiers;
     }
     out

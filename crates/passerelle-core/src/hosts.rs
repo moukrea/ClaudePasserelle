@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn bearer_by_default_and_raw_key_for_codebuddy() {
-        let mut host = Host::new(HostKind::OpenAI, "OpenAI");
+        let host = Host::new(HostKind::OpenAI, "OpenAI");
         assert_eq!(host.credential_header(), "authorization");
         assert!(host.credential_is_bearer());
 

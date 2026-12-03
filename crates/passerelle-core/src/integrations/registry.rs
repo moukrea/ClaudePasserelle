@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn keys_are_unique_and_sorted_within_each_section() {
-        let mut keys: Vec<&str> = INTEGRATIONS.iter().map(|i| i.key).collect();
+        let keys: Vec<&str> = INTEGRATIONS.iter().map(|i| i.key).collect();
         let unique = {
             let mut copy = keys.clone();
             copy.sort_unstable();

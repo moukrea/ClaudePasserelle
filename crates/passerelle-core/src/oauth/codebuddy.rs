@@ -63,8 +63,8 @@ pub async fn start(client: &reqwest::Client) -> Result<CodeBuddyStart> {
         state: Option<String>,
         #[serde(default)]
         auth_url: Option<String>,
-        #[serde(default)]
-        authUrl: Option<String>,
+        #[serde(default, rename = "authUrl")]
+        auth_url_camel: Option<String>,
         #[serde(default)]
         expires_in: Option<u64>,
         #[serde(default)]
@@ -83,7 +83,7 @@ pub async fn start(client: &reqwest::Client) -> Result<CodeBuddyStart> {
         .context("CodeBuddy state response has no state")?;
     let verification_url = parsed
         .auth_url
-        .or(parsed.authUrl)
+        .or(parsed.auth_url_camel)
         .unwrap_or_else(|| format!("{}/login?state={state}", base_url()));
     Ok(CodeBuddyStart {
         state,

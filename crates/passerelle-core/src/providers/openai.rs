@@ -17,6 +17,7 @@ use url::Url;
 
 const MAX_TOOL_SCHEMA_DEPTH: usize = 32;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn forward(
     client: &reqwest::Client,
     host: &Host,
@@ -948,6 +949,8 @@ pub(crate) fn take_event(buf: &mut BytesMut) -> Option<Bytes> {
     }
 }
 
+// The block is announced (yields) between the check and the insert.
+#[allow(clippy::map_entry)]
 fn patch_stream(
     upstream: reqwest::Response,
     virtual_model: String,

@@ -759,12 +759,7 @@ pub fn candidates(
         if let Some(via) = row.via_cli.as_deref() {
             // A model its provider only serves through its own CLI is out:
             // Passerelle speaks the HTTP APIs.
-            let unusable = ranking
-                .snapshot
-                .clis
-                .iter()
-                .find(|c| c.key == via)
-                .is_none();
+            let unusable = !ranking.snapshot.clis.iter().any(|c| c.key == via);
             if unusable {
                 excluded.push(Excluded::new(&matched, row, Exclusion::CliRequired));
                 continue;

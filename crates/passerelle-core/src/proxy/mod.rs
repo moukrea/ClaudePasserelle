@@ -287,22 +287,6 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
     forward_native(&proxy, parts, bytes, None).await
 }
 
-/// The route a tier row settles on for this request.
-enum TierChoice {
-    /// The native Claude model of that tier.
-    Native(String),
-    /// A catalog model of an enabled host.
-    Candidate(crate::ranking::Candidate),
-}
-
-impl TierChoice {
-    fn key(&self) -> &str {
-        match self {
-            TierChoice::Native(_) => "anthropic",
-            TierChoice::Candidate(candidate) => &candidate.key,
-        }
-    }
-}
 
 /// Serve a tier row: Claude first while its quota holds, then the session's
 /// pin, then the ranked list. A candidate that refuses before the first byte
@@ -442,16 +426,17 @@ async fn forward_tier_row(
                 .map(str::to_string)
         }
     };
-    let mut order: Vec<TierChoice> = Vec::new();
+    // The native attempt came first, above; these are catalog models only.
+    let mut order: Vec<crate::ranking::Candidate> = Vec::new();
     if let Some(pinned) = pinned {
         if let Some(position) = candidates.iter().position(|c| c.key == pinned) {
             let mut pinned_candidate = candidates[position].clone();
             pinned_candidate.key = pinned;
-            order.push(TierChoice::Candidate(pinned_candidate));
+            order.push(pinned_candidate);
         }
     }
     for candidate in candidates {
-        if order.iter().any(|choice| choice.key() == candidate.key) {
+        if order.iter().any(|choice| choice.key == candidate.key) {
             continue;
         }
         // Paused candidates are skipped without being tried.
@@ -464,29 +449,22 @@ async fn forward_tier_row(
         if paused {
             continue;
         }
-        order.push(TierChoice::Candidate(candidate));
+        order.push(candidate);
     }
 
     let mut last_error: Option<Response> = None;
-    for choice in order {
-        let key = choice.key().to_string();
-        let response = match &choice {
-            TierChoice::Native(model) => {
-                forward_native_as(proxy, parts.clone(), bytes.clone(), model.clone(), Some(row.clone())).await
-            }
-            TierChoice::Candidate(candidate) => {
-                let Some((host_id, upstream_id)) = candidate.key.split_once('/') else {
-                    continue;
-                };
-                let route = Route {
-                    host_id: host_id.to_string(),
-                    upstream_id: upstream_id.to_string(),
-                    virtual_model: row.clone(),
-                    fallback_from: previous.clone(),
-                };
-                forward_route(proxy, parts.clone(), bytes.clone(), route).await
-            }
+    for candidate in order {
+        let key = candidate.key.clone();
+        let Some((host_id, upstream_id)) = candidate.key.split_once('/') else {
+            continue;
         };
+        let route = Route {
+            host_id: host_id.to_string(),
+            upstream_id: upstream_id.to_string(),
+            virtual_model: row.clone(),
+            fallback_from: previous.clone(),
+        };
+        let response = forward_route(proxy, parts.clone(), bytes.clone(), route).await;
         let Ok(mut response) = response else {
             continue;
         };
@@ -1766,10 +1744,12 @@ mod tests {
             "response should carry the virtual alias: {text}"
         );
         assert!(!text.contains("upstream/model"));
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.auth.as_deref(), Some("Bearer test-key"));
-        assert_eq!(seen.model.as_deref(), Some("deepseek/deepseek-v3.2:free"));
-        assert_eq!(seen.session.as_deref(), Some("sess-1"));
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.auth.as_deref(), Some("Bearer test-key"));
+            assert_eq!(seen.model.as_deref(), Some("deepseek/deepseek-v3.2:free"));
+            assert_eq!(seen.session.as_deref(), Some("sess-1"));
+        }
 
         handle.stop().await;
     }

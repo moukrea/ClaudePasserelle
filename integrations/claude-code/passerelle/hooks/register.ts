@@ -11,7 +11,7 @@
 // 3. A status entry and /passerelle say when the mod is acting.
 
 import type { EngineInterface, PromptComposeSection, Register } from 'claude-code'
-import { isAnthropic, isPasserelle, lookup, type Model, tierOf, tierModel } from './catalog'
+import { isAnthropic, isPasserelle, lookup, type Model, tierOf, tierModel, servedLabel } from './catalog'
 import {
   callKey,
   contextFor,
@@ -166,7 +166,8 @@ export const register: Register = (on) => {
     modelOf.set(e.agentId ?? MAIN, e.model)
     if (!e.agentId) {
       const m = await foreign($, e.model).catch(() => null)
-      $.ui.status(m ? `passerelle · ${m.label}` : undefined)
+      const shown = await servedLabel($, e.model).catch(() => undefined)
+      $.ui.status(shown ? `passerelle · ${shown}` : undefined)
       // Switching between Claude and a third-party model mid-thread: render the
       // tool descriptions again, once, for the new kind of model.
       const isForeign = m !== null
@@ -174,7 +175,13 @@ export const register: Register = (on) => {
       if (switched) $.ui.invalidate('tool.describe')
       describedForeign = isForeign
     }
-    return yield* next(e)
+    const result = yield* next(e)
+    // The answer is in: Passerelle has pinned the model that really served it.
+    if (!e.agentId && tierOf(e.model)) {
+      const shown = await servedLabel($, e.model).catch(() => undefined)
+      $.ui.status(shown ? `passerelle · ${shown}` : undefined)
+    }
+    return result
   })
 
   // A new request from the person starts a fresh count of repeated failures;
@@ -313,6 +320,8 @@ export const register: Register = (on) => {
     const m = await foreign($, model).catch(() => null)
     const k = (n: number) => `${(n / 1000).toFixed(1)}k`
     const lines = [`Passerelle mod ${await version($)}`.trim()]
+    const served = await servedLabel($, model).catch(() => undefined)
+    if (served) lines.push(`Served by: ${served}`)
     if (m) {
       lines.push(
         `Model: ${m.label}${m.upstream ? ` (${m.upstream}${m.host ? ` via ${m.host}` : ''})` : ''}. The mod is active.`,

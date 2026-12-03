@@ -200,3 +200,41 @@ export async function tierModel($: EngineInterface, row: string): Promise<Model 
   }
   return { alias: row, label: `Passerelle ${name}`, upstream: '', host: '' }
 }
+
+/** "openrouter-26c6d6ad" → "openrouter". */
+const hostName = (host: string): string => host.replace(/-[0-9a-f]+$/, '')
+
+const TIER_LABEL = (tier: string): string => `${tier[0].toUpperCase()}${tier.slice(1)}`
+
+/**
+ * What the status line shows for a `passerelle/*` model: the row, then the
+ * model that really answers it. For a tier row this is the session's pin,
+ * which Passerelle rewrites each time a request is served; before the first
+ * answer, the model it would pick now.
+ */
+export async function servedLabel($: EngineInterface, model: string): Promise<string | undefined> {
+  if (!isPasserelle(model)) return undefined
+  const tier = tierOf(model)
+  if (!tier) {
+    const m = await lookup($, model)
+    return m.host ? `${m.label} · ${hostName(m.host)}` : m.label
+  }
+  const row = `${TIER_LABEL(tier)} tier${model.endsWith('-handpicked') ? ' (handpicked)' : ''}`
+  const states = await stateDirs($)
+  const pinsText = await readFirst($, states.map((d) => `${d}/pins.json`))
+  let key: string | undefined
+  try {
+    const parsed = pinsText ? JSON.parse(pinsText) : []
+    const pins = (Array.isArray(parsed) ? parsed : Object.values(parsed)) as Pin[]
+    const session = await $.session.id()
+    key = pins.find((p) => p.session === session && p.row === model)?.key
+  } catch {}
+  if (key === 'anthropic' || key === 'native') return `${row} → Claude ${TIER_LABEL(tier)}`
+  if (key) {
+    if (!byKey.has(key)) await lookup($, model)
+    const m = byKey.get(key)
+    return `${row} → ${m ? `${m.label} · ${hostName(m.host)}` : key}`
+  }
+  const next = await tierModel($, model)
+  return next ? `${row} → ${next.label}` : `${row} → Claude ${TIER_LABEL(tier)}`
+}

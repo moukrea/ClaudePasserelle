@@ -369,3 +369,40 @@ test('a tier row gets the help while Claude is paused by a refusal without quota
   const { sections } = await $.prompt.compose(compose(ROW))
   expect(coached(sections.map((s) => s.id))).toBe(true)
 })
+
+// ---------- status line ----------
+const served = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
+  const { text } = await $.command.run({
+    command: 'passerelle',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  })
+  return text.split('\n').find((l: string) => l.startsWith('Served by: '))?.slice('Served by: '.length)
+}
+
+test('a tier row names the model that really served it', async ($, on) => {
+  await engine(on, ROW, { [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: DEEPSEEK_KEY }]) })
+  expect(await served($)).toBe('Opus tier → DeepSeek V4.1 Flash · mistral')
+})
+
+test('a tier row says Claude when Claude served it', async ($, on) => {
+  await engine(on, ROW, { [PINS]: JSON.stringify([{ session: 'sess-1', row: ROW, key: 'anthropic' }]) })
+  expect(await served($)).toBe('Opus tier → Claude Opus')
+})
+
+test('before any answer, a tier row shows what it would pick', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: JSON.stringify({ status: 'allowed' }) })
+  expect(await served($)).toBe('Opus tier → Claude Opus')
+})
+
+test('a plain alias shows its model and host, a native model nothing', async ($, on) => {
+  const deepseek = await aliasFor(DEEPSEEK_KEY)
+  await engine(on, deepseek)
+  expect(await served($)).toBe('DeepSeek V4.1 Flash · mistral')
+})
+
+test('a native model shows no served-by line', async ($, on) => {
+  await engine(on, 'claude-opus-5-5')
+  expect(await served($)).toBe(undefined)
+})

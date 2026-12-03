@@ -251,6 +251,17 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
                     }
                     return forward_tier_row(&proxy, parts, bytes, tier, mode).await;
                 }
+                // The session runs on a tier row: Claude Code's own Fable,
+                // Opus, Sonnet and Haiku calls (subagents, compaction, titles)
+                // go to Passerelle's row of that tier.
+                if let Some((tier, mode)) =
+                    internal_tier_row(&proxy, &rows, class, session.as_deref(), &model)
+                {
+                    if parts.uri.path().ends_with("/count_tokens") {
+                        return Ok(estimate_tokens(&model, &bytes));
+                    }
+                    return forward_tier_row(&proxy, parts, bytes, tier, mode).await;
+                }
             }
 
             let decision = if model.starts_with(crate::settings::claude::ALIAS_PREFIX) {
@@ -800,6 +811,39 @@ fn session_id(headers: &HeaderMap) -> Option<String> {
         .and_then(|v| v.to_str().ok())
         .filter(|v| !v.is_empty() && v.len() <= 256)
         .map(str::to_string)
+}
+
+/// The tier row an internal request of Claude Code goes to when the session's
+/// main model is itself a tier row: the same mode on the request's tier, or
+/// that tier's `(auto)` row. The auto-mode classifier, pinned to native Haiku,
+/// stays native: Claude Code sends it as `auxiliary`, like session titles, so
+/// both stay on Claude.
+fn internal_tier_row(
+    proxy: &Proxy,
+    rows: &crate::config::TierRowsSettings,
+    class: crate::config::RequestClass,
+    session: Option<&str>,
+    model: &str,
+) -> Option<(crate::config::Tier, crate::config::TierRowMode)> {
+    use crate::config::{RequestClass, TierRowMode};
+    if class == RequestClass::Main || !rows.enabled {
+        return None;
+    }
+    let tier = classify_tier(model)?;
+    let st = proxy.state.read().expect("state lock");
+    if class == RequestClass::Auxiliary
+        && st.config.safety.auto_mode_native
+        && model.starts_with(crate::settings::claude::AUTO_MODE_NATIVE_MODEL)
+    {
+        return None;
+    }
+    let main = st.main_model_for(session)?;
+    let (_, main_mode) = rows.row_for(&main)?;
+    let available: Vec<_> = rows.rows();
+    [main_mode, TierRowMode::Auto]
+        .into_iter()
+        .find(|mode| available.contains(&(tier, *mode)))
+        .map(|mode| (tier, mode))
 }
 
 fn request_class(headers: &HeaderMap) -> crate::config::RequestClass {
@@ -1951,6 +1995,76 @@ mod tests {
             seen_model.lock().unwrap().as_deref(),
             Some("claude-haiku-5-5")
         );
+    }
+
+    #[tokio::test]
+    async fn claude_codes_own_tier_calls_follow_the_sessions_tier_row() {
+        use axum::routing::post;
+
+        let mock = Router::new().route(
+            "/v1/messages",
+            post(|| async {
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    r#"{"id":"msg_native","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":1}}"#,
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+        let mut config = crate::config::Settings::default();
+        config.proxy.listen = "127.0.0.1:0".into();
+        config.proxy.native_upstream = format!("http://{mock_addr}");
+        config.profile_prompt = false;
+        let paths = crate::paths::Paths::for_root(
+            std::env::temp_dir().join(format!("passerelle-row-test-{}", uuid::Uuid::new_v4())),
+        );
+        let state = Arc::new(std::sync::RwLock::new(AppState::new(paths, config)));
+        let handle = start(state.clone()).await.unwrap();
+        let client = reqwest::Client::new();
+        let send = |model: &'static str, agent: bool| {
+            let mut req = client
+                .post(format!("{}/v1/messages", handle.base_url()))
+                .header("x-claude-code-session-id", "sess-int");
+            if agent {
+                req = req.header("x-claude-code-agent-id", "agent-1");
+            }
+            req.json(&json!({
+                "model": model,
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}]
+            }))
+            .send()
+        };
+        // The session picks the Opus row, then a subagent asks for Sonnet.
+        assert_eq!(
+            send("passerelle/tier/opus-auto", false)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            send("claude-sonnet-5-5", true).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let rows: Vec<String> = state
+            .read()
+            .unwrap()
+            .tiers
+            .pins()
+            .into_iter()
+            .filter(|p| p.session == "sess-int")
+            .map(|p| p.row)
+            .collect();
+        assert!(
+            rows.contains(&"passerelle/tier/sonnet-auto".to_string()),
+            "{rows:?}"
+        );
+        handle.stop().await;
     }
 
     #[tokio::test]

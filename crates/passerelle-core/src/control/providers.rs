@@ -1,0 +1,381 @@
+//! The Providers screen: each provider's state as the router knows it, its
+//! remaining credits when the provider tells, and a probe that clears its
+//! pauses when it answers again.
+
+use crate::config::Tier;
+use crate::hosts::HostKind;
+use crate::state::{AppState, SharedState};
+use crate::tiers::PauseReason;
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// The pseudo-provider id of Claude Code's own models.
+pub const CLAUDE_CODE: &str = "claude-code";
+
+/// Credits answers, kept five minutes: the screen refreshes often.
+static CREDITS: Mutex<Option<HashMap<String, (Instant, Value)>>> = Mutex::new(None);
+const CREDITS_TTL: Duration = Duration::from_secs(300);
+
+/// One line per provider, Claude Code first.
+pub async fn status(state: &SharedState) -> Result<Value> {
+    let (claude, mut hosts, wanted) = {
+        let st = state.read().expect("state lock");
+        let now = crate::ranking::now_ms();
+        let claude = claude_code(&st, now);
+        let hosts: Vec<Value> = st.hosts.hosts.iter().map(|h| host(&st, h, now)).collect();
+        // The providers whose API reports a balance, with their key.
+        let wanted: Vec<(String, HostKind, String, String)> = st
+            .hosts
+            .hosts
+            .iter()
+            .filter(|h| h.enabled && h.kind == HostKind::OpenRouter)
+            .filter_map(|h| {
+                let key = st.vault.get(&h.secret_key())?.to_string();
+                Some((h.id.clone(), h.kind, h.base_url().ok()?, key))
+            })
+            .collect();
+        (claude, hosts, wanted)
+    };
+    for (id, kind, base, key) in wanted {
+        if let Some(credits) = credits(&id, kind, &base, &key).await {
+            if let Some(entry) = hosts.iter_mut().find(|h| h["id"] == id.as_str()) {
+                entry["credits"] = credits;
+            }
+        }
+    }
+    let mut out = vec![claude];
+    out.extend(hosts);
+    Ok(Value::Array(out))
+}
+
+fn claude_code(st: &AppState, now: u64) -> Value {
+    let quota = &st.tiers.quota;
+    let paused = st.tiers.paused_until("anthropic", now);
+    let blocked = quota.blocked_until().filter(|until| *until > now);
+    let (state, until, reset_known) = if !st.config.tier_rows.claude_first {
+        ("off", None, false)
+    } else if let Some(until) = blocked {
+        ("limited", Some(until), true)
+    } else if let Some(p) = paused {
+        ("limited", Some(p.until), p.reset_known)
+    } else {
+        ("ok", None, false)
+    };
+    let models: serde_json::Map<String, Value> =
+        [Tier::Fable, Tier::Opus, Tier::Sonnet, Tier::Haiku]
+            .iter()
+            .filter_map(|t| {
+                st.ranking
+                    .snapshot
+                    .claude
+                    .get(t.as_str())
+                    .map(|m| (t.as_str().to_string(), json!(m)))
+            })
+            .collect();
+    json!({
+        "id": CLAUDE_CODE,
+        "kind": "anthropic_native",
+        "label": "Claude Code",
+        "enabled": st.config.tier_rows.claude_first,
+        "state": state,
+        "until": until,
+        "reset_known": reset_known,
+        "quota": quota,
+        "models": models,
+    })
+}
+
+fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
+    let (models, free) = st
+        .catalog
+        .get(&host.id)
+        .map(|c| (c.models.len(), c.models.iter().filter(|m| m.free).count()))
+        .unwrap_or((0, 0));
+    let has_key = st.vault.has(&host.secret_key());
+    let pauses: Vec<_> = st
+        .tiers
+        .pauses()
+        .into_iter()
+        .filter(|p| p.host_id == host.id && p.active(now))
+        .collect();
+    let auth = pauses.iter().find(|p| p.reason == PauseReason::AuthFailed);
+    let quota: Vec<_> = pauses
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.reason,
+                PauseReason::QuotaAllowance | PauseReason::QuotaCredits
+            )
+        })
+        .collect();
+    let (state, reason, until, reset_known, error) = if !host.enabled {
+        ("off", None, None, false, None)
+    } else if host.requires_key() && !has_key && host.kind != HostKind::OpenCode {
+        ("needs_key", None, None, false, None)
+    } else if let Some(p) = auth {
+        (
+            "auth",
+            Some(p.reason.as_str()),
+            Some(p.until),
+            false,
+            p.last_error.clone(),
+        )
+    } else if let Some(first) = quota.iter().min_by_key(|p| p.until) {
+        (
+            "limited",
+            Some(first.reason.as_str()),
+            Some(first.until),
+            quota.iter().all(|p| p.reset_known),
+            first.last_error.clone(),
+        )
+    } else if let Some(first) = pauses.iter().min_by_key(|p| p.until) {
+        // Rate limits on some models: the provider works, slowly.
+        (
+            "busy",
+            Some(first.reason.as_str()),
+            Some(first.until),
+            pauses.iter().all(|p| p.reset_known),
+            first.last_error.clone(),
+        )
+    } else {
+        ("ok", None, None, false, None)
+    };
+    json!({
+        "id": host.id,
+        "kind": host.kind,
+        "label": host.label,
+        "enabled": host.enabled,
+        "auth": host.auth,
+        "base_url": host.base_url,
+        "has_key": has_key,
+        "models": models,
+        "free_models": free,
+        "last_sync": host.last_sync,
+        "state": state,
+        "reason": reason,
+        "until": until,
+        "reset_known": reset_known,
+        "paused_models": pauses.len(),
+        "last_error": error,
+        "credits": Value::Null,
+    })
+}
+
+/// What is left on the account, when the provider's API says so.
+async fn credits(id: &str, kind: HostKind, base: &str, key: &str) -> Option<Value> {
+    if let Some((at, value)) = CREDITS
+        .lock()
+        .ok()?
+        .get_or_insert_with(HashMap::new)
+        .get(id)
+    {
+        if at.elapsed() < CREDITS_TTL {
+            return Some(value.clone());
+        }
+    }
+    let value = match kind {
+        HostKind::OpenRouter => openrouter_credits(base, key).await?,
+        _ => return None,
+    };
+    CREDITS
+        .lock()
+        .ok()?
+        .get_or_insert_with(HashMap::new)
+        .insert(id.to_string(), (Instant::now(), value.clone()));
+    Some(value)
+}
+
+/// OpenRouter's `GET /key`: spend, limit and what remains of it.
+async fn openrouter_credits(base: &str, key: &str) -> Option<Value> {
+    let url = format!("{}/key", base.trim_end_matches('/'));
+    let resp = reqwest::Client::new()
+        .get(url)
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    let data = resp.json::<Value>().await.ok()?.get("data")?.clone();
+    Some(json!({
+        "currency": "USD",
+        "usage": data.get("usage"),
+        "limit": data.get("limit"),
+        "remaining": data.get("limit_remaining"),
+        "free_tier": data.get("is_free_tier"),
+    }))
+}
+
+/// Try a provider now: a tiny request to one of its models. When it answers,
+/// its pauses go, so the router uses it again at once.
+pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
+    if id == CLAUDE_CODE {
+        let mut st = state.write().expect("state lock");
+        st.tiers.quota.status = None;
+        st.tiers.quota.resets_at = None;
+        st.tiers.clear_pause("anthropic");
+        st.save_pauses();
+        return Ok(json!({"ok": true, "cleared": true}));
+    }
+    let key = {
+        let st = state.read().expect("state lock");
+        let catalog = st
+            .catalog
+            .get(id)
+            .context("this provider has no model yet: sync it")?;
+        // A free model that calls tools, else any model that calls tools.
+        catalog
+            .models
+            .iter()
+            .find(|m| m.free && m.tools)
+            .or_else(|| catalog.models.iter().find(|m| m.tools))
+            .or_else(|| catalog.models.first())
+            .map(|m| m.key.clone())
+            .context("this provider has no model yet: sync it")?
+    };
+    let result = Box::pin(super::dispatch(
+        state,
+        "catalog.probe",
+        &json!({ "key": key }),
+    ))
+    .await?;
+    if result.get("ok").and_then(Value::as_bool) == Some(true) {
+        let mut st = state.write().expect("state lock");
+        let keys: Vec<String> = st
+            .tiers
+            .pauses()
+            .into_iter()
+            .filter(|p| p.host_id == id)
+            .map(|p| p.key)
+            .collect();
+        for key in keys {
+            st.tiers.clear_pause(&key);
+            st.tiers.answered(&key);
+        }
+        st.save_pauses();
+    }
+    let mut out = result;
+    out["model"] = json!(key);
+    Ok(out)
+}
+
+/// The Models screen: every model of the ranking, best first at `effort`,
+/// with the providers you have that serve it; then the catalog models the
+/// ranking does not know. One line per model name.
+pub fn ranked_models(st: &AppState, effort: &str) -> Value {
+    use std::collections::BTreeMap;
+    let in_picker = |key: &str| st.config.picker.overrides.get(key) == Some(&true);
+    let host_label = |id: &str| {
+        st.hosts
+            .get(id)
+            .map(|h| h.label.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    // Catalog keys each ranking row reached, enabled providers only.
+    let mut reached: HashMap<String, Vec<crate::ranking::Matched>> = HashMap::new();
+    for m in st.ranking.matches(&st.hosts, &st.catalog) {
+        if st.hosts.get(&m.host_id).is_some_and(|h| h.enabled) {
+            reached.entry(m.ranking_id.clone()).or_default().push(m);
+        }
+    }
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut by_name: BTreeMap<String, Value> = BTreeMap::new();
+    for row in &st.ranking.snapshot.models {
+        let name = if row.name.is_empty() {
+            row.id.clone()
+        } else {
+            row.name.clone()
+        };
+        let score = st.ranking.score_at(row, effort);
+        let offers: Vec<Value> = reached
+            .get(&row.id)
+            .map(|list| {
+                list.iter()
+                    .map(|m| {
+                        seen_keys.insert(m.key.clone());
+                        let model = st.catalog.find(&m.key);
+                        json!({
+                            "key": m.key,
+                            "host_id": m.host_id,
+                            "host_label": host_label(&m.host_id),
+                            "access": row.access,
+                            "free": model.map(|m| m.free).unwrap_or(false),
+                            "tools": model.map(|m| m.tools).unwrap_or(false),
+                            "in_picker": in_picker(&m.key),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let entry = by_name.entry(name.clone()).or_insert_with(|| {
+            json!({
+                "name": name,
+                "score": Value::Null,
+                "confidence": row.confidence,
+                "access": [],
+                "price_mixed": row.price_mixed,
+                "context": row.context,
+                "offers": [],
+            })
+        });
+        if let Some(score) = score {
+            if entry["score"].as_f64().is_none_or(|s| score > s) {
+                entry["score"] = json!(score);
+                entry["confidence"] = json!(row.confidence);
+            }
+        }
+        if !row.access.is_empty()
+            && !entry["access"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == row.access.as_str()))
+        {
+            entry["access"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(row.access));
+        }
+        if let (Some(price), current) = (row.price_mixed, entry["price_mixed"].as_f64()) {
+            if current.is_none_or(|c| price < c) {
+                entry["price_mixed"] = json!(price);
+            }
+        }
+        entry["offers"].as_array_mut().unwrap().extend(offers);
+    }
+    let mut ranked: Vec<Value> = by_name.into_values().collect();
+    ranked.sort_by(|a, b| {
+        let (x, y) = (a["score"].as_f64(), b["score"].as_f64());
+        y.partial_cmp(&x).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    // Catalog models the ranking does not know, so any can still be picked.
+    let mut unranked: Vec<Value> = Vec::new();
+    for host in st.hosts.enabled() {
+        let Some(catalog) = st.catalog.get(&host.id) else {
+            continue;
+        };
+        for model in &catalog.models {
+            if seen_keys.contains(&model.key) {
+                continue;
+            }
+            unranked.push(json!({
+                "name": model.label,
+                "score": Value::Null,
+                "unranked": true,
+                "access": if model.free { json!(["free"]) } else { json!([]) },
+                "context": model.context,
+                "offers": [{
+                    "key": model.key,
+                    "host_id": host.id,
+                    "host_label": host.label,
+                    "free": model.free,
+                    "tools": model.tools,
+                    "in_picker": in_picker(&model.key),
+                }],
+            }));
+        }
+    }
+    unranked.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    ranked.extend(unranked);
+    json!({ "effort": effort, "models": ranked })
+}

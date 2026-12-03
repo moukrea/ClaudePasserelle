@@ -263,8 +263,50 @@ fn save_catalog(state: &mut AppState) -> Result<()> {
     state.catalog.save(&state.paths.models_cache())
 }
 
+mod providers;
+
 pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Result<Value> {
     match method {
+        "providers.status" => providers::status(state).await,
+        "providers.probe" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .context("providers.probe needs id")?;
+            providers::probe(state, id).await
+        }
+        "models.ranked" => {
+            let st = state.read().expect("state lock");
+            let effort = params
+                .get("effort")
+                .and_then(Value::as_str)
+                .unwrap_or(&st.config.tier_rows.default_effort)
+                .to_string();
+            Ok(providers::ranked_models(&st, &effort))
+        }
+        // Put a model in /model, or take it out: the picker is the tier rows
+        // plus the models picked here.
+        "picker.pick" => {
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .context("picker.pick needs key")?
+                .to_string();
+            let on = params.get("on").and_then(Value::as_bool).unwrap_or(true);
+            {
+                let mut st = state.write().expect("state lock");
+                let st = &mut *st;
+                adopt_manual_picker(&mut st.config.picker, &st.aliases);
+                if on {
+                    st.config.picker.overrides.insert(key, true);
+                } else {
+                    st.config.picker.overrides.remove(&key);
+                }
+                let path = st.paths.config_file();
+                st.config.save(&path)?;
+            }
+            Box::pin(dispatch(state, "picker.apply", &json!({}))).await
+        }
         "version" => Ok(json!({
             "version": crate::VERSION,
             "name": "Passerelle"
@@ -1895,6 +1937,27 @@ fn claude_entry(st: &crate::state::AppState, tier: crate::config::Tier) -> Value
 }
 
 /// `quota.status`: the Claude Code quota and every active pause.
+/// The picker becomes "tier rows plus the models you picked": what an older
+/// policy put in /model stays there, as picks, and the policy goes.
+fn adopt_manual_picker(
+    picker: &mut crate::config::PickerProjection,
+    aliases: &std::collections::BTreeMap<String, crate::projection::AliasTarget>,
+) {
+    use crate::config::ProjectionMode;
+    if picker.mode == ProjectionMode::Manual && picker.providers.is_empty() {
+        return;
+    }
+    for target in aliases.values() {
+        if crate::config::TierRowsSettings::parse_alias(&target.alias).is_none() {
+            picker.overrides.insert(target.key.clone(), true);
+        }
+    }
+    picker.overrides.retain(|_, on| *on);
+    picker.mode = ProjectionMode::Manual;
+    picker.providers.clear();
+    picker.max_rows = picker.max_rows.max(100);
+}
+
 fn quota_status(st: &crate::state::AppState) -> Value {
     json!({
         "anthropic": st.tiers.quota,

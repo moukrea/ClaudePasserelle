@@ -166,17 +166,24 @@ export async function tierModel($: EngineInterface, row: string): Promise<Model 
   const tier = tierOf(row)
   if (!tier) return null
   const [states, configs, now] = await Promise.all([stateDirs($), configDirs($), $.clock.now()])
-  const [quotaText, toml, pinsText] = await Promise.all([
+  const [quotaText, toml, pinsText, pausesText] = await Promise.all([
     readFirst($, states.map((d) => `${d}/quota.json`)),
     readFirst($, configs.map((d) => `${d}/config.toml`)),
     readFirst($, states.map((d) => `${d}/pins.json`)),
+    readFirst($, states.map((d) => `${d}/pauses.json`)),
   ])
   let quota: Quota = {}
   try {
     quota = quotaText ? (JSON.parse(quotaText) as Quota) : {}
   } catch {}
   const rejected = quota.status === 'rejected' && (!quota.resets_at || quota.resets_at > now)
-  if (claudeFirst(toml) && !rejected) return null
+  // A refusal without quota headers (a bare 429) pauses Claude too.
+  let paused = false
+  try {
+    const pauses = pausesText ? (JSON.parse(pausesText) as { key?: string; until?: number }[]) : []
+    paused = Array.isArray(pauses) && pauses.some((p) => p.key === 'anthropic' && (p.until ?? 0) > now)
+  } catch {}
+  if (claudeFirst(toml) && !rejected && !paused) return null
   const name = `${tier[0].toUpperCase()}${tier.slice(1)} tier`
   let pins: Pin[] = []
   try {
@@ -185,7 +192,7 @@ export async function tierModel($: EngineInterface, row: string): Promise<Model 
   } catch {}
   const session = await $.session.id()
   const key = pins.find((p) => p.session === session && p.row === row)?.key
-  if (key && key !== 'native') {
+  if (key && key !== 'native' && key !== 'anthropic') {
     if (!byKey.has(key)) await lookup($, row)
     const m = byKey.get(key)
     if (m && m.upstream && isAnthropic(m.upstream)) return null

@@ -363,3 +363,9 @@ test('with Claude first turned off, a tier row always gets the help', async ($, 
   const { sections } = await $.prompt.compose(compose(ROW))
   expect(coached(sections.map((s) => s.id))).toBe(true)
 })
+
+test('a tier row gets the help while Claude is paused by a refusal without quota headers', async ($, on) => {
+  await engine(on, ROW, { [QUOTA]: JSON.stringify({ status: 'allowed' }), '/home/u/.local/state/passerelle/pauses.json': JSON.stringify([{ key: 'anthropic', until: 2_000_000 }]) })
+  const { sections } = await $.prompt.compose(compose(ROW))
+  expect(coached(sections.map((s) => s.id))).toBe(true)
+})

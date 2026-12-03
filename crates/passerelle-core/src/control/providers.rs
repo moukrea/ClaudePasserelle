@@ -266,7 +266,15 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
 /// ranking does not know. One line per model name.
 pub fn ranked_models(st: &AppState, effort: &str) -> Value {
     use std::collections::BTreeMap;
-    let in_picker = |key: &str| st.config.picker.overrides.get(key) == Some(&true);
+    // What /model shows now, tier rows aside: the picks, and whatever an
+    // older picker policy put there (it becomes picks at the first change).
+    let shown: std::collections::HashSet<&str> = st
+        .aliases
+        .values()
+        .filter(|t| crate::config::TierRowsSettings::parse_alias(&t.alias).is_none())
+        .map(|t| t.key.as_str())
+        .collect();
+    let in_picker = |key: &str| shown.contains(key);
     let host_label = |id: &str| {
         st.hosts
             .get(id)
@@ -323,6 +331,7 @@ pub fn ranked_models(st: &AppState, effort: &str) -> Value {
         if let Some(score) = score {
             if entry["score"].as_f64().is_none_or(|s| score > s) {
                 entry["score"] = json!(score);
+                entry["tier"] = json!(super::tier_of_score(&st.ranking, score, effort));
                 entry["confidence"] = json!(row.confidence);
             }
         }

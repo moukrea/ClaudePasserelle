@@ -1748,14 +1748,17 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 owned: &owned,
                 implied: &implied,
                 allow_partial_plans: st.config.tier_rows.allow_partial_plans,
-                disabled: st
-                    .config
-                    .tier_rows
-                    .disabled
-                    .get(tier)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]),
+                // The screen lists the models switched off in place, with a
+                // `disabled` flag, so they can be switched back on.
+                disabled: &[],
             };
+            let switched_off: &[String] = st
+                .config
+                .tier_rows
+                .disabled
+                .get(tier)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let policy = st
                 .config
                 .tier_rows
@@ -1773,6 +1776,13 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     let mut value = serde_json::to_value(&candidate).unwrap_or(Value::Null);
                     if let Some(object) = value.as_object_mut() {
                         object.insert("available".into(), json!(pause.is_none()));
+                        object.insert(
+                            "disabled".into(),
+                            json!(
+                                handpicked.is_empty()
+                                    && switched_off.iter().any(|k| k == &candidate.key)
+                            ),
+                        );
                         object.insert("paused_until".into(), json!(pause.map(|p| p.until)));
                         object.insert("reason".into(), json!(pause.map(|p| p.reason.as_str())));
                         object.insert(
@@ -1995,6 +2005,36 @@ pub fn response_ok(id: Value, result: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_pick_keeps_what_model_already_showed() {
+        use crate::config::{PickerProjection, ProjectionMode, ProviderMode};
+        let target = |alias: &str, key: &str| crate::projection::AliasTarget {
+            alias: alias.into(),
+            key: key.into(),
+            host_id: "openrouter-1".into(),
+            upstream_id: String::new(),
+            virtual_model: String::new(),
+            label: String::new(),
+            context: 0,
+        };
+        let mut aliases = std::collections::BTreeMap::new();
+        aliases.insert("a".into(), target("passerelle/tier/opus-auto", "x"));
+        aliases.insert(
+            "b".into(),
+            target("passerelle/openrouter/glm", "openrouter-1/glm"),
+        );
+        let mut picker = PickerProjection::default();
+        picker
+            .providers
+            .insert("openrouter-1".into(), ProviderMode::All);
+        picker.overrides.insert("openrouter-1/old".into(), false);
+        adopt_manual_picker(&mut picker, &aliases);
+        assert_eq!(picker.mode, ProjectionMode::Manual);
+        assert!(picker.providers.is_empty());
+        assert_eq!(picker.overrides.len(), 1);
+        assert_eq!(picker.overrides.get("openrouter-1/glm"), Some(&true));
+    }
 
     #[test]
     fn response_shape() {

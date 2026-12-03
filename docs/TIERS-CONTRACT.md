@@ -96,6 +96,7 @@ pub struct TierRowsSettings {
     pub auto: TierSet<bool>,                 // which (auto) rows exist; default all true
     pub policy: TierSet<Policy>,             // default free_first for every tier
     pub handpicked: TierSet<Vec<String>>,    // ModelRef keys ("host_id/upstream_id"); empty = no row
+    pub disabled: TierSet<Vec<String>>,      // keys switched off in that tier's (auto) list
     pub allow_partial_plans: bool,           // default false: cli_ok = partial excluded from auto
 }
 pub struct TierSet<T> { pub fable: T, pub opus: T, pub sonnet: T, pub haiku: T }
@@ -162,6 +163,7 @@ The router's live order for that row at that effort. The GUI never reorders it.
     "plan": { "provider_key": "copilot", "plan": "Pro" },   // when access = plan
     "price_mixed": 0.0, "context": 202752,
     "available": true, "paused_until": null, "reason": null,
+    "disabled": false,                     // switched off in this tier: listed, never tried
     "pinned_sessions": 1,
     "cache": { "mode": "automatic", "ttl_s": 300, "effort_breaks": false, "model_scope": "model" }
   }],
@@ -174,7 +176,11 @@ no usable host, `null` when no catalog model matched at all.
 `reason` values: `quota_allowance`, `quota_credits`, `rate_limited`,
 `overloaded`, `auth_failed`, `host_disabled`, `host_blocked`, `no_key`,
 `no_host`, `plan_forbids_cli`, `plan_not_owned`, `no_tools`,
-`context_too_small`, `cli_required`, `unmatched`.
+`context_too_small`, `cli_required`, `unmatched`, `disabled`.
+
+The GUI lists switched-off models in place (`disabled: true`) so they can be
+switched back on; the router leaves them out of the `(auto)` row. A
+handpicked list ignores `disabled`: it is the person's own choice.
 
 ### `tiers.models { "effort" }` → `[TierModel]`
 Every reachable catalog model with its ranking data at that effort, for the
@@ -206,6 +212,46 @@ handpicked editor and the Models page:
 Lifts one candidate pause, or every pause plus the Anthropic rejection when
 `key` is null, so the next request tries everything again. A key of
 `"anthropic"` clears only the quota observation, for a "try Claude again now".
+
+### `providers.status` → `[ProviderStatus]`
+Claude Code first (`id: "claude-code"`, its switch is `claude_first`, with
+`quota` and its tier `models`), then every host:
+```jsonc
+{ "id": "openrouter-1a2b3c4d", "kind": "openrouter", "label": "OpenRouter", "enabled": true,
+  "auth": "vault", "has_key": true, "models": 436, "free_models": 13, "last_sync": "…",
+  "state": "ok" | "off" | "needs_key" | "auth" | "limited" | "busy",
+  "reason": "quota_credits" | null, "until": 1796250000000 | null,
+  "reset_known": false,          // false: a guessed pause, retried at `until`
+  "paused_models": 2, "last_error": "HTTP 429: …" | null,
+  "credits": { "currency": "USD", "usage": 0.78, "limit": null, "remaining": null,
+               "free_tier": false } | null }   // OpenRouter only, cached 5 min
+```
+`limited` = a quota or credits pause, `busy` = rate limits or overload on some
+models, `auth` = a refused credential (retried every 15 min). A guessed pause
+(no `retry-after`, no quota reset) doubles each time the model is refused
+again within the hour, up to 6 h, and starts over once it answers.
+
+### `providers.probe { "id" }` → probe result `+ { "model" }`
+Sends a tiny request to one model of the host (a free one with tools first);
+when it answers, the host's pauses go. For `claude-code` it clears the
+Anthropic quota observation and pause: the next request tries Claude.
+
+### `models.ranked { "effort" }` → `{ "effort", "models": [RankedEntry] }`
+The ranking best first at that effort, one entry per model name, then the
+catalog models it does not know (`unranked: true`):
+```jsonc
+{ "name": "GLM 5.2", "score": 50.3, "tier": "opus" | null, "confidence": "high",
+  "access": ["free", "paid"], "price_mixed": 0.0, "context": 202752,
+  "offers": [{ "key": "openrouter-1/z-ai/glm-5.2:free", "host_id": "…", "host_label": "OpenRouter",
+               "free": true, "tools": true, "in_picker": false }] }
+```
+`offers` holds only enabled hosts. `in_picker` is what `/model` shows now,
+tier rows aside.
+
+### `picker.pick { "key", "on" }` → `picker.apply` result
+Puts one model in `/model` or takes it out. `/model` is the tier rows plus
+these picks: the first call turns an older picker policy (`providers`,
+`include_free`, …) into picks of what it showed, so nothing disappears.
 
 ### `sessions.pins` → `[Pin]`
 ```jsonc

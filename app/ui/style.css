@@ -298,9 +298,9 @@ main { flex: 1; overflow: auto; }
 .slider { display: flex; align-items: center; gap: 14px; }
 .slider input[type=range] { width: 190px; accent-color: var(--accent); }
 .slider output { font-weight: 600; min-width: 44px; text-align: right; }
-input[type=text], input[type=email], textarea { width: 100%; font: 14px var(--sans); color: var(--ink); background: var(--soft); border: 0; border-radius: 14px; padding: 10px 14px; resize: vertical; transition: box-shadow .15s; }
-input[type=text]::placeholder, input[type=email]::placeholder, textarea::placeholder { color: var(--ink-3); }
-input[type=text]:focus, input[type=email]:focus, textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+input[type=text], input[type=email], input[type=password], textarea { width: 100%; font: 14px var(--sans); color: var(--ink); background: var(--soft); border: 0; border-radius: 14px; padding: 10px 14px; resize: vertical; transition: box-shadow .15s; }
+input[type=text]::placeholder, input[type=password]::placeholder, input[type=email]::placeholder, textarea::placeholder { color: var(--ink-3); }
+input[type=text]:focus, input[type=password]:focus, input[type=email]:focus, textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--accent); }
 .acct-list { display: grid; gap: 8px; }
 .acct-item { display: grid; grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto auto auto; gap: 12px; align-items: center; padding: 8px 8px 8px 14px; border-radius: 18px; background: var(--soft); }
 .acct-item input[type=text] { background: var(--card); }
@@ -705,3 +705,45 @@ svg.brand { fill: currentColor; stroke: none; }
 .tr-pins { display: grid; gap: 4px; padding: 0 4px; }
 .tr-pins-h { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
 .tr-moreall { justify-self: start; margin-top: 4px; }
+/* Tiers screen: a switch per model, the handpicked list under it. */
+.sc-cand { grid-template-columns: 22px minmax(0, 1fr) 44px auto auto; }
+.sc-hand { display: grid; gap: 2px; border-top: 1px solid var(--frame-line); padding-top: 12px; }
+.sc-hand-h { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.sc-hand-h .btn { margin-left: auto; }
+.sc-hand-t { font-weight: 600; font-size: 14px; }
+.tr-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
+/* Add a provider: tiles first, then the sign-in it needs. */
+.ad-flow { display: grid; gap: 16px; }
+.ad-group { display: grid; gap: 8px; }
+.ad-group-h { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.ad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.ad-tile { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px 8px 8px; border: 0; border-radius: 14px; background: var(--soft); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
+.ad-tile:hover { background: color-mix(in srgb, var(--accent) 10%, var(--soft)); }
+.ad-tile .avatar { width: 32px; height: 32px; flex: none; }
+.ad-head { display: flex; align-items: center; gap: 12px; }
+.ad-head h4 { margin: 0; font-size: 17px; }
+.ad-link { justify-self: start; }
+.ad-actions { justify-content: space-between; }
+/* Models screen: the ranking, best first. */
+.md-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.md-search { flex: 1 1 220px; max-width: 320px; }
+.md-effort { display: inline-flex; align-items: center; gap: 8px; }
+.md-count { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+.md-list { display: grid; gap: 0; padding: 6px; }
+.md-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 48px 56px minmax(180px, 260px); align-items: center; gap: 12px; padding: 8px 8px 8px 4px; border-radius: 12px; }
+.md-row:hover { background: var(--soft); }
+.md-row.off .tr-name, .md-row.off .tr-score { color: var(--ink-3); }
+.md-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
+.md-chips .badge { font-size: 11px; padding: 1px 7px; }
+.md-price { text-align: right; color: var(--ink-2); }
+.md-offers { display: grid; gap: 2px; }
+.md-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.md-sec { font-size: 12px; font-weight: 600; color: var(--ink-3); padding: 14px 8px 6px; }
+.md-more { justify-self: center; margin: 8px 0; }
+.md-search { height: 38px; width: auto; }
+.md-effort .select-btn { min-width: 0; width: 130px; }
+.md-head { font-size: 12px; font-weight: 600; color: var(--ink-3); padding-top: 4px; padding-bottom: 4px; }
+.md-head:hover { background: none; }
+.md-head .r { text-align: right; }
+.pv-note { white-space: normal; }
+.md-toolbar .md-count { flex-basis: 100%; justify-content: flex-end; margin-top: -4px; }

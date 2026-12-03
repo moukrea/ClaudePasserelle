@@ -8,7 +8,7 @@ const I18N = {
     host_off_done: "{host} turned off: gone from /model and the tier rows", host_on_done: "{host} turned on",
     usage_effort: "effort {e}", usage_fallback: "fallback from {from}",
     // tabs
-    tab_overview: "Overview", tab_hosts: "Hosts", tab_models: "Models", tab_tiers: "Tiers", tab_usage: "Usage",
+    tab_overview: "Overview", tab_hosts: "Providers", tab_models: "Models", tab_tiers: "Tiers", tab_usage: "Usage",
 
     // shell and common
     settings: "Settings", win_close: "Close", win_min: "Minimize", win_max: "Maximize",
@@ -206,7 +206,7 @@ const I18N = {
     host_off_done: "{host} désactivé : retiré de /model et des lignes tier", host_on_done: "{host} activé",
     usage_effort: "effort {e}", usage_fallback: "repli depuis {from}",
     // tabs
-    tab_overview: "Aperçu", tab_hosts: "Hôtes", tab_models: "Modèles", tab_tiers: "Tiers", tab_usage: "Usage",
+    tab_overview: "Aperçu", tab_hosts: "Fournisseurs", tab_models: "Modèles", tab_tiers: "Tiers", tab_usage: "Usage",
 
     // shell and common
     settings: "Réglages", win_close: "Fermer", win_min: "Réduire", win_max: "Agrandir",

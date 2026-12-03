@@ -70,12 +70,14 @@ start on Windows) and points Claude Code at it: it sets `ANTHROPIC_BASE_URL` in
 
 ## First steps
 
-1. Open **Passerelle**. The overview shows the local proxy online and Claude Code ready.
-2. In **Hosts**, click **Add a host** and pick a provider: OpenCode Zen needs no key, OpenRouter
-   needs an API key (its free models are found by themselves), Grok Build signs in with a code in
-   your browser.
+1. Open **Passerelle**. The **Providers** screen lists Claude Code and every provider you add,
+   each with its switch, its state (working, limit reached until a given time, key refused) and
+   its credits when the provider reports them.
+2. Click **Add a provider** and pick one: the right sign-in follows. OpenCode Zen needs no key,
+   OpenRouter needs an API key (its free models are found by themselves), GitHub Copilot and Grok
+   Build sign in through your browser.
 3. In a new Claude Code session, open `/model`: the tier rows are there. To add a single model,
-   switch it on in the **In /model** column of the **Models** page.
+   switch it on in the **Models** screen, which ranks every model best first.
 
 ## Tier rows
 
@@ -88,8 +90,11 @@ A tier row is one entry of `/model` (`passerelle/tier/opus-auto`, shown as
   their score at the effort of the request (**Free and plan first**, **Best score** or
   **Value for money**). A model that fails on quota, rate limit or capacity is paused and the next
   one answers.
-- **(auto) or (handpicked)**: an `(auto)` row follows the ranking; a `(handpicked)` row follows the
-  list you build for that tier.
+- **(auto) or (handpicked)**: an `(auto)` row follows the ranking, minus the models you switch off
+  on the **Tiers** screen; a `(handpicked)` row follows the list you build for that tier.
+- **Limits remembered**: a provider that refuses on quota or rate limit is set aside until the
+  time it gives. When it gives none, Passerelle tries again later, and waits longer each time it is
+  refused again. **Test** on the Providers screen tries it at once.
 - **Plans you have**: declare them with **My plans** on the **Tiers** page so their models count
   as included; plans proven by a connected account are ticked already. Plans whose terms forbid third-party CLIs stay
   out.

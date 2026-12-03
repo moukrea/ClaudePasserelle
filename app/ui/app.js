@@ -44,7 +44,7 @@ function trMap(prefix, keys) {
 // Decimal comma in French.
 const dec = (s) => (lang === "fr" ? String(s).replace(".", ",") : String(s));
 
-const PAGES = trPairs("tab_", ["overview", "hosts", "models", "tiers", "usage"]);
+const PAGES = trPairs("tab_", ["hosts", "tiers", "models", "usage"]);
 const TIERS = [
   { key: "haiku", label: "Haiku", native: "Claude Haiku 5.5 · 200K" },
   { key: "sonnet", label: "Sonnet", native: "Claude Sonnet 5.5 · 1M" },
@@ -102,8 +102,6 @@ let S = {
   tiers: {},
   picker: null,
   preview: null,
-  profiles: {},
-  pending: [],
   models: [],
   modelsLoaded: false,
   presets: [],
@@ -113,14 +111,12 @@ let S = {
   doctor: null,
   offline: false,
   modalOpen: false,
-  dismissedProfiles: new Set(),
   modLater: false,
   catalogView: "catalogue",
   settingsTab: "integration",
   usageFilter: "all",
 };
-let page = store.get("page", "overview");
-let selectedProfile = "*";
+let page = store.get("page", "hosts");
 let filters = { query: "", free: false, tools: true, host: "", latest: true };
 const THEMES = ["system", "light", "dark"];
 const ACCENTS = {
@@ -227,51 +223,6 @@ function providerMeta(kind) {
 function providerAvatar(kind) {
   const meta = providerMeta(kind);
   return el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon));
-}
-function nativeRule() {
-  return { enabled: false, mode: "native", target: null, classes: CLASSES.map(([k]) => k), apply_to_explicit: false, context_guard: true, max_input_tokens: null, fallback: [] };
-}
-function followMainRule() {
-  return { ...nativeRule(), enabled: true, mode: "follow_main", target: null };
-}
-function isAnthropicAlias(alias) {
-  const a = (S.preview?.aliases || []).find((x) => x.alias === alias);
-  const id = String(a?.upstream_id || a?.key || "").toLowerCase();
-  return id.startsWith("anthropic/") || id.startsWith("claude") || id.includes("/claude");
-}
-function defaultFollowMain(alias) {
-  return foreignMainDefaultsToFollow(alias) && !S.profiles[alias];
-}
-function foreignMainDefaultsToFollow(alias) {
-  return !!(alias && alias.startsWith("passerelle/") && (S.preview?.aliases || []).some((x) => x.alias === alias) && !isAnthropicAlias(alias));
-}
-function currentTierMap() {
-  return selectedProfile === "*" ? (S.tiers || {}) : (S.profiles[selectedProfile] || {});
-}
-function tierRule(key) {
-  const map = currentTierMap();
-  if (map[key]) return map[key];
-  if (selectedProfile !== "*" && defaultFollowMain(selectedProfile)) return followMainRule();
-  return nativeRule();
-}
-function activeMainProfile() {
-  const main = S.state?.last_main_model;
-  return main && S.profiles[main] ? main : "*";
-}
-function profileLabel(key) {
-  if (key === "*") return tr("all_models_default");
-  const alias = (S.preview?.aliases || []).find((a) => a.alias === key);
-  return alias?.label || key;
-}
-function profileKeys() {
-  const keys = ["*", ...Object.keys(S.profiles)];
-  for (const p of S.pending) if (!keys.includes(p)) keys.push(p);
-  return keys;
-}
-function includedKeys() {
-  const set = new Set();
-  for (const a of S.preview?.aliases || []) set.add(a.key);
-  return set;
 }
 
 // ---------- controls ----------
@@ -524,18 +475,11 @@ function setOnline(ok) {
   link.dataset.tip = ok ? tr("proxy_on_tip") : tr("proxy_off_tip");
 }
 function renderBar() {
-  const pendingCount = S.pending.filter((p) => !S.dismissedProfiles.has(p)).length;
-  const counts = {
-    overview: null,
-    hosts: S.hosts.length || null,
-    models: S.state?.catalog_models || null,
-    tiers: pendingCount ? [pendingCount, true] : (S.profiles ? Object.keys(S.profiles).length || null : null),
-    usage: null,
-  };
+  const counts = { hosts: S.hosts.length || null, tiers: null, models: null, usage: null };
   for (const [p, label] of PAGES) {
     const b = tabBtns[p];
     const c = counts[p];
-    fill(b, label, c ? el("span", { class: "n" + (Array.isArray(c) && c[1] ? " hot" : ""), text: Array.isArray(c) ? c[0] : c }) : null);
+    fill(b, label, c ? el("span", { class: "n", text: c }) : null);
     b.classList.toggle("sel", p === page);
     b.setAttribute("aria-selected", String(p === page));
   }
@@ -543,18 +487,12 @@ function renderBar() {
   firstBar = false;
   setOnline(!S.offline && !!S.state?.proxy?.running);
   const pending = $("pending");
-  const n = S.pending.filter((p) => !S.dismissedProfiles.has(p)).length;
-  const modReminder = n === 0 && S.modLater && modOffered();
-  pending.hidden = n === 0 && !modReminder;
+  const modReminder = S.modLater && modOffered();
+  pending.hidden = !modReminder;
   if (modReminder) {
     fill(pending, el("span", { class: "lamp warn" }), el("span", { text: tr("mod_reminder") }));
     pending.dataset.tip = tr("mod_reminder_tip");
     pending.onclick = () => showModModal();
-  }
-  if (n) {
-    fill(pending, el("span", { class: "lamp warn" }), el("span", { text: trn("pending_profiles", n) }));
-    pending.dataset.tip = tr("pending_tip");
-    pending.onclick = () => { const p = S.pending.find((x) => !S.dismissedProfiles.has(x)); if (p) { selectedProfile = p; go("tiers"); } };
   }
 }
 /** A page-header action as Claude Bascule draws them: an icon with its tooltip. */
@@ -596,8 +534,8 @@ function copyText(text) {
 // ---------- data ----------
 async function refresh({ render = true } = {}) {
   try {
-    const [state, hosts, tiers, picker, preview, profiles, presets, integrations] = await Promise.all([
-      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("profiles.list"), call("hosts.presets"), call("integrations.list"),
+    const [state, hosts, tiers, picker, preview, presets, integrations] = await Promise.all([
+      call("state"), call("hosts.list"), call("tiers.get"), call("picker.get"), call("picker.preview"), call("hosts.presets"), call("integrations.list"),
     ]);
     S.state = state;
     S.hosts = hosts || [];
@@ -606,16 +544,12 @@ async function refresh({ render = true } = {}) {
     S.preview = preview;
     S.presets = presets || [];
     S.integrations = integrations || [];
-    S.profiles = profiles.profiles || {};
-    S.pending = profiles.pending || [];
-    if (selectedProfile !== "*" && !S.profiles[selectedProfile] && !S.pending.includes(selectedProfile)) selectedProfile = "*";
     S.offline = false;
   } catch {
     S.offline = true;
   }
   if (render) renderPage();
   else renderBar();
-  if (!S.offline && S.modelsLoaded) maybePromptProfile();
 }
 async function loadModels() {
   try {
@@ -636,24 +570,6 @@ async function act(fn, ok) {
   }
 }
 
-// ---------- internal profiles ----------
-function profileModelOptions() {
-  const opts = [
-    { value: "__follow_main", label: tr("follow_main_model") },
-    { value: "", label: tr("anthropic_native") },
-  ];
-  for (const m of S.models) {
-    if (!m.tools) continue;
-    opts.push({ value: m.key, label: m.label, help: `${hostLabel(m.host_id)} · ${fmtCtx(m.context)}${m.free ? " · free" : ""}` });
-  }
-  return opts;
-}
-function maybePromptProfile() {
-  if (S.modalOpen || S.offline || !S.modelsLoaded) return;
-  const pending = S.state?.profile_prompt === false ? [] : (S.state?.pending_profiles || S.pending || []).filter((p) => !S.dismissedProfiles.has(p));
-  if (!pending.length) return maybePromptMod();
-  showProfileModal(pending[0]);
-}
 
 // ---------- Claude Code mod ----------
 // The mod Passerelle ships for Claude Code (crates/passerelle-core/src/claude_mod.rs).
@@ -706,125 +622,12 @@ function modBadge(m) {
     absent: badge(tr("mod_absent")),
   }[m.state] || badge(m.state);
 }
-function showProfileModal(mainModel) {
-  const follow = defaultFollowMain(mainModel);
-  const initial = follow ? "__follow_main" : "";
-  const values = Object.fromEntries(TIERS.map((t) => [t.key, initial]));
-  const rows = TIERS.map((t) => el("div", { class: "p-tier-pick" },
-    el("div", { class: "name", text: t.label }),
-    select({ value: initial, options: profileModelOptions(), onChange: (v) => { values[t.key] = v; } }),
-  ));
-  const m = modal({
-    title: tr("profile_modal_title"),
-    body: el("div", { class: "p-modal-form" },
-      el("div", { class: "p-modal-note", text: tr(follow ? "profile_modal_follow" : "profile_modal_native", { m: profileLabel(mainModel) }) }),
-      el("div", { class: "p-modal-note", text: tr("profile_modal_scope") }),
-      ...rows,
-    ),
-    actions: [
-      { label: tr("all_native"), onClick: async () => { await saveProfile(mainModel, Object.fromEntries(TIERS.map((t) => [t.key, nativeRule()]))); return false; } },
-      { label: tr("save"), primary: true, onClick: async () => {
-        const tiers = {};
-        for (const t of TIERS) {
-          const v = values[t.key];
-          if (v === "__follow_main") tiers[t.key] = followMainRule();
-          else if (v) tiers[t.key] = { ...nativeRule(), enabled: true, mode: "model", target: v, classes: CLASSES.map(([k]) => k) };
-          else tiers[t.key] = nativeRule();
-        }
-        await saveProfile(mainModel, tiers);
-        return false;
-      } },
-    ],
-    onClose: () => { for (const p of S.pending) S.dismissedProfiles.add(p); },
-  });
-  m.box._modal = true;
-}
-async function saveProfile(mainModel, tiers) {
-  const full = {};
-  const fill = defaultFollowMain(mainModel) ? followMainRule() : nativeRule();
-  for (const t of TIERS) full[t.key] = tiers[t.key] || fill;
-  await act(async () => {
-    await call("profiles.set", { main_model: mainModel, tiers: full });
-    S.dismissedProfiles.delete(mainModel);
-    S.modalOpen = false;
-    modalStack.length = 0;
-    document.querySelectorAll("#layer .scrim").forEach((s) => s.remove());
-    toast(tr("profile_saved", { m: profileLabel(mainModel) }));
-    await refresh();
-    await loadModels();
-    renderBar();
-    maybePromptProfile();
-  });
-}
 
 // ---------- overview ----------
 function fact(name, value) {
   return el("div", { class: "fact" },
     el("span", { class: "name", text: name }),
     typeof value === "string" ? el("span", { class: "val", text: value }) : value,
-  );
-}
-function overviewCard({ iconName, hue, title, badges = [], body, foot }) {
-  return el("article", { class: "card plain" },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: `--hue:${hue}` }, icon(iconName)),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name ellipsis", text: title }),
-        el("div", { class: "c-state" }, ...badges),
-      ),
-    ),
-    el("div", { class: "c-body" }, body),
-    el("div", { class: "c-foot" }, foot),
-  );
-}
-function renderOverview() {
-  if (typeof loadOverviewTiers === "function") loadOverviewTiers().then((changed) => { if (changed && page === "overview") renderPage(); });
-  const st = S.state || {};
-  const proxy = st.proxy || {};
-  const int = st.integration || {};
-  const pending = (st.pending_profiles || []).filter((p) => !S.dismissedProfiles.has(p));
-  const actions = [
-    headBtn("activity", tr("run_doctor"), () => runDoctor()),
-    headBtn("refresh", tr("ov_repair_integration"), () => repairIntegration()),
-    headBtn("spark", tr("ov_view_picker"), () => { S.catalogView = "picker"; go("models"); }),
-  ];
-  const pendingCallout = pending.length ? el("div", { class: "hint" },
-    icon("alert"),
-    el("span", { text: tr("ov_pending", { list: pending.map(profileLabel).join(", ") }) }),
-    el("button", { class: "btn", type: "button", onclick: () => showProfileModal(pending[0]) }, tr("configure")),
-  ) : null;
-  fill($("page-in"),
-    pageHead(tr("tab_overview"), tr("ov_sub"), actions),
-    pendingCallout,
-    el("div", { class: "cards" },
-      overviewCard({
-        iconName: "server", hue: "#7c5cff", title: tr("ov_proxy"),
-        badges: [badge(proxy.running ? tr("online") : tr("stopped"), proxy.running ? "go dot" : "warn"), badge(tr("oauth_passthrough"))],
-        body: el("div", { class: "facts" },
-          fact(tr("address"), el("span", { class: "val code ellipsis", text: proxy.base_url || "—", "data-tip": proxy.base_url || "" })),
-          fact(tr("ov_hosts_connected"), String(S.hosts.filter((h) => h.enabled).length)),
-          fact(tr("ov_catalog_models"), String(st.catalog_models || 0)),
-          fact(tr("ov_aliases"), String(st.aliases || 0)),
-        ),
-        foot: el("span", { class: "muted small", text: tr("since", { t: fmtClock(st.started_at) }) }),
-      }),
-      overviewCard({
-        iconName: "route", hue: "#0ea5c6", title: "Claude Code",
-        badges: [badge(int.conflicts?.length ? tr("int_fix") : int.picker_rows ? tr("int_ready") : tr("int_install"), int.conflicts?.length ? "warn" : int.picker_rows ? "go dot" : "caution")],
-        body: el("div", { class: "facts" },
-          fact(tr("base_url"), el("span", { class: "val code ellipsis", text: int.base_url || proxy.base_url || "—" })),
-          fact(tr("ov_model_rows"), String(int.picker_rows || 0)),
-          fact(tr("ov_internal_profiles"), String(Object.keys(S.profiles || {}).length)),
-          fact(tr("conflicts"), String(int.conflicts?.length || 0)),
-        ),
-        foot: el("div", { class: "p-actions" },
-          el("button", { class: "btn flat", type: "button", onclick: () => repairIntegration() }, icon("refresh"), tr("repair")),
-          el("button", { class: "btn flat", type: "button", onclick: () => openSettings("integration") }, icon("gear"), tr("settings")),
-        ),
-      }),
-      typeof quotaOverviewCard === "function" ? quotaOverviewCard() : null,
-    ),
-    typeof tierRowsOverview === "function" ? tierRowsOverview() : null,
   );
 }
 
@@ -847,138 +650,6 @@ const STATUS_TIP = trMap("status_tip_", ["verified", "untested", "blocked"]);
 /** Puts a tooltip on an element, as Claude Bascule does on every compact control. */
 function tipped(node, tip) { if (tip) node.dataset.tip = tip; return node; }
 
-function renderHosts() {
-  const actions = [
-    headBtn("plus", tr("add_host"), () => addHostModal()),
-    headBtn("key", tr("oauth_login"), () => addOAuthHostModal()),
-    headBtn("refresh", tr("sync_all"), () => syncAllHosts()),
-    typeof openPlans === "function" ? headBtn("gift", tr("tr_plans"), () => openPlans()) : null,
-  ];
-  if (typeof loadOverviewTiers === "function") loadOverviewTiers().then((changed) => { if (changed && page === "hosts") renderPage(); });
-  const claudeCard = typeof claudeCodeHostCard === "function" ? claudeCodeHostCard() : null;
-  const cards = [claudeCard, ...S.hosts.map(hostCard)].filter(Boolean);
-  fill($("page-in"),
-    pageHead(tr("tab_hosts"), tr("hosts_sub"), actions),
-    claudeCard || S.hosts.length ? el("div", { class: "cards" }, ...cards) : null,
-    S.hosts.length ? null :
-      el("div", { class: "empty" },
-        el("div", { class: "empty-ico" }, icon("server")),
-        el("h2", { text: tr("no_hosts") }),
-        el("p", { text: tr("no_hosts_body") }),
-        el("button", { class: "btn ink", type: "button", onclick: () => addHostModal() }, icon("plus"), tr("add_host")),
-      ),
-  );
-}
-function hostMeter(label, count, total, offText) {
-  if (!total) {
-    return el("div", { class: "meter off" },
-      el("div", { class: "m-top" }, el("span", { class: "m-name", text: label }), el("span", { class: "na", text: offText })),
-      el("div", { class: "track" }),
-    );
-  }
-  const percent = Math.min(100, Math.max(1.5, (count / total) * 100));
-  return el("div", { class: "meter" },
-    el("div", { class: "m-top" },
-      el("span", { class: "m-name", text: label }),
-      el("span", { class: "m-val" }, String(count), el("small", { text: ` / ${total}` })),
-    ),
-    el("div", { class: "track" }, el("div", { class: "fill", style: `width:${percent}%;--h:150` })),
-  );
-}
-function hostCard(h) {
-  const meta = providerMeta(h.kind);
-  const active = h.enabled;
-  const included = includedKeys();
-  const projected = [...included].filter((k) => modelByKey(k)?.host_id === h.id).length;
-  const menuBtn = el("button", { class: "icon-btn", type: "button", "aria-label": tr("options") }, icon("more"));
-  menuBtn.onclick = (e) => {
-    e.stopPropagation();
-    menu(menuBtn, [
-      { label: tr("edit"), icon: "gear", onClick: () => editHostModal(h) },
-      { label: tr("sync"), icon: "refresh", onClick: () => syncHost(h.id) },
-      "sep",
-      { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(h) },
-    ]);
-  };
-  const auth = h.auth === "vault" ? (h.has_key ? tr("key_ok") : h.kind === "open_code" ? tr("no_key") : tr("key_missing")) : h.auth === "oauth" ? "OAuth" : tr("no_key");
-  const integration = (S.integrations || []).find((i) => i.kind === h.kind && i.label === h.label)
-    || (S.integrations || []).find((i) => i.kind === h.kind);
-  const cacheLabel = integration ? CACHE_LABEL[integration.cache] || integration.cache : null;
-  const statusBadge = integration ? STATUS_LABEL[integration.status] || null : null;
-  return el("article", { class: "card" + (active ? " plain" : ""), style: `--hue:${meta.hue}` },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name ellipsis", text: h.label, "data-tip": h.label, "data-tip-sub": h.base_url || null }),
-        el("div", { class: "c-state" },
-          badge(active ? tr("in_service") : tr("disabled"), active ? "go dot" : ""),
-          badge(auth, h.auth === "vault" && !h.has_key && h.kind !== "open_code" ? "caution" : ""),
-          cacheLabel ? tipped(badge("cache " + cacheLabel), CACHE_TIP[integration.cache] || "") : null,
-          statusBadge ? tipped(badge(statusBadge, integration.status === "verified" ? "go" : integration.status === "blocked" ? "warn" : ""), STATUS_TIP[integration.status] || "") : null,
-        ),
-      ),
-      el("div", { class: "c-top" },
-        tipped(toggle({ checked: active, label: "", onChange: () => toggleHost(h) }), active ? tr("disable") : tr("enable")),
-        menuBtn),
-    ),
-    el("div", { class: "c-body" },
-      hostMeter(tr("projected_models"), projected, h.models || 0, tr("not_synced")),
-      hostMeter(tr("free_models"), h.free_models || 0, h.models || 0, tr("no_model")),
-      el("div", { class: "fact" },
-        el("span", { class: "name", text: tr("address") }),
-        el("span", { class: "mono ellipsis", text: h.base_url || meta.label, "data-tip": h.base_url || meta.label }),
-      ),
-    ),
-    el("div", { class: "c-foot" },
-      el("span", { class: "muted", text: tr("synced_at", { t: fmtWhen(h.last_sync) }) }),
-      el("div", { class: "p-actions" },
-        oauthKind(h.kind) ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(h) }, icon("key"), oauthKind(h.kind).short) : null,
-        el("button", { class: "btn flat sm", type: "button", onclick: () => syncHost(h.id) }, icon("refresh"), tr("sync")),
-      ),
-    ),
-  );
-}
-function addHostModal() {
-  let kind = "openrouter", name = "", base = "", key = "", preset = "";
-  const body = el("div", { class: "p-modal-form" },
-    field(tr("provider"), select({
-      value: preset,
-      options: [{ value: "", label: tr("choose_type") }].concat((S.presets || []).map((p) => ({ value: p.key, label: p.label }))),
-      onChange: (v) => {
-        preset = v;
-        const found = (S.presets || []).find((p) => p.key === v);
-        if (found) { kind = found.kind; name = found.label; base = found.base_url || ""; }
-        renderPage();
-      },
-    })),
-    field(tr("type"), select({ value: kind, options: KINDS.map(([v, l]) => ({ value: v, label: l })), onChange: (v) => { kind = v; } })),
-    field(tr("name"), el("input", { class: "p-input", type: "text", placeholder: tr("name_ph"), oninput: (e) => { name = e.target.value; } })),
-    field(tr("base_url_optional"), el("input", { class: "p-input", type: "text", placeholder: "https://openrouter.ai/api/v1", oninput: (e) => { base = e.target.value; } })),
-    field(tr("api_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })),
-    el("div", { class: "p-modal-note", text: tr("add_host_note") }),
-  );
-  modal({
-    title: tr("add_host"),
-    body,
-    actions: [
-      { label: tr("cancel") },
-      { label: tr("add_and_sync"), primary: true, icon: "plus", onClick: async () => {
-        if (!name.trim()) name = KINDS.find(([v]) => v === kind)?.[1] || tr("host_fallback");
-        const out = await act(() => call("hosts.add", { kind, label: name.trim(), base_url: base.trim() || undefined, api_key: key.trim() || undefined, preset: preset || undefined }));
-        if (!out) return false;
-        if (out.sync && !out.sync.ok) toast(tr("host_added_sync_failed", { e: out.sync.error }), "bad");
-        else {
-          const applied = await act(() => call("picker.apply"));
-          toast(tr("host_added", { models: trn("n_models", out.sync?.count || 0), rows: trn("n_lines", applied?.rows || 0) }));
-        }
-        await refresh();
-        await loadModels();
-        go("hosts");
-        return true;
-      } },
-    ],
-  });
-}
 function editHostModal(h) {
   let name = h.label;
   let base = h.base_url || "";
@@ -1047,7 +718,8 @@ async function toggleHost(h) {
     await call("hosts.update", { id: h.id, enabled: !h.enabled });
     await call("picker.apply");
     if (typeof TS !== "undefined") { TS.cfg = null; TS.cands = {}; }
-    if (typeof OV !== "undefined") OV.at = 0;
+    if (typeof PV !== "undefined") PV.at = 0;
+    if (typeof MS !== "undefined") MS.data = null;
     await refresh(); await loadModels();
   }, h.enabled ? tr("host_off_done", { host: h.label }) : tr("host_on_done", { host: h.label }));
 }
@@ -1108,402 +780,10 @@ async function oauthHost(h) {
   });
 }
 
-/// Add a host and immediately offer its OAuth login when it has one.
-async function addOAuthHostModal() {
-  const kinds = Object.entries(OAUTH_KINDS)
-    .filter(([, k]) => k.start)
-    .map(([value, k]) => ({ value, label: k.label }));
-  let chosen = kinds[0]?.value;
-  modal({
-    title: tr("oauth_login"),
-    body: el("div", { class: "p-modal-form" },
-      el("div", { class: "p-modal-note", text: tr("oauth_pick") }),
-      select({ value: chosen, options: kinds, onChange: (v) => { chosen = v; } }),
-    ),
-    actions: [
-      { label: tr("cancel") },
-      { label: tr("continue"), primary: true, onClick: async () => {
-        const created = await call("hosts.add", { kind: chosen, label: OAUTH_KINDS[chosen].label });
-        const id = created.host?.id;
-        if (!id) throw new Error(tr("host_not_created"));
-        await refresh();
-        await oauthHost({ id, kind: chosen });
-        return true;
-      } },
-    ],
-  });
-}
 
-// ---------- models ----------
-function renderModels() {
-  const actions = [
-    headBtn("plus", tr("add_host"), () => addHostModal()),
-    headBtn("refresh", tr("reload_catalog"), () => { S.modelsLoaded = false; loadModels().then(renderPage); }),
-  ];
-  const view = segmented({
-    value: S.catalogView,
-    options: [{ value: "catalogue", label: tr("view_catalog") }, { value: "picker", label: tr("view_picker") }],
-    onChange: (v) => { S.catalogView = v; renderPage(); },
-  });
-  fill($("page-in"),
-    pageHead(tr("tab_models"), tr("models_sub"), actions),
-  );
-  if (S.catalogView === "picker") return renderPicker(view);
-  const included = includedKeys();
-  const hostFilter = select({
-    value: filters.host,
-    options: [{ value: "", label: tr("all_hosts") }, ...S.hosts.map((h) => ({ value: h.id, label: h.label }))],
-    onChange: (v) => { filters.host = v; loadModels().then(renderPage); },
-  });
-  hostFilter.classList.add("compact");
-  const toolbar = el("div", { class: "toolbar" },
-    view,
-    hostFilter,
-    el("div", { class: "search" }, icon("search"), el("input", {
-      type: "text", placeholder: tr("search_model"), value: filters.query,
-      oninput: (e) => { filters.query = e.target.value; },
-      onkeydown: (e) => { if (e.key === "Enter") { loadModels().then(renderPage); } },
-    })),
-    toggle({ checked: filters.free, label: tr("filter_free"), onChange: (v) => { filters.free = v; loadModels().then(renderPage); } }),
-    toggle({ checked: filters.tools, label: tr("filter_tools"), onChange: (v) => { filters.tools = v; loadModels().then(renderPage); } }),
-    toggle({ checked: filters.latest, label: tr("filter_latest"), onChange: (v) => { filters.latest = v; loadModels().then(renderPage); } }),
-    el("span", { class: "muted", text: trn("n_models", S.models.length) }),
-  );
-  if (typeof loadRankMap === "function") loadRankMap().then((changed) => { if (changed && page === "models") renderPage(); });
-  const rows = S.models.map((m) => {
-    const inside = included.has(m.key);
-    const caps = [];
-    if (m.tools) caps.push("tools");
-    if (m.reasoning) caps.push("reasoning");
-    if (m.vision) caps.push("vision");
-    if (m.free) caps.push("free");
-    const more = el("button", { class: "icon-btn sm", type: "button", "aria-label": tr("options") }, icon("more"));
-    more.onclick = (e) => {
-      e.stopPropagation();
-      menu(more, [
-        { label: tr("probe"), icon: "play", onClick: () => probeModel(m.key) },
-        { label: tr("use_for_haiku"), icon: "route", onClick: () => useForTier(m.key, "haiku") },
-        ...(typeof handpickMenuItems === "function" ? handpickMenuItems(m.key) : []),
-      ]);
-    };
-    return el("div", { class: "prow model" },
-      el("div", { style: "min-width:0" },
-        el("div", { class: "model-name ellipsis", text: m.label, "data-tip": m.label, "data-tip-sub": m.key }),
-        el("div", { class: "model-id ellipsis", text: m.family && m.family !== m.id ? `${m.key} · ${m.family}` : m.key }),
-      ),
-      el("span", { class: "muted small", text: hostLabel(m.host_id) }),
-      el("span", { class: "muted small", text: fmtCtx(m.context) }),
-      el("div", { class: "caps" }, typeof rankChip === "function" ? rankChip(m.key) : null, ...caps.map((c) => badge(c))),
-      el("div", { class: "acts" },
-        tipped(toggle({ checked: inside, label: "", onChange: (v) => setPickerOverride(m.key, v) }), inside ? tr("in_picker_tip") : tr("add_to_picker")),
-        more,
-      ),
-    );
-  });
-  $("page-in").append(toolbar);
-  $("page-in").append(S.models.length ? el("div", { class: "panel" },
-    el("div", { class: "prow model h" },
-      el("span", { text: tr("col_model") }),
-      el("span", { text: tr("col_host") }),
-      el("span", { text: tr("col_context") }),
-      el("span", { text: tr("col_caps") }),
-      el("span", { class: "right", text: tr("col_in_picker") }),
-    ),
-    ...rows,
-  ) : el("div", { class: "calm" },
-    el("span", { class: "ic" }, icon("box")),
-    el("span", { text: S.hosts.length ? tr("no_models_sync") : tr("no_models_host") }),
-  ));
-}
-function renderPicker(view) {
-  const p = S.picker || {};
-  const preview = S.preview || { rows: [] };
-  let maxRows = p.max_rows || 30;
-  let minContext = p.min_context || 100000;
-  let requireTools = p.require_tools !== false;
-  let autoNew = p.auto_add_new_free !== false;
-  let latestOnly = p.latest_only !== false;
-  const providerModes = { ...(p.providers || {}) };
-  const effectiveMode = (h) => providerModes[h.id] || (p.mode === "manual" ? "select" : p.include_paid ? "all" : "free");
-  const hosts = S.hosts.filter((h) => h.enabled);
-  const persist = async () => {
-    const picker = await call("picker.get");
-    picker.providers = providerModes;
-    picker.max_rows = Number(maxRows) || 30;
-    picker.min_context = Number(minContext) || 100000;
-    picker.require_tools = requireTools;
-    picker.auto_add_new_free = autoNew;
-    picker.latest_only = latestOnly;
-    await call("picker.set", { picker });
-  };
-  const save = () => act(async () => {
-    await persist();
-    await refresh();
-    toast(tr("picker_saved"));
-  });
-  const apply = () => act(async () => {
-    await persist();
-    const out = await call("picker.apply");
-    toast(tr("picker_applied", { rows: trn("n_lines", out.rows) }));
-    await refresh();
-  });
-  const providerRows = hosts.map((h) => el("div", { class: "set-line" },
-    el("span", { style: "min-width:0" },
-      el("b", { text: h.label }),
-      el("span", { class: "muted small", text: ` · ${trn("n_models", h.models || 0)} · ${trn("n_free", h.free_models || 0)}` }),
-    ),
-    select({
-      value: effectiveMode(h),
-      options: [
-        { value: "all", label: tr("mode_all") },
-        { value: "free", label: tr("mode_free") },
-        { value: "select", label: tr("mode_select") },
-      ],
-      onChange: (v) => { providerModes[h.id] = v; },
-    }),
-  ));
-  const policy = el("article", { class: "card form-card active" },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: "--hue:#7055f0" }, icon("route")),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name", text: tr("picker_projection") }),
-        el("div", { class: "c-state" }, badge(tr("per_host"), "acc"), badge(trn("n_lines", preview.rows?.length || 0))),
-      ),
-    ),
-    el("div", { class: "c-body" },
-      el("div", { class: "p-label", text: tr("per_provider") }),
-      ...(providerRows.length ? providerRows : [el("div", { class: "muted small", text: tr("no_active_host") })]),
-      el("div", { class: "fields-2" },
-        field(tr("max_rows"), el("input", { type: "number", value: maxRows, min: 1, max: 100, oninput: (e) => { maxRows = e.target.value; } })),
-        field(tr("min_context"), el("input", { type: "number", value: minContext, min: 100000, step: 1000, oninput: (e) => { minContext = e.target.value; } })),
-      ),
-      el("div", { class: "set-line" }, el("span", { text: tr("tools_required") }), toggle({ checked: requireTools, onChange: (v) => { requireTools = v; } })),
-      el("div", { class: "set-line" }, el("span", { text: tr("auto_add_free") }), toggle({ checked: autoNew, onChange: (v) => { autoNew = v; } })),
-      el("div", { class: "set-line" }, el("span", { text: tr("latest_per_family") }), toggle({ checked: latestOnly, onChange: (v) => { latestOnly = v; } })),
-      el("div", { class: "muted small", text: tr("picker_modes_note") }),
-    ),
-    el("div", { class: "c-foot" },
-      el("span", { class: "muted small", text: tr("picker_reread") }),
-      el("div", { class: "p-actions" },
-        el("button", { class: "btn flat", type: "button", onclick: () => repairIntegration() }, icon("refresh"), tr("repair")),
-        el("button", { class: "btn", type: "button", onclick: save }, tr("save")),
-        el("button", { class: "btn ink", type: "button", onclick: apply }, tr("apply_to_cc")),
-      ),
-    ),
-  );
-  const rows = (preview.rows || []).map((r) => el("div", { class: "prow picker" },
-    el("div", { style: "min-width:0" },
-      el("div", { class: "model-name ellipsis", text: r.label || "—" }),
-      el("div", { class: "model-id ellipsis", text: r.model }),
-    ),
-    el("span", { class: "desc muted small ellipsis", text: r.description || "" }),
-    el("span", { class: "mono ellipsis", text: r.behavesAs || "" }),
-  ));
-  $("page-in").append(el("div", { class: "toolbar" }, view, el("span", { class: "muted", text: trn("n_lines_projected", preview.rows?.length || 0) })));
-  $("page-in").append(policy);
-  $("page-in").append(rows.length ? el("div", { class: "panel" },
-    el("div", { class: "prow picker h" },
-      el("span", { text: tr("col_model") }),
-      el("span", { text: tr("col_description") }),
-      el("span", { text: "behavesAs" }),
-    ),
-    ...rows,
-  ) : el("div", { class: "calm" },
-    el("span", { class: "ic" }, icon("route")),
-    el("span", { text: tr("no_projected") }),
-  ));
-}
-async function setPickerOverride(key, include) {
-  await act(async () => {
-    const picker = await call("picker.get");
-    picker.overrides = picker.overrides || {};
-    picker.overrides[key] = include;
-    await call("picker.set", { picker });
-    const applied = await call("picker.apply");
-    await refresh();
-    toast(tr(include ? "model_added_picker" : "model_removed_picker", { rows: trn("n_lines", applied.rows) }));
-  });
-}
-async function probeModel(key) {
-  await act(async () => {
-    toast(tr("probing"));
-    const r = await call("catalog.probe", { key });
-    if (r.ok && r.tool) toast(tr("probe_ok_tool", { ms: r.latency_ms, t: r.tool }));
-    else if (r.ok) toast(tr("probe_ok_none", { ms: r.latency_ms }));
-    else throw new Error(r.error?.message || r.error || `HTTP ${r.status}`);
-  });
-}
-async function useForTier(key, tier) {
-  await act(async () => {
-    const profile = activeMainProfile();
-    const tiers = profile === "*" ? (await call("tiers.get")) : { ...(S.profiles[profile] || {}) };
-    const prev = tiers[tier] || {};
-    tiers[tier] = { ...nativeRule(), ...prev, enabled: true, mode: "model", target: key, classes: prev.classes || CLASSES.map(([k]) => k) };
-    if (profile === "*") await call("tiers.set", { tier, rule: tiers[tier] });
-    else await call("profiles.set", { main_model: profile, tiers });
-    await refresh();
-    toast(`${tier} → ${modelByKey(key)?.label || key} (${profileLabel(profile)})`);
-  });
-}
 
 // ---------- tiers ----------
 const TIER_HUES = { haiku: "#0ea5c6", sonnet: "#7c5cff", opus: "#e0559b", fable: "#c2410c" };
-function renderTiers() {
-  let promptProfiles = S.state?.profile_prompt !== false;
-  const profileSelect = select({
-    value: selectedProfile,
-    options: profileKeys().map((k) => ({ value: k, label: profileLabel(k), help: S.pending.includes(k) && !S.profiles[k] ? (defaultFollowMain(k) ? tr("pending_help_follow") : tr("pending_help_configure")) : undefined })),
-    onChange: (v) => { selectedProfile = v; renderPage(); },
-  });
-  const promptToggle = toggle({ checked: promptProfiles, onChange: async (v) => {
-    await act(async () => { await call("profiles.prompt", { enabled: v }); await refresh(); });
-  } });
-  const cards = TIERS.map(tierCard);
-  const pendingProfiles = S.pending.filter((p) => !S.dismissedProfiles.has(p));
-  fill($("page-in"),
-    pageHead(tr("tiers_title"), tr("tiers_sub"), [
-      headBtn("refresh", tr("reset_tiers"), () => resetTiers()),
-    ]),
-    pendingProfiles.length ? el("div", { class: "hint" },
-      icon("alert"),
-      el("span", { text: tr("tiers_pending", { list: pendingProfiles.map(profileLabel).join(", ") }) }),
-      el("button", { class: "btn", type: "button", onclick: () => showProfileModal(pendingProfiles[0]) }, tr("configure")),
-    ) : null,
-    el("article", { class: "card form-card active" },
-      el("div", { class: "c-head" },
-        el("div", { class: "avatar", style: "--hue:#7c5cff" }, icon("route")),
-        el("div", { class: "c-id" },
-          el("div", { class: "c-name", text: tr("internal_profile") }),
-          el("div", { class: "c-state" }, badge(selectedProfile === "*" ? tr("all_models") : profileLabel(selectedProfile), selectedProfile === "*" ? "" : "acc"), badge(trn("n_tiers_replaced", TIERS.filter((t) => { const r = tierRule(t.key); return r.enabled && r.mode !== "native"; }).length))),
-        ),
-      ),
-      el("div", { class: "c-body" },
-        el("div", { class: "row" },
-          el("div", { class: "rl", text: tr("profile") }),
-          el("div", { class: "rh", text: tr("profile_help") }),
-          el("div", { class: "rc" }, profileSelect),
-        ),
-        el("div", { class: "row" },
-          el("div", { class: "rl", text: tr("ask_each") }),
-          el("div", { class: "rh", text: tr("ask_each_help") }),
-          el("div", { class: "rc" }, promptToggle),
-        ),
-        el("div", { class: "muted small", text: selectedProfile === "*"
-          ? tr("profile_note_default")
-          : tr(defaultFollowMain(selectedProfile) ? "profile_note_follow" : "profile_note_custom", { m: profileLabel(selectedProfile) }) }),
-      ),
-      el("div", { class: "c-foot" },
-        el("span", { class: "muted small", text: tr("main_never_replaced") }),
-        el("div", { class: "p-actions" },
-          S.state?.last_main_model?.startsWith("passerelle/") && S.state.last_main_model !== selectedProfile ? el("button", { class: "btn flat", type: "button", onclick: () => { selectedProfile = S.state.last_main_model; renderPage(); } }, tr("current_model_profile")) : null,
-          selectedProfile !== "*" && S.profiles[selectedProfile] ? el("button", { class: "btn flat", type: "button", onclick: () => removeProfile() }, icon("trash"), tr("delete")) : null,
-        ),
-      ),
-    ),
-    el("div", { class: "cards tiers" }, ...cards),
-  );
-}
-function tierCard(t) {
-  const r = tierRule(t.key);
-  let mode = r.enabled ? r.mode : "native";
-  let target = r.target || "";
-  const classes = new Set(r.classes || CLASSES.map(([k]) => k));
-  let guard = r.context_guard !== false;
-  const modeSelect = select({
-    value: mode,
-    options: [{ value: "native", label: tr("anthropic_native") }, { value: "model", label: tr("replace_with") }, { value: "follow_main", label: tr("follow_main_model") }],
-    onChange: (v) => {
-      mode = v;
-      card.dataset.mode = v;
-      const tag = card.querySelector(".tier-tag");
-      if (tag) {
-        tag.className = "badge tier-tag" + (v === "native" ? "" : " live");
-        tag.textContent = v === "native" ? tr("tag_native") : v === "model" ? tr("tag_replaced") : tr("tag_follows");
-      }
-      const hint = card.querySelector(".tier-hint");
-      if (hint) hint.textContent = v === "model" ? tr("hint_model") : v === "follow_main" ? tr("hint_follow") : tr("hint_native");
-    },
-  });
-  const targetOptions = [{ value: "", label: tr("choose_model") }, ...S.models.filter((m) => m.tools).map((m) => ({ value: m.key, label: m.label, help: `${hostLabel(m.host_id)} · ${fmtCtx(m.context)}${m.free ? " · free" : ""}` }))];
-  if (target && !S.models.some((m) => m.key === target)) targetOptions.push({ value: target, label: target });
-  const targetSelect = select({ value: target, options: targetOptions, onChange: (v) => { target = v; } });
-  const classChips = CLASSES.map(([k, label]) => {
-    const b = el("button", { class: "class-chip" + (classes.has(k) ? " on" : ""), type: "button" }, classes.has(k) ? icon("check") : null, label);
-    b.onclick = () => { if (classes.has(k)) classes.delete(k); else classes.add(k); b.classList.toggle("on"); fill(b, classes.has(k) ? icon("check") : null, label); };
-    return b;
-  });
-  const card = el("article", { class: "card form-card", "data-mode": mode },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: `--hue:${TIER_HUES[t.key] || "#7c5cff"}`, text: t.label.slice(0, 1) }),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name", text: t.label }),
-        el("div", { class: "c-state" },
-          badge(mode === "native" ? tr("tag_native") : mode === "model" ? tr("tag_replaced") : tr("tag_follows"), "tier-tag" + (mode === "native" ? "" : " acc")),
-          el("span", { text: t.native }),
-        ),
-      ),
-    ),
-    el("div", { class: "c-body" },
-      field(tr("mode"), modeSelect),
-      field(tr("target_model"), targetSelect),
-      el("div", {}, el("span", { class: "p-label", text: tr("apply_to") }), el("div", { class: "classes" }, ...classChips)),
-      el("div", { class: "set-line" }, el("span", { text: tr("context_guard") }), toggle({ checked: guard, onChange: (v) => { guard = v; } })),
-    ),
-    el("div", { class: "c-foot" },
-      el("span", { class: "muted small tier-hint", text: mode === "model" ? tr("hint_model") : mode === "follow_main" ? tr("hint_follow") : tr("hint_native") }),
-      el("button", { class: "btn ink sm", type: "button", onclick: () => saveTier(t.key, { enabled: mode !== "native", mode: mode === "native" ? "native" : mode, target: mode === "model" ? (target || null) : null, classes: [...classes], apply_to_explicit: false, context_guard: guard, max_input_tokens: r.max_input_tokens || null, fallback: r.fallback || [] }) }, tr("save")),
-    ),
-  );
-  return card;
-}
-async function saveTier(tier, rule) {
-  await act(async () => {
-    if (rule.enabled && rule.mode === "model" && !rule.target) throw new Error(tr("pick_target"));
-    if (selectedProfile === "*") await call("tiers.set", { tier, rule });
-    else {
-      const tiers = { ...(S.profiles[selectedProfile] || {}) };
-      tiers[tier] = rule;
-      await call("profiles.set", { main_model: selectedProfile, tiers });
-    }
-    await refresh();
-    toast(tr("tier_saved", { t: tier }));
-  });
-}
-async function resetTiers() {
-  const follow = foreignMainDefaultsToFollow(selectedProfile);
-  const rule = follow ? followMainRule() : nativeRule();
-  const m = modal({
-    title: tr("reset_title"),
-    body: el("div", { class: "p-modal-note", text: tr(follow ? "reset_body_follow" : "reset_body_native", { m: profileLabel(selectedProfile) }) }),
-    actions: [
-      { label: tr("cancel") },
-      { label: tr("reset"), primary: true, onClick: async () => {
-        await act(async () => {
-          if (selectedProfile === "*") {
-            for (const t of TIERS) await call("tiers.set", { tier: t.key, rule });
-          } else {
-            const tiers = {};
-            for (const t of TIERS) tiers[t.key] = rule;
-            await call("profiles.set", { main_model: selectedProfile, tiers });
-          }
-          await refresh();
-          toast(follow ? tr("tiers_reset_follow") : tr("tiers_reset_native"));
-        });
-        return true;
-      } },
-    ],
-  });
-  m.box._modal = true;
-}
-async function removeProfile() {
-  if (selectedProfile === "*" || !S.profiles[selectedProfile]) return;
-  await act(async () => {
-    await call("profiles.remove", { main_model: selectedProfile });
-    selectedProfile = "*";
-    await refresh();
-    toast(tr("profile_deleted"));
-  });
-}
 
 // ---------- usage ----------
 function renderUsage() {
@@ -1604,7 +884,6 @@ function pathControl(path) {
   );
 }
 function openSettings(startTab = S.settingsTab || "integration") {
-  if (typeof SP !== "undefined") Object.assign(SP, { cfg: null, error: null });
   const st = S.state || {};
   const paths = st.paths || {};
   const int = st.integration || {};
@@ -1640,7 +919,6 @@ function openSettings(startTab = S.settingsTab || "integration") {
         el("button", { class: "btn flat", type: "button", onclick: async () => { await runDoctor(); paint(); } }, icon("activity"), tr("doctor")),
       ),
     ],
-    ...(typeof rankingPane === "function" ? { ranking: () => rankingPane(paint) } : {}),
     security: () => [
       settingsRow(tr("s_auto_mode"), tr("s_auto_mode_help"), toggle({ checked: autoMode, onChange: (v) => { autoMode = v; touch(); } })),
       settingsRow(tr("s_perms"), tr("s_perms_help"), toggle({ checked: permissionsNative, onChange: (v) => { permissionsNative = v; touch(); } })),
@@ -1780,7 +1058,7 @@ function renderPage() {
     );
   } else {
     fill(root);
-    ({ overview: renderOverview, hosts: renderHosts, models: renderModels, tiers: renderTiers, usage: renderUsage }[page] || renderOverview)();
+    ({ hosts: renderProviders, tiers: renderTierScreen, models: renderModelScreen, usage: renderUsage }[page] || renderProviders)();
   }
   root.classList.remove("enter");
   requestAnimationFrame(() => root.classList.add("enter"));
@@ -1794,26 +1072,22 @@ async function boot() {
   applyAccent();
   renderWindowButtons();
   syncMaximized();
-  if (!PAGES.some(([p]) => p === page)) page = "overview";
+  if (!PAGES.some(([p]) => p === page)) page = "hosts";
   paintStatic();
   await refresh({ render: false });
   await loadModels();
   renderPage();
-  maybePromptProfile();
+  maybePromptMod();
   setInterval(async () => {
+    const was = S.offline;
     try {
-      const st = await call("state");
-      S.state = st;
-      S.pending = st.pending_profiles || [];
+      S.state = await call("state");
       S.offline = false;
-      renderBar();
-      if (page === "overview") renderPage();
-      maybePromptProfile();
     } catch {
       S.offline = true;
-      renderBar();
-      if (page === "overview") renderPage();
     }
+    if (S.offline !== was) renderPage();
+    else { renderBar(); screenTick(); }
   }, 3500);
 }
 boot();

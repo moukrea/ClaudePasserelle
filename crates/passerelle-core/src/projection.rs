@@ -239,6 +239,11 @@ fn row_window(
             owned: &owned,
             implied: &implied,
             allow_partial_plans: tier_rows.allow_partial_plans,
+            disabled: tier_rows
+                .disabled
+                .get(tier)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
         };
         let (_, candidates, _) = crate::ranking::candidates(
             ranking,

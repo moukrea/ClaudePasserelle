@@ -478,6 +478,8 @@ pub struct TierRowsSettings {
     pub policy: TierSet<TierPolicy>,
     /// Catalog keys (`host_id/upstream_id`) per tier; empty = no row.
     pub handpicked: TierSet<Vec<String>>,
+    /// Catalog keys the person switched off in a tier's `(auto)` list.
+    pub disabled: TierSet<Vec<String>>,
     /// Let `cli_ok = partial` plans into the auto lists.
     pub allow_partial_plans: bool,
     /// The effort assumed when a request names none.
@@ -492,6 +494,7 @@ impl Default for TierRowsSettings {
             auto: TierSet::default(),
             policy: TierSet::default(),
             handpicked: TierSet::default(),
+            disabled: TierSet::default(),
             allow_partial_plans: false,
             default_effort: "high".into(),
         }

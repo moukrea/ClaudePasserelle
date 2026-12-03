@@ -605,6 +605,8 @@ pub enum Exclusion {
     /// The provider refuses Claude Code's traffic outright (Antigravity), so
     /// no request is ever sent: pausing it would only stall the row.
     HostBlocked,
+    /// Switched off by the person in this tier's list.
+    Disabled,
 }
 
 impl Exclusion {
@@ -619,6 +621,7 @@ impl Exclusion {
             Exclusion::CliRequired => "cli_required",
             Exclusion::HostDisabled => "host_disabled",
             Exclusion::HostBlocked => "host_blocked",
+            Exclusion::Disabled => "disabled",
         }
     }
 }
@@ -707,6 +710,8 @@ pub struct RowContext<'a> {
     /// Plans an OAuth host proves by itself.
     pub implied: &'a [crate::config::OwnedPlan],
     pub allow_partial_plans: bool,
+    /// Keys switched off in this tier's `(auto)` list.
+    pub disabled: &'a [String],
 }
 
 impl<'a> RowContext<'a> {
@@ -767,6 +772,10 @@ pub fn candidates(
             .unwrap_or(HostKind::CustomOpenAI);
         if blocks_claude_code(kind) {
             excluded.push(Excluded::new(&matched, row, Exclusion::HostBlocked));
+            continue;
+        }
+        if handpicked.is_empty() && ctx.disabled.iter().any(|k| k == &matched.key) {
+            excluded.push(Excluded::new(&matched, row, Exclusion::Disabled));
             continue;
         }
         // Every model a tier row offers has to answer tool calls: that is
@@ -1273,6 +1282,7 @@ mod tests {
             owned: &[],
             implied: &[],
             allow_partial_plans: false,
+            disabled: &[],
         }
     }
 
@@ -1416,6 +1426,7 @@ mod tests {
             owned: &owned,
             implied: &[],
             allow_partial_plans: false,
+            disabled: &[],
         };
         let (_, list, _) = candidates(
             &ranking,
@@ -1463,6 +1474,51 @@ mod tests {
         assert_eq!(excluded[0].reason, Exclusion::NoTools);
         assert_eq!(excluded[0].reason.as_str(), "no_tools");
         assert_eq!(excluded[0].provider_key, "or");
+    }
+
+    #[test]
+    fn a_model_switched_off_leaves_the_auto_list_but_stays_listed() {
+        let ranking = tiers_ranking();
+        let mut hosts = Hosts::default();
+        hosts.hosts.push(crate::hosts::Host {
+            id: "openrouter-1".into(),
+            kind: HostKind::OpenRouter,
+            enabled: true,
+            ..Default::default()
+        });
+        let mut catalog = CatalogCache::default();
+        catalog.put(
+            "openrouter-1",
+            crate::catalog::HostCatalog {
+                fetched_at: String::new(),
+                models: vec![model_ref("openrouter-1", "z-ai/glm-5.2:free", "GLM 5.2")],
+            },
+        );
+        let off = vec!["openrouter-1/z-ai/glm-5.2:free".to_string()];
+        let ctx = RowContext {
+            disabled: &off,
+            ..row_context(&hosts, &catalog)
+        };
+        let (_, list, excluded) = candidates(
+            &ranking,
+            Tier::Opus,
+            "high",
+            crate::config::TierPolicy::BestScore,
+            &[],
+            &ctx,
+        );
+        assert!(list.is_empty());
+        assert_eq!(excluded[0].reason.as_str(), "disabled");
+        // A handpicked list is the person's own: switching off does not apply.
+        let (_, list, _) = candidates(
+            &ranking,
+            Tier::Opus,
+            "high",
+            crate::config::TierPolicy::BestScore,
+            &off,
+            &ctx,
+        );
+        assert_eq!(list.len(), 1);
     }
 
     #[test]

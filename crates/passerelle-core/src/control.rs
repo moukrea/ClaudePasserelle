@@ -1706,6 +1706,13 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 owned: &owned,
                 implied: &implied,
                 allow_partial_plans: st.config.tier_rows.allow_partial_plans,
+                disabled: st
+                    .config
+                    .tier_rows
+                    .disabled
+                    .get(tier)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
             };
             let policy = st
                 .config
@@ -1759,6 +1766,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 owned: &owned,
                 implied: &implied,
                 allow_partial_plans: true,
+                disabled: &[],
             };
             let matched: std::collections::HashMap<String, String> = st
                 .ranking

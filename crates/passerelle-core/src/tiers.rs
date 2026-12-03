@@ -209,7 +209,10 @@ impl Refusal {
             Refusal::RateLimit => Some(retry_after_s.unwrap_or(60) * 1000),
             Refusal::Overloaded => Some(retry_after_s.unwrap_or(60) * 1000),
             Refusal::Quota(_) => Some(retry_after_s.unwrap_or(3_600).saturating_mul(1000)),
-            Refusal::Auth | Refusal::Request | Refusal::Other => None,
+            // A refused credential stays refused until someone fixes it:
+            // try again now and then, not on every request.
+            Refusal::Auth => Some(900_000),
+            Refusal::Request | Refusal::Other => None,
         }
     }
 
@@ -252,6 +255,11 @@ pub struct Pause {
     pub reason: PauseReason,
     pub since: u64,
     pub last_error: Option<String>,
+    /// The provider named the reset (a `retry-after`, a quota reset date).
+    /// Without it the pause is a guess: the model is tried again when it
+    /// ends, and a guess that keeps failing doubles (`TierState::pause`).
+    #[serde(default)]
+    pub reset_known: bool,
 }
 
 impl Pause {
@@ -290,11 +298,41 @@ pub struct TierState {
     pauses: BTreeMap<String, Pause>,
     /// Session + row -> the candidate it settled on.
     pins: BTreeMap<(String, String), PinState>,
+    /// Guessed pauses in a row per key, with when the last one ended: a
+    /// model that keeps refusing is retried less and less often.
+    strikes: BTreeMap<String, (u32, u64)>,
 }
 
+/// The longest a guessed pause grows to: the model is tried again at least
+/// that often.
+const MAX_GUESSED_PAUSE_MS: u64 = 6 * 3_600_000;
+
 impl TierState {
-    pub fn pause(&mut self, pause: Pause) {
+    pub fn pause(&mut self, mut pause: Pause) {
+        if pause.reset_known {
+            self.strikes.remove(&pause.key);
+        } else {
+            // Refused again within an hour of the last guess: wait twice as
+            // long this time, up to six hours.
+            let (count, ended) = self.strikes.get(&pause.key).copied().unwrap_or((0, 0));
+            let count = if pause.since.saturating_sub(ended) < 3_600_000 {
+                count + 1
+            } else {
+                1
+            };
+            let base = pause.until.saturating_sub(pause.since);
+            let grown = base
+                .saturating_mul(1u64 << (count - 1).min(16))
+                .min(MAX_GUESSED_PAUSE_MS.max(base));
+            pause.until = pause.since + grown;
+            self.strikes.insert(pause.key.clone(), (count, pause.until));
+        }
         self.pauses.insert(pause.key.clone(), pause);
+    }
+
+    /// A model answered: forget its guessed pauses.
+    pub fn answered(&mut self, key: &str) {
+        self.strikes.remove(key);
     }
 
     /// Drop the pauses that have expired: a candidate comes back on its own,
@@ -509,6 +547,45 @@ mod tests {
     }
 
     #[test]
+    fn a_guessed_pause_doubles_while_the_model_keeps_refusing() {
+        let mut state = TierState::default();
+        let at = 1_000_000_000;
+        let guess = |since: u64| Pause {
+            key: "mistral-1/m".into(),
+            host_id: "mistral-1".into(),
+            until: since + 60_000,
+            reason: PauseReason::RateLimited,
+            since,
+            last_error: None,
+            reset_known: false,
+        };
+        state.pause(guess(at));
+        assert_eq!(
+            state.paused_until("mistral-1/m", at).unwrap().until,
+            at + 60_000
+        );
+        // Tried again when it ended, refused again: two minutes this time.
+        state.pause(guess(at + 60_000));
+        assert_eq!(
+            state
+                .paused_until("mistral-1/m", at + 60_000)
+                .unwrap()
+                .until,
+            at + 180_000
+        );
+        // It answered: the next guess starts over.
+        state.answered("mistral-1/m");
+        state.pause(guess(at + 200_000));
+        assert_eq!(
+            state
+                .paused_until("mistral-1/m", at + 200_000)
+                .unwrap()
+                .until,
+            at + 260_000
+        );
+    }
+
+    #[test]
     fn a_pause_expires_without_anyone_asking() {
         let mut state = TierState::default();
         state.pause(Pause {
@@ -518,6 +595,7 @@ mod tests {
             reason: PauseReason::Overloaded,
             since: now_ms(),
             last_error: None,
+            reset_known: true,
         });
         assert!(state.paused_until("openrouter-1/glm", now_ms()).is_some());
         // An hour later the pause is gone, even though nothing swept it.

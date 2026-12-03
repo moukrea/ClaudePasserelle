@@ -340,6 +340,7 @@ async fn forward_tier_row(
             owned: &owned,
             implied: &implied,
             allow_partial_plans: rows.allow_partial_plans,
+            disabled: rows.disabled.get(tier).map(Vec::as_slice).unwrap_or(&[]),
         };
         let (_, candidates, _) =
             crate::ranking::candidates(&st.ranking, tier, &effort, policy, &handpicked, &ctx);
@@ -496,6 +497,7 @@ async fn forward_tier_row(
         };
         if !needs_fallback(&mut response).await {
             let mut st = proxy.state.write().expect("state lock");
+            st.tiers.answered(&key);
             if !session.is_empty() {
                 st.tiers.pin(&session, &row, &key, &effort);
                 st.save_pins();
@@ -613,6 +615,7 @@ fn record_pause(
         reason,
         since: now,
         last_error: Some(format!("HTTP {status}: {detail}")),
+        reset_known: false,
     });
     st.save_pauses();
 }
@@ -681,6 +684,7 @@ fn pause_from_response(proxy: &Proxy, key: &str, response: &mut Response) {
         reason,
         since: now,
         last_error: Some(format!("HTTP {status}")),
+        reset_known: retry.is_some(),
     });
     st.save_pauses();
 }

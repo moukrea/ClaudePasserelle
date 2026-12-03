@@ -854,10 +854,13 @@ function renderHosts() {
     headBtn("refresh", tr("sync_all"), () => syncAllHosts()),
     typeof openPlans === "function" ? headBtn("gift", tr("tr_plans"), () => openPlans()) : null,
   ];
-  const cards = S.hosts.map(hostCard);
+  if (typeof loadOverviewTiers === "function") loadOverviewTiers().then((changed) => { if (changed && page === "hosts") renderPage(); });
+  const claudeCard = typeof claudeCodeHostCard === "function" ? claudeCodeHostCard() : null;
+  const cards = [claudeCard, ...S.hosts.map(hostCard)].filter(Boolean);
   fill($("page-in"),
     pageHead(tr("tab_hosts"), tr("hosts_sub"), actions),
-    cards.length ? el("div", { class: "cards" }, ...cards) :
+    claudeCard || S.hosts.length ? el("div", { class: "cards" }, ...cards) : null,
+    S.hosts.length ? null :
       el("div", { class: "empty" },
         el("div", { class: "empty-ico" }, icon("server")),
         el("h2", { text: tr("no_hosts") }),

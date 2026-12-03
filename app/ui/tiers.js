@@ -40,7 +40,10 @@
     tr_plans: "My plans", tr_plans_title: "Plans you have", tr_plans_help: "A plan makes its models count as included. Plans proven by a connected account are ticked already.",
     tr_plans_implied: "connected account", tr_plans_cli_no: "forbids third-party CLIs", tr_plans_cli_partial: "third-party CLIs partly allowed",
     tr_enable_rows: "Tier rows in /model", tr_enable_rows_h: "Turn off to keep /model to individual models only.",
-    tr_claude_first: "Claude first", tr_claude_first_h: "Use the official Anthropic model of the tier while your Claude Code quota lasts.",
+    tr_claude_first: "Claude Code models", tr_claude_first_h: "Tier rows use the official Claude model of the tier, on your Claude Code subscription, while its quota lasts. Off: they go straight to the other models.",
+    cc_plan: "your subscription", cc_models: "Models", cc_address: "Address", cc_native: "native, your claude.ai login",
+    cc_foot_on: "Serves the tier rows while your quota lasts", cc_foot_off: "Off: tier rows go straight to the other models",
+    cc_on_done: "Claude Code models are back in the tier rows.", cc_off_done: "Claude Code models are off: tier rows use the other models.",
     tr_partial_hint: "Your {list} plan limits use through third-party CLIs, so auto rows leave its models out. Allow it, or add them to a handpicked row.", tr_partial_allow: "Allow anyway",
     tr_partial: "Plans with CLI limits", tr_partial_h: "Let auto rows use plans whose terms only partly allow third-party CLIs (GitHub Copilot). Plans that forbid them stay out.",
     tr_default_effort: "Default effort", tr_default_effort_h: "Effort assumed when a request does not name one.",
@@ -88,7 +91,10 @@
     tr_plans: "Mes forfaits", tr_plans_title: "Tes forfaits", tr_plans_help: "Un forfait fait compter ses modèles comme inclus. Ceux que prouve un compte connecté sont déjà cochés.",
     tr_plans_implied: "compte connecté", tr_plans_cli_no: "interdit aux CLI tierces", tr_plans_cli_partial: "CLI tierces en partie autorisées",
     tr_enable_rows: "Lignes tier dans /model", tr_enable_rows_h: "Désactive pour ne garder que des modèles individuels dans /model.",
-    tr_claude_first: "Claude d'abord", tr_claude_first_h: "Utilise le modèle Anthropic officiel du tier tant que ton quota Claude Code tient.",
+    tr_claude_first: "Modèles Claude Code", tr_claude_first_h: "Les lignes tier utilisent le modèle Claude officiel du tier, sur ton abonnement Claude Code, tant que son quota tient. Coupé : elles passent directement aux autres modèles.",
+    cc_plan: "ton abonnement", cc_models: "Modèles", cc_address: "Adresse", cc_native: "natif, ton compte claude.ai",
+    cc_foot_on: "Sert les lignes tier tant que ton quota tient", cc_foot_off: "Coupé : les lignes tier passent aux autres modèles",
+    cc_on_done: "Les modèles Claude Code reviennent dans les lignes tier.", cc_off_done: "Modèles Claude Code coupés : les lignes tier utilisent les autres modèles.",
     tr_partial_hint: "Ton forfait {list} limite l'usage par des CLI tierces : les lignes auto laissent ses modèles de côté. Autorise-le, ou ajoute ses modèles à une ligne handpicked.", tr_partial_allow: "Autoriser quand même",
     tr_partial: "Forfaits limités en CLI", tr_partial_h: "Laisse les lignes auto utiliser les forfaits dont les conditions n'autorisent qu'en partie les CLI tierces (GitHub Copilot). Ceux qui les interdisent restent exclus.",
     tr_default_effort: "Effort par défaut", tr_default_effort_h: "Effort supposé quand une requête n'en précise pas.",
@@ -473,6 +479,9 @@ async function loadOverviewTiers(force = false) {
     const rows = TIER_ROWS.filter((t) => cfg.enabled && cfg.auto[t]);
     const res = await Promise.all(rows.map((t) => call("tiers.candidates", { tier: t, mode: "auto", effort }).then(normCands).catch(() => null)));
     Object.assign(OV, { cfg, quota, pins, ranking, cands: Object.fromEntries(rows.map((t, i) => [t, res[i]])), at: Date.now() });
+    const claude = {};
+    for (const [i, t] of rows.entries()) if (res[i]?.claude?.model) claude[t] = res[i].claude.model;
+    if (Object.keys(claude).length) OV.claude = claude;
   } catch { OV.cfg = null; }
   OV.loading = false;
   return true;
@@ -601,4 +610,61 @@ function rankingPane(repaint) {
     settingsRow(_tr("tr_partial"), _tr("tr_partial_h"), toggle({ checked: SP.cfg.allow_partial_plans, onChange: (v) => save({ allow_partial_plans: v }) })),
     settingsRow(_tr("tr_default_effort"), _tr("tr_default_effort_h"), select({ value: SP.cfg.default_effort || "high", options: EFFORTS.map((e) => ({ value: e, label: _tr("e_" + e) })), onChange: (v) => save({ default_effort: v }) })),
   ];
+}
+
+/**
+ * Hosts page: Claude Code as one provider among the others. Its switch is
+ * `claude_first`: off, no tier row asks the Claude Code subscription.
+ */
+function claudeCodeHostCard() {
+  const cfg = OV.cfg;
+  if (!cfg) return null;
+  const on = !!cfg.claude_first;
+  const q = OV.quota?.anthropic;
+  const meter = (label, x) => hostMeter(label, x ? Math.round((x.utilization || 0) * 100) : 0, x ? 100 : 0, "—");
+  const names = Object.values(OV.claude || {}).map(claudeName).join(", ") || "Fable, Opus, Sonnet, Haiku";
+  return el("article", { class: "card" + (on ? " plain" : ""), style: "--hue:#e0532d" },
+    el("div", { class: "c-head" },
+      el("div", { class: "avatar", style: "--hue:#e0532d" }, icon("spark")),
+      el("div", { class: "c-id" },
+        el("div", { class: "c-name ellipsis", text: "Claude Code" }),
+        el("div", { class: "c-state" },
+          badge(on ? tr("in_service") : tr("disabled"), on ? "go dot" : ""),
+          badge(_tr("cc_plan")),
+          q?.status ? badge(_tr("q_" + q.status), q.status === "allowed" ? "go" : q.status === "rejected" ? "warn" : "caution") : null,
+        ),
+      ),
+      el("div", { class: "c-top" },
+        tipped(toggle({ checked: on, label: "", onChange: () => toggleClaudeCode(!on) }), on ? tr("disable") : tr("enable")),
+        menuButton([
+          { label: _tr("set_ranking"), icon: "gear", onClick: () => openSettings("ranking") },
+          { label: _tr("tr_title"), icon: "route", onClick: () => go("tiers") },
+        ])),
+    ),
+    el("div", { class: "c-body" },
+      meter(_tr("q_five_hour"), q?.five_hour),
+      meter(_tr("q_seven_day"), q?.seven_day),
+      el("div", { class: "fact" },
+        el("span", { class: "name", text: _tr("cc_models") }),
+        el("span", { class: "ellipsis", text: names, "data-tip": names })),
+    ),
+    el("div", { class: "c-foot" },
+      el("span", { class: "muted", text: _tr(on ? "cc_foot_on" : "cc_foot_off") })),
+  );
+}
+
+async function toggleClaudeCode(on) {
+  await act(async () => {
+    const cfg = OV.cfg || await call("tiers.config.get");
+    const saved = await setTierConfig({ ...cfg, claude_first: on });
+    OV.cfg = saved; OV.at = 0; TS.cfg = null; TS.cands = {};
+    await loadOverviewTiers(true);
+    renderPage();
+  }, _tr(on ? "cc_on_done" : "cc_off_done"));
+}
+
+function menuButton(items) {
+  const button = el("button", { class: "icon-btn", type: "button", "aria-label": tr("options") }, icon("more"));
+  button.onclick = (e) => { e.stopPropagation(); menu(button, items); };
+  return button;
 }

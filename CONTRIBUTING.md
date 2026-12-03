@@ -19,7 +19,7 @@
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-tools/dev-install.sh        # Linux: build, package and install like a release
+tools/dev-install.sh        # Linux, macOS: build, package and install like a release
 ```
 
 Linux needs `libwebkit2gtk-4.1-dev` (Debian/Ubuntu) or `webkit2gtk4.1-devel` (Fedora) to build the window.
@@ -75,6 +75,6 @@ image for personal data before committing it).
 - The PR title follows [Conventional Commits](https://www.conventionalcommits.org): `feat: …`,
   `fix(app): …`, `docs: …`, `feat!: …` for a breaking change. Squash-merge PRs, so the title
   becomes the commit on `main`; commits pushed to `main` follow the same rule (subject line only).
-- CI runs formatting, lint and tests on Linux for every PR.
+- CI runs formatting, lint and tests on Linux, macOS and Windows for every PR.
 - **Every push to `main` is released.** The version follows the commit subjects since the last
   release: a breaking change bumps the major, `feat` the minor, anything else the patch.

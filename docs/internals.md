@@ -30,6 +30,8 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
 | --- | --- | --- | --- |
 | Config (`config.toml`, `hosts.toml`) | `~/.config/passerelle` | `~/Library/Application Support/Passerelle` | `%APPDATA%\Passerelle` |
 | State (socket, usage, catalog cache, `vault.json`) | `~/.local/state/passerelle` | `~/Library/Application Support/Passerelle` | `%LOCALAPPDATA%\Passerelle` |
+| Programs | `~/.local/bin` | `~/Applications/Passerelle.app` (command linked from `~/.local/bin`) | `%LOCALAPPDATA%\Programs\Passerelle` |
+| Service | systemd user unit `passerelle.service` | LaunchAgent `io.github.moukrea.passerelle` | `Run` entry starting `passerelle-app --service` |
 
 - The API keys of foreign providers are stored in `vault.json` (0600). OS keyring integration is
   planned.
@@ -125,7 +127,6 @@ Partly verified:
 ## Still to come
 
 - an updater tied to GitHub releases;
-- macOS/Windows service packaging (the Windows loopback control API is in place);
 - the Antigravity free-tier quota (weekly, capacity permitting);
 - finishing the Copilot and CodeBuddy logins against real accounts;
 - more end-to-end tests and a real OpenAI OAuth validation.

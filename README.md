@@ -47,18 +47,25 @@ never calls Anthropic on its own.
 
 You need [Claude Code](https://docs.anthropic.com/claude-code) installed.
 
-**Linux**: open a terminal and run
+**macOS and Linux**: open a terminal and run
 
 ```sh
 curl -fsSL https://github.com/moukrea/passerelle/releases/latest/download/install.sh | sh
 ```
 
+**Windows**: open PowerShell and run
+
+```powershell
+irm https://github.com/moukrea/passerelle/releases/latest/download/install.ps1 | iex
+```
+
 The same command updates Passerelle. It installs for your user only (no administrator rights),
-starts with your session (systemd user service) and points Claude Code at it: it sets
-`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`, after a backup of that file.
+starts with your session (a systemd user service on Linux, a LaunchAgent on macOS, the session
+start on Windows) and points Claude Code at it: it sets `ANTHROPIC_BASE_URL` in
+`~/.claude/settings.json`, after a backup of that file.
 
 > Linux: x86_64, with systemd and WebKitGTK 4.1 (present on most desktops; the installer tells you if it is missing).
-> macOS and Windows: no package and no background service yet; build from source ([CONTRIBUTING.md](CONTRIBUTING.md)).
+> macOS: the app is not notarised by Apple; installing with the command above avoids the warning.
 > Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: Claude Code would stop using its claude.ai sign-in.
 
 ## First steps
@@ -121,10 +128,13 @@ python3 -I .claude/skills/update-model-ranking/tools/serve.py --export ~/ranking
 ## Uninstall
 
 - **Linux**: `passerelle uninstall; rm -f ~/.local/bin/passerelle`
+- **macOS**: `passerelle uninstall; rm -rf ~/Applications/Passerelle.app`
+- **Windows**: in PowerShell, `passerelle uninstall`, close the app, then
+  `Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\Passerelle"`
 
-`passerelle uninstall` stops and removes the service, the app, its icon and desktop entry and the mod, and
-takes Passerelle's keys out of `~/.claude/settings.json`. Your settings and API keys stay in
-private folders ([docs/internals.md](docs/internals.md#folders)) until you delete them.
+`passerelle uninstall` stops and removes the service, the app's shortcut and the mod, and takes
+Passerelle's keys out of `~/.claude/settings.json`. Your settings and API keys stay in private
+folders ([docs/internals.md](docs/internals.md#folders)) until you delete them.
 
 ## Questions
 

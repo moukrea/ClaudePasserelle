@@ -6,6 +6,7 @@
 (() => {
   if (typeof I18N === "undefined") window.I18N = { en: {}, fr: {} };
   Object.assign(I18N.en, {
+    tr_search: "Search a model or a provider", tr_no_match: "No model of this tier matches.",
     tr_title: "Tiers", tr_sub: "Claude first while your quota lasts, then the best model you can reach, at the effort of each request.",
     tr_view_rows: "/model rows", tr_view_internal: "Internal replacements",
     tr_mode_auto: "Auto", tr_mode_handpicked: "Handpicked",
@@ -59,6 +60,7 @@
     ov_pin_line: "{row} → {model}", ov_quota_card: "Claude Code quota", ov_quota_status: "Status", ov_quota_reset: "Resets",
   });
   Object.assign(I18N.fr, {
+    tr_search: "Chercher un modèle ou un fournisseur", tr_no_match: "Aucun modèle de ce tier ne correspond.",
     tr_title: "Tiers", tr_sub: "Claude d'abord tant que ton quota tient, puis le meilleur modèle que tu peux joindre, à l'effort de chaque requête.",
     tr_view_rows: "Lignes /model", tr_view_internal: "Remplacements internes",
     tr_mode_auto: "Auto", tr_mode_handpicked: "Handpicked",
@@ -239,6 +241,7 @@ function renderTierScreen() {
   fill(root,
     pageHead(_tr("tr_title"), _tr("tr_sub"), []),
     el("div", { class: "toolbar tr-toolbar" },
+      searchBox("tiers", TS.query, _tr("tr_search"), (v) => { TS.query = v; renderPage(); }),
       el("div", { class: "pills tr-efforts", role: "radiogroup", "aria-label": _tr("tr_effort"), "data-tip": _tr("tr_effort_help") },
         ...EFFORTS.map((e) => el("button", {
           type: "button", class: e === TS.effort ? "sel" : "", role: "radio", "aria-checked": String(e === TS.effort),
@@ -264,19 +267,23 @@ function tierCard(t) {
     if (isOff) list.push(key);
     saveTierConfig({ disabled: { fable: [], opus: [], sonnet: [], haiku: [], ...(cfg.disabled || {}), [t]: list } });
   };
-  const list = data.candidates || [];
-  const expanded = TS.expanded?.has(t);
+  // The rank is the router's, counted before the search filters the list.
+  const ranks = new Map();
   let rank = 0;
+  for (const c of data.candidates || []) if (!(c.disabled || off.has(c.key))) ranks.set(c.key, ++rank);
+  const hit = (c) => matches(TS.query, c.label, c.catalog_label, c.host_label, PROVIDER_NAME[c.provider_key]);
+  const list = (data.candidates || []).filter(hit);
+  const expanded = TS.expanded?.has(t) || !!TS.query;
   const autoRows = (expanded ? list : list.slice(0, 8)).map((c) => {
     const isOff = c.disabled || off.has(c.key);
     return el("div", { class: "tr-cand sc-cand" + (c.available && !isOff ? "" : " off") + (c.in_band ? "" : " below") },
-      el("span", { class: "tr-rank", text: isOff ? "" : String(++rank) }),
+      el("span", { class: "tr-rank", text: isOff ? "" : String(ranks.get(c.key)) }),
       candWho(c),
       el("span", { class: "tr-score", text: fmtScore(c.score) }),
       isOff ? badge(_tr("sc_off")) : stateBadge(c),
       tipped(toggle({ checked: !isOff, onChange: (v) => setOff(c.key, !v) }), _tr(isOff ? "sc_on_tip" : "sc_off_tip")));
   });
-  const claude = data.claude && cfg.claude_first ? el("div", { class: "tr-cand native" + (data.claude.available ? "" : " off") },
+  const claude = data.claude && cfg.claude_first && matches(TS.query, claudeName(data.claude.model), "Claude Code Anthropic") ? el("div", { class: "tr-cand native" + (data.claude.available ? "" : " off") },
     el("span", { class: "tr-rank", text: "0" }),
     el("div", { class: "tr-who" },
       el("div", { class: "tr-name ellipsis", text: claudeName(data.claude.model) }),
@@ -284,9 +291,10 @@ function tierCard(t) {
     el("span"),
     data.claude.available ? badge(_tr("st_available"), "go") : badge(_tr("st_paused_until", { t: fmtAt(data.claude.paused_until) }), "caution")) : null;
   // An empty handpicked list has no row: the daemon would answer with the auto list.
-  const handList = (cfg.handpicked[t] || []).length ? hand.candidates || [] : [];
-  const handRows = handList.map((c, i) => el("div", { class: "tr-cand sc-cand" + (c.available ? "" : " off") },
-    el("span", { class: "tr-rank", text: String(i + 1) }),
+  const handAll = (cfg.handpicked[t] || []).length ? hand.candidates || [] : [];
+  const handList = handAll.filter(hit);
+  const handRows = handList.map((c) => el("div", { class: "tr-cand sc-cand" + (c.available ? "" : " off") },
+    el("span", { class: "tr-rank", text: String(handAll.indexOf(c) + 1) }),
     candWho(c),
     el("span", { class: "tr-score", text: fmtScore(c.score) }),
     stateBadge(c),
@@ -304,10 +312,10 @@ function tierCard(t) {
     el("div", { class: "c-body" },
       orderControls(t),
       el("div", { class: "tr-list" }, claude, ...autoRows,
-        list.length > 8 ? el("button", { class: "btn flat sm tr-moreall", type: "button", onclick: () => {
+        list.length > 8 && !TS.query ? el("button", { class: "btn flat sm tr-moreall", type: "button", onclick: () => {
           TS.expanded ||= new Set(); if (expanded) TS.expanded.delete(t); else TS.expanded.add(t); renderPage();
         } }, expanded ? _tr("tr_show_less") : _tr("tr_show_more", { n: list.length - 8 })) : null),
-      list.length ? null : el("div", { class: "calm tr-empty" }, el("span", { class: "ic" }, icon("alert")), el("span", { text: _tr("tr_empty_auto") })),
+      list.length ? null : el("div", { class: "calm tr-empty" }, el("span", { class: "ic" }, icon(TS.query ? "search" : "alert")), el("span", { text: _tr(TS.query ? "tr_no_match" : "tr_empty_auto") })),
       excluded.length ? el("details", { class: "tr-ex" },
         el("summary", { text: _trn("tr_excluded", excluded.length) }),
         el("div", { class: "tr-ex-list" }, ...dedupe(excluded).map((x) => el("div", { class: "tr-ex-row" },

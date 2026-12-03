@@ -10,11 +10,13 @@
     ad_custom: "Other (OpenAI compatible)",
     pv_plan: "Subscription", pv_no_plan: "None", pv_no_plan_h: "Free models and API tokens only",
     pv_plan_saved: "{p}: subscription saved",
+    pv_search: "Search a provider", pv_none: "No provider matches.", ad_search: "Search a provider or a plan", ad_none_found: "No provider matches.",
     pv_free_n_one: "1 free model", pv_free_n_other: "{n} free models",
     pv_free_tip: "Models this provider serves at no cost (free, free quota or a free plan).",
     pv_plan_forbidden: "Forbids third-party CLIs: Claude Passerelle cannot use it",
     ad_choose_way: "Your plan", ad_way: "Sign-in", ad_free: "free",
-    ad_n_plans_one: "1 plan", ad_n_plans_other: "{n} plans", ad_n_accounts_one: "1 account", ad_n_accounts_other: "{n} accounts",
+    ad_n_plans_one: "1 plan to choose from", ad_n_plans_other: "{n} plans to choose from", ad_free_short_one: "1 free", ad_free_short_other: "{n} free", ad_plans_short_one: "1 plan", ad_plans_short_other: "{n} plans",
+    ad_n_accounts_one: "Already added", ad_n_accounts_other: "Already added {n} times",
     ad_w_key: "API key", ad_w_key_h: "Paid per token, plus the free models", ad_w_free: "Free",
     ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
     ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day",
@@ -56,11 +58,13 @@
     ad_custom: "Autre (compatible OpenAI)",
     pv_plan: "Abonnement", pv_no_plan: "Aucun", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
     pv_plan_saved: "{p} : abonnement enregistré",
+    pv_search: "Chercher un fournisseur", pv_none: "Aucun fournisseur ne correspond.", ad_search: "Chercher un fournisseur ou un abonnement", ad_none_found: "Aucun fournisseur ne correspond.",
     pv_free_n_one: "1 modèle gratuit", pv_free_n_other: "{n} modèles gratuits",
     pv_free_tip: "Les modèles que ce fournisseur sert sans payer (gratuits, quota gratuit ou abonnement gratuit).",
     pv_plan_forbidden: "Interdit aux CLI tierces : Claude Passerelle ne peut pas s’en servir",
     ad_choose_way: "Votre formule", ad_way: "Connexion", ad_free: "gratuit",
-    ad_n_plans_one: "1 abonnement", ad_n_plans_other: "{n} abonnements", ad_n_accounts_one: "1 compte", ad_n_accounts_other: "{n} comptes",
+    ad_n_plans_one: "1 abonnement au choix", ad_n_plans_other: "{n} abonnements au choix", ad_free_short_one: "1 gratuit", ad_free_short_other: "{n} gratuits", ad_plans_short_one: "1 abonnement", ad_plans_short_other: "{n} abonnements",
+    ad_n_accounts_one: "Déjà ajouté", ad_n_accounts_other: "Déjà ajouté {n} fois",
     ad_w_key: "Clé d’API", ad_w_key_h: "Payé au jeton, plus les modèles gratuits", ad_w_free: "Gratuit",
     ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
     ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour",
@@ -103,7 +107,7 @@
 const openUrl = (url) => invoke("open_url", { url }).catch((e) => toast(String(e), "bad"));
 
 // ---------- Providers ----------
-const PV = { list: null, at: 0, loading: false };
+const PV = { list: null, at: 0, loading: false, query: "" };
 
 async function loadProviders(force = false) {
   if (PV.loading || (!force && PV.list && Date.now() - PV.at < 10000)) return false;
@@ -120,12 +124,21 @@ function renderProviders() {
     return;
   }
   const hosts = PV.list.filter((p) => p.id !== "claude-code");
+  const list = el("div", { class: "pv-list" });
+  const paint = () => {
+    const shown = PV.list.filter((p) => matches(PV.query, p.id === "claude-code" ? "Claude Code Anthropic" : p.label,
+      p.kind, p.provider_key, p.plan, p.base_url, PROVIDER_NAME[p.provider_key]));
+    fill(list, shown.length ? shown.map((p) => p.id === "claude-code" ? claudeCodeRow(p) : providerRow(p))
+      : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("search")), el("span", { text: tr("pv_none") })));
+  };
+  paint();
   fill($("page-in"),
     pageHead(tr("tab_hosts"), tr("pv_sub"), [
       headBtn("refresh", tr("pv_sync_all"), () => syncAllHosts()),
       el("button", { class: "btn ink", type: "button", onclick: () => addProviderFlow() }, icon("plus"), tr("pv_add")),
     ]),
-    el("div", { class: "pv-list" }, ...PV.list.map((p) => p.id === "claude-code" ? claudeCodeRow(p) : providerRow(p))),
+    el("div", { class: "toolbar sc-toolbar" }, searchBox("providers", PV.query, tr("pv_search"), (v) => { PV.query = v; paint(); })),
+    list,
     hosts.length ? null : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("plus")), el("span", { text: tr("pv_empty") })),
   );
 }
@@ -325,20 +338,34 @@ async function addProviderFlow() {
   const body = el("div", { class: "ad-flow" });
   const m = modal({ title: tr("ad_title"), body, wide: true });
   const providers = addProviders();
-  const pick = () => fill(body,
+  let query = "";
+  const grid = el("div", { class: "ad-list" });
+  const pick = () => { fill(body,
     el("p", { class: "muted small", text: tr("ad_sub") }),
-    el("div", { class: "ad-list" }, ...providers.map((pv) => {
+    searchBox("add", query, tr("ad_search"), (v) => { query = v; paintGrid(); }),
+    grid); paintGrid(); requestAnimationFrame(() => body.querySelector(".sc-search")?.focus()); };
+  const paintGrid = () => {
+    const shown = providers.filter((pv) => matches(query, pv.label, pv.pk, pv.preset, ...plansOf(pv.pk).map((pl) => planName(pl))));
+    fill(grid, shown.length ? shown.map(tile) : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("search")), el("span", { text: tr("ad_none_found") })));
+  };
+  const tile = (pv) => {
       const ways = pv.ways(plansOf(pv.pk));
       const n = accounts(pv.pk);
       const nPlans = ways.filter((w) => w.plan && !w.disabled).length;
       return el("button", { class: "ad-prov", type: "button", onclick: () => step(pv, ways) },
         providerAvatar(pv.kind, pv.pk),
         el("div", { class: "ad-prov-id" },
-          el("span", { class: "ad-prov-name ellipsis", text: pv.label }),
-          el("span", { class: "ad-prov-sub" }, freeBadge(free(pv.pk)),
-            el("span", { class: "muted small ellipsis", text: [n ? trn("ad_n_accounts", n) : null, nPlans ? trn("ad_n_plans", nPlans) : null].filter(Boolean).join(" · ") || " " }))),
+          el("span", { class: "ad-prov-name" }, el("span", { class: "ellipsis", text: pv.label }),
+            n ? tipped(el("span", { class: "ad-added" }, icon("check"), n > 1 ? String(n) : null), trn("ad_n_accounts", n)) : null),
+          // One line of plain text: free models first (in green), then the plans.
+          el("span", { class: "ad-prov-sub ellipsis" },
+            // Both fit only in their short forms: "12 free · 3 plans".
+            free(pv.pk) ? el("span", { class: "ad-free-txt", text: trn(nPlans ? "ad_free_short" : "pv_free_n", free(pv.pk)) }) : null,
+            free(pv.pk) && nPlans ? " · " : null,
+            nPlans ? trn(free(pv.pk) ? "ad_plans_short" : "ad_n_plans", nPlans) : null,
+            !free(pv.pk) && !nPlans ? tr("ad_w_key") : null)),
         icon("right"));
-    })));
+  };
   const step = (pv, ways) => {
     // No plan assumed: the free way, else the plain key, else the first plan.
     const usable = ways.filter((w) => !w.disabled);
@@ -429,9 +456,9 @@ function renderModelScreen() {
   }
   const all = MS.data.models || [];
   const picked = all.reduce((n, m) => n + (m.offers || []).filter((o) => o.in_picker).length, 0);
-  const search = el("input", { class: "tr-search md-search", type: "search", placeholder: tr("md_search"), value: MS.query });
+  const search = searchBox("models", MS.query, tr("md_search"), (v) => { MS.query = v; MS.limit = 150; paint(); });
+  search.classList.add("md-search");
   const list = el("div", { class: "panel md-list" });
-  search.addEventListener("input", () => { MS.query = search.value; MS.limit = 150; paint(); });
   const r = MS.ranking;
   const head = pageHead(tr("tab_models"), tr("md_sub", { e: _tr("e_" + MS.effort) }), [
     headBtn("refresh", tr("md_refresh"), () => act(async () => { await call("ranking.refresh"); MS.data = null; renderPage(); }, _tr("tr_ranking_ok"))),
@@ -445,11 +472,11 @@ function renderModelScreen() {
     el("span", { class: "md-count" }, badge(trn("md_in_picker", picked), picked ? "acc" : ""),
       r ? el("span", { class: "muted small", text: tr("md_ranking", { d: r.updated_at }) }) : null));
   function paint() {
-    const q = MS.query.trim().toLowerCase();
+
     const rows = all.filter((m) => {
       if (MS.view === "available" && !(m.offers || []).length) return false;
       if (MS.free && !((m.access || []).some((a) => a === "free" || a === "free_quota") || (m.offers || []).some((o) => o.free))) return false;
-      return !q || (m.name + " " + (m.offers || []).map((o) => o.host_label).join(" ")).toLowerCase().includes(q);
+      return matches(MS.query, m.name, m.tier, ...(m.offers || []).map((o) => o.host_label));
     });
     let rank = 0, unrankedShown = false;
     const out = [];
@@ -498,6 +525,6 @@ async function pickModel(m, o, on) {
 /** Called by the shell's timer: keeps the Providers screen current. */
 let screenTicks = 0;
 function screenTick() {
-  if (page !== "hosts" || S.modalOpen || ++screenTicks % 4) return;
+  if (page !== "hosts" || S.modalOpen || searchFocus || ++screenTicks % 4) return;
   loadProviders(true).then(() => { if (page === "hosts" && !S.modalOpen) renderPage(); });
 }

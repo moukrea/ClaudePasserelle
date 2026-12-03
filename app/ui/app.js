@@ -221,6 +221,29 @@ function providerMeta(kind) {
     antigravity: { icon: "globe", hue: "#4285f4" },
   }[kind] || { icon: "globe", hue: "#7055f0" };
 }
+// A search field that keeps the focus and the caret when its screen is redrawn.
+let searchFocus = null;
+function searchBox(id, value, placeholder, onInput) {
+  const input = el("input", { type: "search", class: "tr-search sc-search", placeholder, value: value || "", "data-sid": id, "aria-label": placeholder });
+  input.addEventListener("input", () => onInput(input.value));
+  input.addEventListener("focus", () => { searchFocus = id; });
+  // A redraw removes the focused field (and fires blur): only a blur that leaves
+  // no field of this id focused afterwards means the person left the search.
+  input.addEventListener("blur", () => setTimeout(() => {
+    if (searchFocus === id && document.activeElement?.dataset?.sid !== id) searchFocus = null;
+  }, 50));
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape" && input.value) { e.stopPropagation(); input.value = ""; onInput(""); } });
+  if (searchFocus === id) queueMicrotask(() => { input.focus(); const n = input.value.length; input.setSelectionRange(n, n); });
+  return input;
+}
+/** Does any of these texts contain every word of the query? */
+function matches(query, ...texts) {
+  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = texts.filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
 // Real logos (app/ui/logos, LobeHub Icons, MIT). "-color" files keep their colors;
 // the others are one-colour marks painted in the text colour, so they follow the theme.
 const LOGO_BY_KIND = {

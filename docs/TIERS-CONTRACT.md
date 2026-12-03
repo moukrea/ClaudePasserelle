@@ -209,7 +209,7 @@ Lifts one candidate pause, or every pause plus the Anthropic rejection when
 
 ### `sessions.pins` → `[Pin]`
 ```jsonc
-[{ "session": "…", "row": "passerelle/claude-tier-opus-auto", "tier": "opus", "mode": "auto",
+[{ "session": "…", "row": "passerelle/tier/opus-auto", "tier": "opus", "mode": "auto",
    "key": "openrouter/z-ai/glm-5.2:free" | "native", "effort": "high",
    "since": 1796240000000, "last_used": 1796241000000 }]
 ```
@@ -225,16 +225,21 @@ status seen on a native response).
 
 ## 4. Rows in /model
 
-Alias `passerelle/claude-tier-<tier>-<mode>`, label `Passerelle: <Tier> tier
+Alias `passerelle/tier/<tier>-<mode>`, label `Passerelle: <Tier> tier
 (<mode>)` (labels stay English: they are Claude Code UI). An `(auto)` row
 exists when `enabled && auto.<tier>`; a `(handpicked)` row when
 `enabled && !handpicked.<tier>.is_empty()`. Individual model rows come only
 from picker overrides.
 
-Claude Code's picker needs a row alias to contain `claude` and no other model
-name; `claude-tier-opus-auto` qualifies, and `classify_tier` already reads
-`opus` out of it, which keeps internal requests of a tier row on their own
-tier. `behavesAs` is computed from the candidates that the picker would keep
+Individual models are `passerelle/<provider>/<model id>` (provider = the host
+id without its 8-hex suffix; a second host of the same provider keeps its full
+id). Claude Code 2.1.335 shows such ids in the picker and sends them with
+thinking, effort and its betas; only the Anthropic server tool `advisor` is
+left out, which no foreign host could run. The ids before 0.2
+(`passerelle/claude-<hex>`, `passerelle/claude-tier-<tier>-<mode>`) still
+route, and a saved default model or profile under one is renamed.
+`classify_tier` reads `opus` out of `tier/opus-auto`, which keeps internal
+requests of a tier row on their own tier. `behavesAs` is computed from the candidates that the picker would keep
 (`require_tools`, `min_context`), picking the smallest context window of the
 first five; `maxEffortLevel` is `max`.
 

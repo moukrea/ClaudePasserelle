@@ -363,12 +363,14 @@ impl TierState {
         self.pins
             .iter()
             .map(|((session, row), state)| {
-                let mut parts = row.trim_start_matches("passerelle/claude-tier-").split('-');
+                let (tier, mode) = crate::config::TierRowsSettings::parse_alias(row)
+                    .map(|(t, m)| (t.as_str().to_string(), m.as_str().to_string()))
+                    .unwrap_or_default();
                 Pin {
                     session: session.clone(),
                     row: row.clone(),
-                    tier: parts.next().unwrap_or_default().to_string(),
-                    mode: parts.next().unwrap_or_default().to_string(),
+                    tier,
+                    mode,
                     key: state.key.clone(),
                     effort: state.effort.clone(),
                     since: state.since,
@@ -510,7 +512,7 @@ mod tests {
     #[test]
     fn a_pin_lives_only_as_long_as_the_cache_it_protects() {
         let mut state = TierState::default();
-        let row = "passerelle/claude-tier-opus-auto";
+        let row = "passerelle/tier/opus-auto";
         state.pin("s1", row, "openrouter-1/glm", "high");
         assert_eq!(state.pinned("s1", row, "high", 60_000), Some("openrouter-1/glm"));
         // A different effort is a different cache: the pin no longer applies.
@@ -529,7 +531,7 @@ mod tests {
     #[test]
     fn repinning_the_same_candidate_keeps_its_start_date() {
         let mut state = TierState::default();
-        let row = "passerelle/claude-tier-opus-auto";
+        let row = "passerelle/tier/opus-auto";
         state.pin("s1", row, "a", "high");
         let since = state.pins()[0].since;
         state.pin("s1", row, "a", "high");

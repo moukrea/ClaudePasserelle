@@ -506,12 +506,20 @@ impl Default for TierRowsSettings {
 impl TierRowsSettings {
     /// The alias a row is known by in `/model`.
     pub fn alias(tier: Tier, mode: TierRowMode) -> String {
-        format!("passerelle/claude-tier-{}-{}", tier.as_str(), mode.as_str())
+        format!("passerelle/tier/{}-{}", tier.as_str(), mode.as_str())
     }
 
     /// The row an alias designates, when the tier rows are enabled.
     pub fn row_for(&self, alias: &str) -> Option<(Tier, TierRowMode)> {
-        let rest = alias.strip_prefix("passerelle/claude-tier-")?;
+        Self::parse_alias(alias)
+    }
+
+    /// The row an alias names, in the current form or the one before 0.2
+    /// (`passerelle/claude-tier-opus-auto`).
+    pub fn parse_alias(alias: &str) -> Option<(Tier, TierRowMode)> {
+        let rest = alias
+            .strip_prefix("passerelle/tier/")
+            .or_else(|| alias.strip_prefix("passerelle/claude-tier-"))?;
         for tier in [Tier::Fable, Tier::Opus, Tier::Sonnet, Tier::Haiku] {
             for mode in [TierRowMode::Auto, TierRowMode::Handpicked] {
                 if rest == format!("{}-{}", tier.as_str(), mode.as_str()) {

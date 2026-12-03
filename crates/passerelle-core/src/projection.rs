@@ -32,8 +32,6 @@ pub struct PickerBuild {
     pub aliases: BTreeMap<String, AliasTarget>,
 }
 
-/// Stable, safe alias. Claude Code keeps gateway IDs that contain `claude`
-/// and rejects IDs that contain a foreign model token; hex avoids both.
 /// True when an upstream model id denotes an Anthropic/Claude model, even when
 /// it is served through a foreign host (OpenRouter, an aggregator, ...).
 /// Used to keep the native default for Anthropic main models while foreign
@@ -43,10 +41,45 @@ pub fn is_anthropic_model(upstream_id: &str) -> bool {
     lower.starts_with("anthropic/") || lower.starts_with("claude") || lower.contains("/claude")
 }
 
+/// The provider part of an alias: the host id without the random suffix
+/// Passerelle gives it (`openrouter-26c6d6ad` → `openrouter`).
+pub fn host_slug(host_id: &str) -> &str {
+    match host_id.rsplit_once('-') {
+        Some((head, tail))
+            if !head.is_empty() && tail.len() == 8 && tail.chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            head
+        }
+        _ => host_id,
+    }
+}
+
+/// The name a catalog model has in `/model`: `passerelle/<provider>/<model id>`,
+/// readable and faithful to the provider's own id. Claude Code (2.1.335)
+/// sends such an id with thinking, effort and its betas like any other; only
+/// the Anthropic server tool `advisor` is left out, which no foreign host
+/// could run anyway.
 pub fn alias_for(key: &str) -> String {
+    let (host_id, upstream) = key.split_once('/').unwrap_or((key, ""));
+    format!("{}{}/{}", crate::settings::claude::ALIAS_PREFIX, host_slug(host_id), upstream)
+}
+
+/// The same with the full host id, for a second host of the same provider.
+pub fn alias_with_host_id(key: &str) -> String {
+    format!("{}{}", crate::settings::claude::ALIAS_PREFIX, key)
+}
+
+/// The hashed alias of Passerelle before 0.2 (`passerelle/claude-1a2b3c4d`),
+/// still accepted so sessions and settings that name one keep working.
+pub fn legacy_alias_for(key: &str) -> String {
     let digest = Sha256::digest(key.as_bytes());
     let hex = hex::encode(digest);
     format!("passerelle/claude-{}", &hex[..8])
+}
+
+/// Does this alias name this catalog key, in any of its forms?
+pub fn alias_matches(alias: &str, key: &str) -> bool {
+    alias == alias_for(key) || alias == alias_with_host_id(key) || alias == legacy_alias_for(key)
 }
 
 pub fn behaves_as(model: &ModelRef) -> &'static str {
@@ -305,7 +338,12 @@ pub fn build(hosts: &Hosts, cache: &CatalogCache, picker: &PickerProjection) -> 
 
     let mut out = PickerBuild::default();
     for (host, model) in candidates.into_iter().take(picker.max_rows) {
-        let alias = alias_for(&model.key);
+        // Two hosts of the same provider serving the same model: the second
+        // one is named with its full host id.
+        let mut alias = alias_for(&model.key);
+        if out.aliases.get(&alias).is_some_and(|t| t.key != model.key) {
+            alias = alias_with_host_id(&model.key);
+        }
         out.rows.push(ModelPickerRow {
             model: alias.clone(),
             label: Some(model.label.clone()),
@@ -382,11 +420,19 @@ mod tests {
     }
 
     #[test]
-    fn alias_is_stable_and_claude_like() {
+    fn alias_is_stable_and_readable() {
         let a = alias_for("or-1/deepseek/deepseek-v3.2:free");
         assert_eq!(a, alias_for("or-1/deepseek/deepseek-v3.2:free"));
-        assert!(a.starts_with("passerelle/claude-"));
-        assert!(!a.contains("deepseek"));
+        assert_eq!(a, "passerelle/or-1/deepseek/deepseek-v3.2:free");
+        assert_eq!(
+            alias_for("openrouter-26c6d6ad/openai/gpt-6-astra"),
+            "passerelle/openrouter/openai/gpt-6-astra"
+        );
+        assert_eq!(
+            alias_for("opencode-zen-aaad0c82/claude-fable-5-2"),
+            "passerelle/opencode-zen/claude-fable-5-2"
+        );
+        assert!(alias_matches(&legacy_alias_for("or-1/x"), "or-1/x"));
     }
 
     #[test]

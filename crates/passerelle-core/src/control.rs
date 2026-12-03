@@ -339,6 +339,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             {
                 let mut st = state.write().expect("state lock");
                 st.aliases = build.aliases;
+                st.save_names();
+                // A default model saved under an id from before 0.2 follows
+                // its row to the new name.
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                    claude::set_default_model(&path, &new)?;
+                }
             }
             Ok(serde_json::to_value(integration(state)?)?)
         }
@@ -1095,6 +1101,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             {
                 let mut st = state.write().expect("state lock");
                 st.aliases = build.aliases;
+                st.save_names();
+                // A default model saved under an id from before 0.2 follows
+                // its row to the new name.
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                    claude::set_default_model(&path, &new)?;
+                }
             }
             Ok(json!({
                 "applied": true,
@@ -1146,6 +1158,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             {
                 let mut st = state.write().expect("state lock");
                 st.aliases = build.aliases;
+                st.save_names();
+                // A default model saved under an id from before 0.2 follows
+                // its row to the new name.
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                    claude::set_default_model(&path, &new)?;
+                }
             }
             Ok(json!({
                 "safety": state.read().expect("state lock").config.safety,

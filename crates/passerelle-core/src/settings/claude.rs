@@ -110,6 +110,24 @@ fn is_ours(value: &Value) -> bool {
         .is_some_and(|m| m.starts_with(ALIAS_PREFIX))
 }
 
+/// The default model Claude Code saved (`model`), if any.
+pub fn default_model(path: &Path) -> Result<Option<String>> {
+    Ok(read_value(path)?
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string))
+}
+
+/// Replace the saved default model, keeping everything else.
+pub fn set_default_model(path: &Path, model: &str) -> Result<Option<PathBuf>> {
+    let mut value = read_value(path)?;
+    let root = value
+        .as_object_mut()
+        .context("Claude settings root is not an object")?;
+    root.insert("model".into(), Value::String(model.to_string()));
+    save(path, &value)
+}
+
 /// Write the Passerelle integration into Claude Code settings.
 ///
 /// `rows` and `model_settings` may be empty: the env is written first so the

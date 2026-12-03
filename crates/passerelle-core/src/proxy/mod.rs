@@ -1943,7 +1943,7 @@ mod tests {
             .post(format!("{}/v1/messages", handle.base_url()))
             .header("x-claude-code-session-id", "sess-row")
             .json(&json!({
-                "model": "passerelle/claude-tier-haiku-auto",
+                "model": "passerelle/tier/haiku-auto",
                 "max_tokens": 16,
                 "messages": [{"role": "user", "content": "hi"}]
             }))

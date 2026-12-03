@@ -160,7 +160,7 @@ impl AppState {
             if let Some(model) = catalog
                 .models
                 .iter()
-                .find(|model| crate::projection::alias_for(&model.key) == alias)
+                .find(|model| crate::projection::alias_matches(alias, &model.key))
             {
                 return Some(AliasTarget {
                     alias: alias.to_string(),
@@ -203,6 +203,78 @@ impl AppState {
             Some(&self.ranking),
         );
         self.aliases = build.aliases;
+        self.migrate_legacy_profiles();
+        self.save_names();
+    }
+
+    /// The current name of a model id from before 0.2 (`passerelle/claude-<hex>`
+    /// or `passerelle/claude-tier-…`), or None when it is not one.
+    pub fn renamed_alias(&self, old: &str) -> Option<String> {
+        if !old.starts_with("passerelle/claude-") {
+            return None;
+        }
+        if let Some((tier, mode)) = crate::config::TierRowsSettings::parse_alias(old) {
+            return Some(crate::config::TierRowsSettings::alias(tier, mode));
+        }
+        for host in &self.hosts.hosts {
+            let Some(catalog) = self.catalog.get(&host.id) else {
+                continue;
+            };
+            if let Some(model) = catalog
+                .models
+                .iter()
+                .find(|m| crate::projection::legacy_alias_for(&m.key) == old)
+            {
+                return Some(
+                    self.aliases
+                        .values()
+                        .find(|t| t.key == model.key)
+                        .map(|t| t.alias.clone())
+                        .unwrap_or_else(|| crate::projection::alias_for(&model.key)),
+                );
+            }
+        }
+        None
+    }
+
+    /// Profiles are keyed by the main model's id: move the ones still named
+    /// the old way, once, and save.
+    fn migrate_legacy_profiles(&mut self) {
+        let old: Vec<String> = self
+            .config
+            .profiles
+            .keys()
+            .filter(|k| k.starts_with("passerelle/claude-"))
+            .cloned()
+            .collect();
+        let mut moved = false;
+        for key in old {
+            if let Some(new) = self.renamed_alias(&key) {
+                if let Some(profile) = self.config.profiles.remove(&key) {
+                    self.config.profiles.entry(new).or_insert(profile);
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            let _ = self.config.save(&self.paths.config_file());
+        }
+    }
+
+    /// `names.json`, for the Claude Code mod: host labels, the official Claude
+    /// model of each tier, and which catalog key each `/model` id serves, so
+    /// it can say in words which model really answers.
+    pub fn save_names(&self) {
+        let hosts: BTreeMap<String, String> =
+            self.hosts.hosts.iter().map(|h| (h.id.clone(), h.label.clone())).collect();
+        let aliases: BTreeMap<String, String> =
+            self.aliases.iter().map(|(alias, t)| (alias.clone(), t.key.clone())).collect();
+        let names = serde_json::json!({
+            "hosts": hosts,
+            "native": self.ranking.snapshot.claude,
+            "aliases": aliases,
+        });
+        let _ = crate::store::write_json(&self.paths.state.join("names.json"), &names);
     }
 
     pub fn build_picker(&self) -> PickerBuild {
@@ -334,6 +406,15 @@ mod tests {
         assert_eq!(target.upstream_id, upstream);
         assert_eq!(target.key, key);
         assert!(st.main_is_foreign_non_anthropic(&alias));
+        // The id from before 0.2 still routes, and is renamed to the new one.
+        let legacy = crate::projection::legacy_alias_for(&key);
+        assert_eq!(st.resolve_alias(&legacy).map(|t| t.key), Some(key.clone()));
+        assert_eq!(st.renamed_alias(&legacy), Some(crate::projection::alias_for(&key)));
+        assert_eq!(
+            st.renamed_alias("passerelle/claude-tier-opus-auto").as_deref(),
+            Some("passerelle/tier/opus-auto")
+        );
+        assert_eq!(st.renamed_alias(&alias), None);
     }
 
     #[test]

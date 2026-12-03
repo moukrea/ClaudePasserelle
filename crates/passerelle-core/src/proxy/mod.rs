@@ -267,12 +267,12 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
             let decision = if model.starts_with(crate::settings::claude::ALIAS_PREFIX) {
                 match alias_route(&proxy.state, &model) {
                     Some(route) => RouteDecision::Route(route),
-                    None => {
-                        return Ok(api_error(
-                            StatusCode::NOT_FOUND,
-                            format!("Passerelle model {model:?} is not available; refresh /model"),
-                        ))
-                    }
+                    None => return Ok(api_error(
+                        StatusCode::NOT_FOUND,
+                        format!(
+                            "Claude Passerelle model {model:?} is not available; refresh /model"
+                        ),
+                    )),
                 }
             } else if class == crate::config::RequestClass::Main {
                 // Explicit native selection: untouched.
@@ -524,7 +524,7 @@ async fn forward_tier_row(
     Ok(last_error.unwrap_or_else(|| {
         api_error(
             StatusCode::BAD_GATEWAY,
-            format!("Passerelle: no model left for {row}; every candidate refused"),
+            format!("Claude Passerelle: no model left for {row}; every candidate refused"),
         )
     }))
 }
@@ -1019,7 +1019,10 @@ async fn forward_route(
         let Some(host) = st.hosts.get(&route.host_id).cloned() else {
             return Ok(api_error(
                 StatusCode::BAD_GATEWAY,
-                format!("Passerelle host {:?} is not configured", route.host_id),
+                format!(
+                    "Claude Passerelle host {:?} is not configured",
+                    route.host_id
+                ),
             ));
         };
         let key = st.vault.get(&host.secret_key()).map(str::to_string);
@@ -1039,7 +1042,7 @@ async fn forward_route(
         let Some(raw) = stored else {
             return Ok(api_error(
                 StatusCode::BAD_GATEWAY,
-                "Passerelle: Copilot host is not signed in; run `passerelle auth copilot`",
+                "Claude Passerelle: Copilot host is not signed in; run `passerelle auth copilot`",
             ));
         };
         let tokens: crate::oauth::copilot::CopilotTokens = match serde_json::from_str(&raw) {
@@ -1047,7 +1050,7 @@ async fn forward_route(
             Err(e) => {
                 return Ok(api_error(
                     StatusCode::BAD_GATEWAY,
-                    format!("Passerelle: stored Copilot tokens are invalid: {e:#}"),
+                    format!("Claude Passerelle: stored Copilot tokens are invalid: {e:#}"),
                 ))
             }
         };
@@ -1067,7 +1070,7 @@ async fn forward_route(
             Err(e) => {
                 return Ok(api_error(
                     StatusCode::BAD_GATEWAY,
-                    format!("Passerelle: Copilot token refresh failed: {e:#}"),
+                    format!("Claude Passerelle: Copilot token refresh failed: {e:#}"),
                 ))
             }
         }
@@ -1139,7 +1142,7 @@ async fn forward_route(
         let Some(token_json) = token_json else {
             return Ok(api_error(
                 StatusCode::BAD_GATEWAY,
-                "Passerelle: ChatGPT OAuth token missing; reconnect the host",
+                "Claude Passerelle: ChatGPT OAuth token missing; reconnect the host",
             ));
         };
         let tokens: crate::oauth::openai::OpenAITokens =
@@ -1160,7 +1163,7 @@ async fn forward_route(
             Err(e) => {
                 return Ok(api_error(
                     StatusCode::BAD_GATEWAY,
-                    format!("Passerelle: ChatGPT token refresh failed: {e:#}"),
+                    format!("Claude Passerelle: ChatGPT token refresh failed: {e:#}"),
                 ))
             }
         };
@@ -1226,7 +1229,7 @@ async fn forward_route(
             let Some(raw) = tokens else {
                 return Ok(api_error(
                     StatusCode::BAD_GATEWAY,
-                    "Passerelle: Grok host is not signed in; run `passerelle auth grok`",
+                    "Claude Passerelle: Grok host is not signed in; run `passerelle auth grok`",
                 ));
             };
             let tokens: crate::oauth::grok::GrokTokens = match serde_json::from_str(&raw) {
@@ -1234,7 +1237,7 @@ async fn forward_route(
                 Err(e) => {
                     return Ok(api_error(
                         StatusCode::BAD_GATEWAY,
-                        format!("Passerelle: stored Grok tokens are invalid: {e:#}"),
+                        format!("Claude Passerelle: stored Grok tokens are invalid: {e:#}"),
                     ))
                 }
             };
@@ -1243,7 +1246,7 @@ async fn forward_route(
                 Err(e) => {
                     return Ok(api_error(
                         StatusCode::BAD_GATEWAY,
-                        format!("Passerelle: Grok token refresh failed: {e:#}"),
+                        format!("Claude Passerelle: Grok token refresh failed: {e:#}"),
                     ))
                 }
             };
@@ -1283,7 +1286,7 @@ async fn forward_route(
         }
         HostKind::AnthropicNative => api_error(
             StatusCode::BAD_GATEWAY,
-            "Passerelle: native Anthropic host cannot be a foreign target",
+            "Claude Passerelle: native Anthropic host cannot be a foreign target",
         ),
     };
     Ok(crate::usage::tap_response(response, meta, &usage_path))
@@ -1300,7 +1303,7 @@ async fn forward_anthropic_compatible(
     if host.requires_key() && key.is_none() {
         return Ok(api_error(
             StatusCode::BAD_GATEWAY,
-            format!("Passerelle: host {} has no API key", host.label),
+            format!("Claude Passerelle: host {} has no API key", host.label),
         ));
     }
 

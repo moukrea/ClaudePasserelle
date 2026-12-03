@@ -1,7 +1,7 @@
 //! The background service that runs the daemon for the person's session.
 //!
-//!   Linux    a systemd user unit, `passerelle.service`
-//!   macOS    a LaunchAgent, `io.github.moukrea.passerelle`
+//!   Linux    a systemd user unit, `claude-passerelle.service`
+//!   macOS    a LaunchAgent, `io.github.moukrea.claudepasserelle`
 //!   Windows  a `Run` entry that starts `passerelle-app --service` at sign-in
 //!            (the app has no console window; the daemon would open one)
 
@@ -41,22 +41,28 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Result<()> {
 // ---------- Linux ----------
 
 #[cfg(target_os = "linux")]
-fn unit_path() -> std::path::PathBuf {
+const UNIT: &str = "claude-passerelle.service";
+/// The unit's name before the app became Claude Passerelle: removed at install.
+#[cfg(target_os = "linux")]
+const OLD_UNIT: &str = "passerelle.service";
+
+#[cfg(target_os = "linux")]
+fn unit_path(name: &str) -> std::path::PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| crate::install::home_dir().join(".config"))
         .join("systemd")
         .join("user")
-        .join("passerelle.service")
+        .join(name)
 }
 
 #[cfg(target_os = "linux")]
 pub fn install(_paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
-    let unit = unit_path();
+    let unit = unit_path(UNIT);
     let content = format!(
         r#"[Unit]
-Description=Passerelle proxy for Claude Code
+Description=Claude Passerelle proxy for Claude Code
 After=network-online.target
 Wants=network-online.target
 
@@ -74,20 +80,28 @@ WantedBy=default.target
     );
     crate::store::atomic_write(&unit, content.as_bytes(), 0o600)?;
     actions.push(format!("wrote {}", unit.display()));
+    let old = unit_path(OLD_UNIT);
+    if old.exists() {
+        // The unit of an install made before the rename: stop it without
+        // waiting (this install may run under it) and let the new one start.
+        let _ = run("systemctl", &["--user", "disable", OLD_UNIT]);
+        let _ = std::fs::remove_file(&old);
+        let _ = run("systemctl", &["--user", "--no-block", "stop", OLD_UNIT]);
+        actions.push(format!("removed the former {OLD_UNIT}"));
+    }
     run("systemctl", &["--user", "daemon-reload"])?;
-    run("systemctl", &["--user", "enable", "passerelle.service"])?;
-    run("systemctl", &["--user", "restart", "passerelle.service"])?;
+    run("systemctl", &["--user", "enable", UNIT])?;
+    run("systemctl", &["--user", "restart", UNIT])?;
     actions.push("systemd user service enabled and restarted".into());
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 pub fn uninstall(_paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
-    let _ = run(
-        "systemctl",
-        &["--user", "disable", "--now", "passerelle.service"],
-    );
-    let _ = std::fs::remove_file(unit_path());
+    for name in [UNIT, OLD_UNIT] {
+        let _ = run("systemctl", &["--user", "disable", "--now", name]);
+        let _ = std::fs::remove_file(unit_path(name));
+    }
     let _ = run("systemctl", &["--user", "daemon-reload"]);
     actions.push("systemd user service stopped and removed".into());
     Ok(())
@@ -95,7 +109,7 @@ pub fn uninstall(_paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn systemctl(action: &str) -> Result<()> {
-    run("systemctl", &["--user", action, "passerelle.service"])
+    run("systemctl", &["--user", action, UNIT])
 }
 
 #[cfg(target_os = "linux")]
@@ -116,14 +130,14 @@ pub fn restart(_paths: &Paths) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub fn status(_paths: &Paths) -> ServiceState {
     match Command::new("systemctl")
-        .args(["--user", "is-active", "passerelle.service"])
+        .args(["--user", "is-active", UNIT])
         .output()
     {
         Ok(out) => {
             let state = String::from_utf8_lossy(&out.stdout).trim().to_string();
             ServiceState {
                 running: state == "active",
-                detail: format!("passerelle.service is {state}"),
+                detail: format!("{UNIT} is {state}"),
             }
         }
         Err(e) => ServiceState {
@@ -136,7 +150,7 @@ pub fn status(_paths: &Paths) -> ServiceState {
 // ---------- macOS ----------
 
 #[cfg(target_os = "macos")]
-const LABEL: &str = "io.github.moukrea.passerelle";
+const LABEL: &str = "io.github.moukrea.claudepasserelle";
 
 #[cfg(target_os = "macos")]
 fn plist_path() -> std::path::PathBuf {
@@ -220,7 +234,7 @@ pub fn install(_paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
 "#,
         daemon = xml(&crate::install::daemon_path().display().to_string()),
         path = xml(&service_path()),
-        log = xml(&logs.join("Passerelle.log").display().to_string()),
+        log = xml(&logs.join("ClaudePasserelle.log").display().to_string()),
     );
     crate::store::atomic_write(&plist, content.as_bytes(), 0o644)?;
     actions.push(format!("wrote {}", plist.display()));
@@ -310,7 +324,7 @@ pub fn install(paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
             "add",
             RUN_KEY,
             "/v",
-            "Passerelle",
+            "ClaudePasserelle",
             "/t",
             "REG_SZ",
             "/d",
@@ -328,7 +342,7 @@ pub fn install(paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
 #[cfg(windows)]
 pub fn uninstall(paths: &Paths, actions: &mut Vec<String>) -> Result<()> {
     let _ = stop(paths);
-    let _ = run("reg", &["delete", RUN_KEY, "/v", "Passerelle", "/f"]);
+    let _ = run("reg", &["delete", RUN_KEY, "/v", "ClaudePasserelle", "/f"]);
     actions.push("service stopped and removed from the session start".into());
     Ok(())
 }

@@ -70,7 +70,7 @@ def header(browser, theme):
 html, body {{ margin: 0; background: transparent; }}
 .h {{ display: flex; align-items: center; justify-content: center; gap: 26px; height: 160px; font: 600 60px Plex; letter-spacing: -.03em; color: {ink}; }}
 img {{ width: 104px; height: 104px; }}
-</style><div class="h"><img src="{icon}"><span>Passerelle</span></div>""")
+</style><div class="h"><img src="{icon}"><span>Claude Passerelle</span></div>""")
         page = browser.new_page(viewport={"width": 640, "height": 160}, device_scale_factor=2)
         page.goto(html.as_uri())
         page.wait_for_timeout(500)

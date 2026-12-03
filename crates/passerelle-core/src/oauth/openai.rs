@@ -150,7 +150,7 @@ pub async fn login(client: &reqwest::Client) -> Result<OpenAITokens> {
         .context("OpenAI callback has no code")?;
     let _ = respond(
         &mut socket,
-        "Passerelle est connecté à ChatGPT. Tu peux fermer cet onglet.",
+        "Claude Passerelle est connecté à ChatGPT. Tu peux fermer cet onglet.",
     )
     .await;
 
@@ -318,7 +318,7 @@ fn open_browser(url: &str) {
 
 async fn respond(socket: &mut tokio::net::TcpStream, message: &str) -> Result<()> {
     let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>Passerelle</title><body style=\"font-family:system-ui;padding:3rem;max-width:40rem;margin:auto\"><h1>Passerelle</h1><p>{message}</p></body>"
+        "<!doctype html><meta charset=\"utf-8\"><title>Claude Passerelle</title><body style=\"font-family:system-ui;padding:3rem;max-width:40rem;margin:auto\"><h1>Claude Passerelle</h1><p>{message}</p></body>"
     );
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",

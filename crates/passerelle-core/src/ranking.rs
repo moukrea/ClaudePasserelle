@@ -18,7 +18,7 @@ use std::time::Duration;
 const BUNDLED: &str = include_str!("../../../data/passerelle.json");
 
 const RAW_URL: &str =
-    "https://raw.githubusercontent.com/moukrea/passerelle/main/data/passerelle.json";
+    "https://raw.githubusercontent.com/moukrea/ClaudePasserelle/main/data/passerelle.json";
 
 /// Fetch at most once a day; `ranking.refresh` ignores it.
 const DAILY: i64 = 24 * 60 * 60;
@@ -231,7 +231,7 @@ pub fn parse(text: &str) -> Result<Snapshot> {
     let snapshot: Snapshot = serde_json::from_str(text).context("parse the ranking export")?;
     if snapshot.version > 1 {
         anyhow::bail!(
-            "the ranking export is version {} and this Passerelle reads up to 1",
+            "the ranking export is version {} and this Claude Passerelle reads up to 1",
             snapshot.version
         );
     }

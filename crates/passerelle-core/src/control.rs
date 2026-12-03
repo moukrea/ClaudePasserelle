@@ -309,7 +309,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "version" => Ok(json!({
             "version": crate::VERSION,
-            "name": "Passerelle"
+            "name": "Claude Passerelle"
         })),
         "state" => {
             let st = state.read().expect("state lock");

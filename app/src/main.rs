@@ -1,4 +1,4 @@
-//! Passerelle's mini-app: one window over the daemon's control socket.
+//! Claude Passerelle's mini-app: one window over the daemon's control socket.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use passerelle_core::control;
@@ -115,11 +115,11 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     {
-        gtk::glib::set_prgname(Some("passerelle"));
-        unsafe { gtk::gdk::ffi::gdk_set_program_class(c"passerelle".as_ptr()) };
+        gtk::glib::set_prgname(Some("claude-passerelle"));
+        unsafe { gtk::gdk::ffi::gdk_set_program_class(c"claude-passerelle".as_ptr()) };
     }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![call, open_url, start_daemon])
         .run(tauri::generate_context!())
-        .expect("Passerelle could not start");
+        .expect("Claude Passerelle could not start");
 }

@@ -50,7 +50,7 @@ pub async fn forward(
     if !stream {
         return Ok(api_error(
             StatusCode::NOT_IMPLEMENTED,
-            "Passerelle: non-streaming requests on ChatGPT OAuth are not implemented yet",
+            "Claude Passerelle: non-streaming requests on ChatGPT OAuth are not implemented yet",
         ));
     }
     let request = translate_request(&original, upstream_id, headers)?;

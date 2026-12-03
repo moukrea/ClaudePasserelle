@@ -12,7 +12,7 @@ sonnet | haiku`. Modes: `auto | handpicked`.
 
 Written by the update-model-ranking skill (`tools/compile.py`), committed,
 fetched daily by the daemon from
-`https://raw.githubusercontent.com/moukrea/passerelle/main/data/passerelle.json`
+`https://raw.githubusercontent.com/moukrea/ClaudePasserelle/main/data/passerelle.json`
 (ETag), cached in the state dir, with a copy bundled in the binary
 (`include_str!`) for offline first runs.
 
@@ -72,7 +72,7 @@ fetched daily by the daemon from
 }
 ```
 
-Provider map (`provider_key` → Passerelle host kind): `or` → `open_router`,
+Provider map (`provider_key` → Claude Passerelle host kind): `or` → `open_router`,
 `oc` → `open_code`, `copilot` → `copilot`, `xai` → `grok`, `openai` →
 `chat_gpt` or `open_ai`, `mistral` → `mistral`, `google` → `antigravity`,
 `anthropic` → native. Others match a `custom` host only through a manual rule.

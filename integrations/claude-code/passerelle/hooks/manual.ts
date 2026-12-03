@@ -1,6 +1,6 @@
 // The field manual: Claude Code conventions that Claude models learn in
 // training and that neither of the engine's prompts spells out. It is the last
-// section of the system prompt of every third-party model Passerelle routes.
+// section of the system prompt of every third-party model Claude Passerelle routes.
 // Every rule comes from a mistake seen in transcripts or from a harness
 // convention; keep it short, in English, and measure before growing it.
 // v1 (2026-12-02): rewritten from the long-case bench on Mistral Small and
@@ -10,7 +10,7 @@ export const MANUAL_ID = 'passerelle:manual'
 
 export const manual = (label: string, alias: string): string => `# Working inside Claude Code
 
-You are ${label}, a non-Anthropic model running inside Claude Code through Passerelle. Claude Code knows you by the alias ${alias}; that alias and any Claude model name elsewhere in this prompt do not describe you. Claude Code's tools and conventions were designed around habits Claude models learned in training; you do not have them, so follow these rules literally. If asked which model you are, say so plainly.
+You are ${label}, a non-Anthropic model running inside Claude Code through Claude Passerelle. Claude Code knows you by the alias ${alias}; that alias and any Claude model name elsewhere in this prompt do not describe you. Claude Code's tools and conventions were designed around habits Claude models learned in training; you do not have them, so follow these rules literally. If asked which model you are, say so plainly.
 
 ## Files
 - Read a file before you Edit or Write it; copy old_string exactly from what Read shows now. Edit for changes, Write only for new files or full rewrites. Absolute paths.

@@ -1,4 +1,4 @@
-// The passerelle mod: gives third-party models routed by Passerelle the Claude
+// The passerelle mod: gives third-party models routed by Claude Passerelle the Claude
 // Code know-how that Claude models learn in training. It acts only on
 // `passerelle/*` models whose upstream is not a Claude model; a Claude session
 // is left byte-identical.
@@ -120,7 +120,7 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'passerelle',
-      description: 'Show what the Passerelle mod does for the current model',
+      description: 'Show what the Claude Passerelle mod does for the current model',
     })
     return next(e)
   })
@@ -176,7 +176,7 @@ export const register: Register = (on) => {
       describedForeign = isForeign
     }
     const result = yield* next(e)
-    // The answer is in: Passerelle has pinned the model that really served it.
+    // The answer is in: Claude Passerelle has pinned the model that really served it.
     if (!e.agentId && tierOf(e.model)) {
       const shown = await servedLabel($, e.model).catch(() => undefined)
       $.ui.status(shown)
@@ -319,7 +319,7 @@ export const register: Register = (on) => {
     const model = await $.session.model()
     const m = await foreign($, model).catch(() => null)
     const k = (n: number) => `${(n / 1000).toFixed(1)}k`
-    const lines = [`Passerelle mod ${await version($)}`.trim()]
+    const lines = [`Claude Passerelle mod ${await version($)}`.trim()]
     const served = await servedLabel($, model).catch(() => undefined)
     if (served) lines.push(`Served by: ${served}`)
     if (m) {
@@ -336,9 +336,9 @@ export const register: Register = (on) => {
     } else if (tierOf(model)) {
       lines.push(`Model: ${model}, served by a Claude model right now. The mod stays out.`)
     } else if (isPasserelle(model)) {
-      lines.push(`Model: ${model}, a Claude model served through Passerelle. The mod stays out.`)
+      lines.push(`Model: ${model}, a Claude model served through Claude Passerelle. The mod stays out.`)
     } else {
-      lines.push(`Model: ${model}, not a Passerelle model. The mod stays out.`)
+      lines.push(`Model: ${model}, not a Claude Passerelle model. The mod stays out.`)
     }
     return { text: lines.join('\n'), isTextDisplayOnly: true }
   })

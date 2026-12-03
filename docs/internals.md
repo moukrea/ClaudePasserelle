@@ -1,4 +1,4 @@
-# How Passerelle works
+# How Claude Passerelle works
 
 For contributors. Facts about Claude Code and the providers come from observation and change with
 their updates; [INTEGRATION-STATUS.md](INTEGRATION-STATUS.md) is the per-provider status table and
@@ -21,17 +21,17 @@ Claude Code ── ANTHROPIC_BASE_URL ──▶ passerelle daemon
   daemon/control-socket split.
 
 Anthropic traffic keeps Claude Code's own claude.ai OAuth login and is forwarded byte for byte;
-projected foreign models are routed through the same `ANTHROPIC_BASE_URL` endpoint. Passerelle only
+projected foreign models are routed through the same `ANTHROPIC_BASE_URL` endpoint. Claude Passerelle only
 sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settings.
 
 ## Folders
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Config (`config.toml`, `hosts.toml`) | `~/.config/passerelle` | `~/Library/Application Support/Passerelle` | `%APPDATA%\Passerelle` |
-| State (socket, usage, catalog cache, `vault.json`) | `~/.local/state/passerelle` | `~/Library/Application Support/Passerelle` | `%LOCALAPPDATA%\Passerelle` |
-| Programs | `~/.local/bin` | `~/Applications/Passerelle.app` (command linked from `~/.local/bin`) | `%LOCALAPPDATA%\Programs\Passerelle` |
-| Service | systemd user unit `passerelle.service` | LaunchAgent `io.github.moukrea.passerelle` | `Run` entry starting `passerelle-app --service` |
+| Config (`config.toml`, `hosts.toml`) | `~/.config/passerelle` | `~/Library/Application Support/ClaudePasserelle` | `%APPDATA%\ClaudePasserelle` |
+| State (socket, usage, catalog cache, `vault.json`) | `~/.local/state/passerelle` | `~/Library/Application Support/ClaudePasserelle` | `%LOCALAPPDATA%\ClaudePasserelle` |
+| Programs | `~/.local/bin` | `~/Applications/Claude Passerelle.app` (command linked from `~/.local/bin`) | `%LOCALAPPDATA%\Programs\ClaudePasserelle` |
+| Service | systemd user unit `claude-passerelle.service` | LaunchAgent `io.github.moukrea.claudepasserelle` | `Run` entry starting `passerelle-app --service` |
 
 - The API keys of foreign providers are stored in `vault.json` (0600). OS keyring integration is
   planned.
@@ -64,13 +64,13 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
   the ranked candidates at the effort of the request, with pauses on quota, rate limit and capacity
   errors (see [TIERS-CONTRACT.md](TIERS-CONTRACT.md));
 - image input on text-only models: Claude Code replays earlier screenshots on every turn, so
-  Passerelle replaces image blocks with a visible note when the routed model has no vision
+  Claude Passerelle replaces image blocks with a visible note when the routed model has no vision
   capability (vision models receive the image unchanged); upstream 404s are reported as gateway
   errors instead of being translated by Claude Code into "the selected model may not exist";
 - Haiku/Sonnet/Opus/Fable tier routing, including forced full model IDs and virtual response model names;
 - context guard for mapped models;
 - per-main-model internal profiles: an explicit `/model` choice is never remapped; when the main
-  model is a non-Anthropic model served by Passerelle, internal Haiku/Sonnet/Opus/Fable/Mythos
+  model is a non-Anthropic model served by Claude Passerelle, internal Haiku/Sonnet/Opus/Fable/Mythos
   requests follow that same model by default, and the GUI lets you override each tier; Anthropic
   main models keep the native fallback;
 - safety toggle keeping the auto-mode classifier and permission checks on native Anthropic;

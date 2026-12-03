@@ -1,4 +1,4 @@
-//! `passerelle`: CLI and daemon for Passerelle.
+//! `passerelle`: CLI and daemon for Claude Passerelle.
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};

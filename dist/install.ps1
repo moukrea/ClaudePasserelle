@@ -1,8 +1,8 @@
-# Passerelle installer for Windows. Installs or updates, for the current user only.
+# Claude Passerelle installer for Windows. Installs or updates, for the current user only.
 #
-#   irm https://github.com/moukrea/passerelle/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/moukrea/ClaudePasserelle/releases/latest/download/install.ps1 | iex
 #
-# The daemon then installs itself and the app in %LOCALAPPDATA%\Programs\Passerelle, starts with
+# The daemon then installs itself and the app in %LOCALAPPDATA%\Programs\ClaudePasserelle, starts with
 # your Windows session, adds a Start menu shortcut and wires Claude Code (`passerelle install`),
 # backing up %USERPROFILE%\.claude\settings.json before touching it.
 #
@@ -15,9 +15,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'moukrea/passerelle'
-$asset = 'passerelle-windows-x86_64.zip'
-$dir = Join-Path $env:LOCALAPPDATA 'Programs\Passerelle'
+$repo = 'moukrea/ClaudePasserelle'
+$asset = 'claude-passerelle-windows-x86_64.zip'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\ClaudePasserelle'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('passerelle-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
@@ -31,7 +31,7 @@ try {
         } else {
             $base = "https://github.com/$repo/releases/latest/download"
         }
-        try { Write-Host 'Downloading Passerelle...' } catch { }
+        try { Write-Host 'Downloading Claude Passerelle...' } catch { }
         Invoke-WebRequest "$base/$asset" -OutFile $zip -UseBasicParsing
         Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') -UseBasicParsing
         $line = Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -like "* $asset" } | Select-Object -First 1
@@ -42,7 +42,7 @@ try {
     }
 
     if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-        try { Write-Warning 'Claude Code (claude) was not found on this machine: install it first, Passerelle routes its requests.' } catch { }
+        try { Write-Warning 'Claude Code (claude) was not found on this machine: install it first, Claude Passerelle routes its requests.' } catch { }
     }
 
     # Stop the running copies (the window and the service) so their files can be replaced.
@@ -54,14 +54,14 @@ try {
 
     # The daemon copies itself and the app to $dir, puts $dir on your PATH, adds the Start menu
     # shortcut and the session start entry, waits for the proxy to answer, then wires Claude Code.
-    try { Write-Host 'Installing Passerelle...' } catch { }
+    try { Write-Host 'Installing Claude Passerelle...' } catch { }
     & (Join-Path $x 'passerelle.exe') install
     if ($LASTEXITCODE -ne 0) { throw "passerelle install failed; run '$dir\passerelle.exe doctor' for details" }
 
     if (-not $env:PASSERELLE_NO_LAUNCH) {
         Start-Process -FilePath (Join-Path $dir 'passerelle-app.exe')
     }
-    try { Write-Host 'Passerelle is installed. New Claude Code sessions go through it.' -ForegroundColor Green } catch { }
+    try { Write-Host 'Claude Passerelle is installed. New Claude Code sessions go through it.' -ForegroundColor Green } catch { }
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

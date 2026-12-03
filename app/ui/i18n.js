@@ -1,4 +1,4 @@
-// Passerelle UI strings in English and French. English is the fallback.
+// Claude Passerelle UI strings in English and French. English is the fallback.
 // {name} placeholders are filled by tr(); plural forms are separate keys (_one / _other), picked by trn().
 // Other scripts add their own keys with Object.assign(I18N.en, {...}) and Object.assign(I18N.fr, {...}).
 "use strict";
@@ -14,11 +14,11 @@ const I18N = {
     settings: "Settings", win_close: "Close", win_min: "Minimize", win_max: "Maximize",
     close: "Close", cancel: "Cancel", save: "Save", options: "Options", configure: "Configure", repair: "Repair",
     install: "Install", delete: "Delete", copy: "Copy", copied: "Copied", never: "never", version: "Version",
-    proxy_on: "proxy", proxy_off: "proxy stopped", proxy_on_tip: "The proxy is responding.", proxy_off_tip: "The Passerelle service is stopped.",
+    proxy_on: "proxy", proxy_off: "proxy stopped", proxy_on_tip: "The proxy is responding.", proxy_off_tip: "The Claude Passerelle service is stopped.",
     mod_reminder: "Claude Code mod to install", mod_reminder_tip: "Helps third-party models in Claude Code.",
     pending_profiles_one: "1 profile to choose", pending_profiles_other: "{n} profiles to choose",
     pending_tip: "Claude Code is using a main model with no internal profile.",
-    legal: "Passerelle · independent tool, not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.",
+    legal: "Claude Passerelle is an independent tool, not affiliated with Anthropic and neither endorsed nor sponsored by it. Claude and Claude Code are trademarks of Anthropic.",
     anthropic_native: "Native Anthropic", follows_main: "Follows main", to_configure: "Needs setup",
     all_models_default: "All models (default)", all_models: "All models", follow_main_model: "Follow the main model",
     missing_model: "missing model",
@@ -34,7 +34,7 @@ const I18N = {
 
     // Claude Code mod
     mod_title: "Help third-party models in Claude Code",
-    mod_body1: "Passerelle can install its mod in Claude Code. It gives non-Claude models the harness instructions and reflexes Claude learned in training: the full system prompt, a field manual and corrections when errors happen.",
+    mod_body1: "Claude Passerelle can install its mod in Claude Code. It gives non-Claude models the harness instructions and reflexes Claude learned in training: the full system prompt, a field manual and corrections when errors happen.",
     mod_body2: "It changes nothing when you use a Claude model. You can remove it at any time from Settings.",
     mod_never: "Don't ask again", mod_later: "Later",
     mod_installed_toast: "Mod installed: active in new Claude Code sessions, or after /reload-plugins",
@@ -49,7 +49,7 @@ const I18N = {
     all_native: "All native", profile_saved: "Internal profile saved for {m}",
 
     // overview
-    ov_sub: "Native Claude OAuth; Passerelle adds the other providers.",
+    ov_sub: "Native Claude OAuth; Claude Passerelle adds the other providers.",
     run_doctor: "Run diagnostics", ov_repair_integration: "Repair the Claude Code integration", ov_view_picker: "View the /model rows",
     ov_pending: "Main model without a profile: {list}. The default profile applies; you can customise it.",
     free_models_available_one: "1 free model available", free_models_available_other: "{n} free models available",
@@ -74,7 +74,7 @@ const I18N = {
     status_verified: "verified", status_untested: "untested", status_blocked: "blocked",
     cache_tip_none: "This provider doesn't cache prompts.",
     cache_tip_automatic: "The provider caches prompts on its own.",
-    cache_tip_explicit: "Passerelle sets the cache breakpoints this provider asks for.",
+    cache_tip_explicit: "Claude Passerelle sets the cache breakpoints this provider asks for.",
     cache_tip_unknown: "Caching not checked for this provider.",
     status_tip_verified: "Tool calls checked with Claude Code.",
     status_tip_untested: "Not checked with Claude Code yet.",
@@ -182,23 +182,23 @@ const I18N = {
     side_left: "Left", side_right: "Right",
     language: "Language", language_help: "Interface language.", lang_system: "System language ({l})",
     prefs_local: "These preferences stay on this machine.",
-    p_config: "Config", p_config_help: "Passerelle settings.",
+    p_config: "Config", p_config_help: "Claude Passerelle settings.",
     p_state: "State", p_state_help: "Log and local state.",
     p_claude: "Claude", p_claude_help: "Claude Code directory.",
     p_claude_settings: "Claude settings", p_claude_settings_help: "Integration file.",
     p_version_help: "Daemon version.",
     doctor_empty: "Click Run diagnostics to check the integration, the proxy and Claude Code.",
     version_v: "Version {v}", about_st: "Native Claude OAuth; the other providers go through the local proxy.", source: "Source",
-    about_note: "Keys stay on this machine, in the local vault. Passerelle is an independent tool, not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.",
+    about_note: "Keys stay on this machine, in the local vault. Claude Passerelle is an independent tool, not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.",
     unsaved: "Unsaved changes",
     integration_repaired: "Integration repaired",
-    uninstall_title: "Remove the integration?", uninstall_body: "Hosts and keys are kept. Claude Code will no longer go through Passerelle.",
+    uninstall_title: "Remove the integration?", uninstall_body: "Hosts and keys are kept. Claude Code will no longer go through Claude Passerelle.",
     remove: "Remove", integration_removed: "Integration removed",
     doctor_ok: "Diagnostics OK", doctor_bad: "Diagnostics: some items need fixing",
     safety_applied: "Security settings applied",
 
     // offline
-    off_title: "Passerelle is stopped", off_sub: "The local daemon isn't responding. Your settings and keys are kept.",
+    off_title: "Claude Passerelle is stopped", off_sub: "The local daemon isn't responding. Your settings and keys are kept.",
     off_h: "Daemon not found", off_body: "In a normal install, it runs as a user service. In development, you can start the binary next to the app.",
     start_now: "Start now", retry: "Try again",
   },
@@ -212,11 +212,11 @@ const I18N = {
     settings: "Réglages", win_close: "Fermer", win_min: "Réduire", win_max: "Agrandir",
     close: "Fermer", cancel: "Annuler", save: "Enregistrer", options: "Options", configure: "Configurer", repair: "Réparer",
     install: "Installer", delete: "Supprimer", copy: "Copier", copied: "Copié", never: "jamais", version: "Version",
-    proxy_on: "proxy", proxy_off: "proxy arrêté", proxy_on_tip: "Le proxy répond.", proxy_off_tip: "Le service Passerelle est arrêté.",
+    proxy_on: "proxy", proxy_off: "proxy arrêté", proxy_on_tip: "Le proxy répond.", proxy_off_tip: "Le service Claude Passerelle est arrêté.",
     mod_reminder: "Mod Claude Code à installer", mod_reminder_tip: "Aide les modèles tiers dans Claude Code.",
     pending_profiles_one: "1 profil à choisir", pending_profiles_other: "{n} profils à choisir",
     pending_tip: "Claude Code utilise un modèle principal sans profil interne.",
-    legal: "Passerelle · outil indépendant, non affilié à Anthropic. Claude et Claude Code sont des marques d'Anthropic.",
+    legal: "Claude Passerelle est un outil indépendant, sans lien avec Anthropic, qui ne l'approuve ni ne le parraine. Claude et Claude Code sont des marques d'Anthropic.",
     anthropic_native: "Anthropic natif", follows_main: "Suit le principal", to_configure: "À configurer",
     all_models_default: "Tous les modèles (défaut)", all_models: "Tous les modèles", follow_main_model: "Suivre le modèle principal",
     missing_model: "modèle manquant",
@@ -232,7 +232,7 @@ const I18N = {
 
     // Claude Code mod
     mod_title: "Aider les modèles tiers dans Claude Code",
-    mod_body1: "Passerelle peut installer son mod dans Claude Code. Il donne aux modèles non-Claude les consignes et les réflexes du harnais que Claude a appris à l'entraînement : le prompt système complet, un manuel de terrain et des corrections au moment des erreurs.",
+    mod_body1: "Claude Passerelle peut installer son mod dans Claude Code. Il donne aux modèles non-Claude les consignes et les réflexes du harnais que Claude a appris à l'entraînement : le prompt système complet, un manuel de terrain et des corrections au moment des erreurs.",
     mod_body2: "Il ne change rien quand tu utilises un modèle Claude. Tu peux le retirer à tout moment depuis Réglages.",
     mod_never: "Ne plus demander", mod_later: "Plus tard",
     mod_installed_toast: "Mod installé : actif dans les nouvelles sessions Claude Code, ou après /reload-plugins",
@@ -247,7 +247,7 @@ const I18N = {
     all_native: "Tout natif", profile_saved: "Profil interne enregistré pour {m}",
 
     // overview
-    ov_sub: "OAuth Claude natif ; Passerelle ajoute les autres fournisseurs.",
+    ov_sub: "OAuth Claude natif ; Claude Passerelle ajoute les autres fournisseurs.",
     run_doctor: "Lancer le diagnostic", ov_repair_integration: "Réparer l'intégration Claude Code", ov_view_picker: "Voir les lignes de /model",
     ov_pending: "Modèle principal sans profil : {list}. Le profil par défaut s'applique ; tu peux le personnaliser.",
     free_models_available_one: "1 modèle gratuit disponible", free_models_available_other: "{n} modèles gratuits disponibles",
@@ -272,7 +272,7 @@ const I18N = {
     status_verified: "vérifié", status_untested: "non testé", status_blocked: "bloqué",
     cache_tip_none: "Ce fournisseur ne met pas les prompts en cache.",
     cache_tip_automatic: "Le fournisseur met les prompts en cache tout seul.",
-    cache_tip_explicit: "Passerelle pose les points de cache que ce fournisseur demande.",
+    cache_tip_explicit: "Claude Passerelle pose les points de cache que ce fournisseur demande.",
     cache_tip_unknown: "Mise en cache non vérifiée pour ce fournisseur.",
     status_tip_verified: "Appels d'outils vérifiés avec Claude Code.",
     status_tip_untested: "Pas encore vérifié avec Claude Code.",
@@ -380,23 +380,23 @@ const I18N = {
     side_left: "À gauche", side_right: "À droite",
     language: "Langue", language_help: "Langue de l'interface.", lang_system: "Langue du système ({l})",
     prefs_local: "Ces préférences restent sur cette machine.",
-    p_config: "Config", p_config_help: "Réglages de Passerelle.",
+    p_config: "Config", p_config_help: "Réglages de Claude Passerelle.",
     p_state: "State", p_state_help: "Journal et état local.",
     p_claude: "Claude", p_claude_help: "Répertoire de Claude Code.",
     p_claude_settings: "Claude settings", p_claude_settings_help: "Fichier d'intégration.",
     p_version_help: "Version du daemon.",
     doctor_empty: "Clique sur Lancer le diagnostic pour vérifier l'intégration, le proxy et Claude Code.",
     version_v: "Version {v}", about_st: "OAuth Claude natif ; les autres fournisseurs passent par le proxy local.", source: "Source",
-    about_note: "Les clés restent sur cette machine, dans le vault local. Passerelle est un outil indépendant, non affilié à Anthropic. Claude et Claude Code sont des marques d'Anthropic.",
+    about_note: "Les clés restent sur cette machine, dans le vault local. Claude Passerelle est un outil indépendant, non affilié à Anthropic. Claude et Claude Code sont des marques d'Anthropic.",
     unsaved: "Modifications non enregistrées",
     integration_repaired: "Intégration réparée",
-    uninstall_title: "Retirer l'intégration ?", uninstall_body: "Les hôtes et les clés sont conservés. Claude Code ne passera plus par Passerelle.",
+    uninstall_title: "Retirer l'intégration ?", uninstall_body: "Les hôtes et les clés sont conservés. Claude Code ne passera plus par Claude Passerelle.",
     remove: "Retirer", integration_removed: "Intégration retirée",
     doctor_ok: "Diagnostic OK", doctor_bad: "Diagnostic : des points à corriger",
     safety_applied: "Réglages de sécurité appliqués",
 
     // offline
-    off_title: "Passerelle est arrêtée", off_sub: "Le daemon local ne répond pas. Tes réglages et tes clés sont conservés.",
+    off_title: "Claude Passerelle est arrêté", off_sub: "Le daemon local ne répond pas. Tes réglages et tes clés sont conservés.",
     off_h: "Daemon introuvable", off_body: "En installation normale, il tourne en service utilisateur. En développement, tu peux lancer le binaire voisin.",
     start_now: "Démarrer maintenant", retry: "Réessayer",
   },

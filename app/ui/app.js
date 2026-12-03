@@ -1,4 +1,4 @@
-// Passerelle. A thin client over the daemon's control socket.
+// Claude Passerelle. A thin client over the daemon's control socket.
 // The shell and components follow the reference visual language:
 // IBM Plex, flat surfaces, pill tabs, a custom title bar and no outlines.
 "use strict";
@@ -572,7 +572,7 @@ async function act(fn, ok) {
 
 
 // ---------- Claude Code mod ----------
-// The mod Passerelle ships for Claude Code (crates/passerelle-core/src/claude_mod.rs).
+// The mod Claude Passerelle ships for Claude Code (crates/passerelle-core/src/claude_mod.rs).
 // Offered once the models are loaded and the internal-profile window is done;
 // "Plus tard" asks again at the next launch, "Ne plus demander" never.
 function modOffered() {
@@ -976,12 +976,12 @@ function openSettings(startTab = S.settingsTab || "integration") {
       el("div", { class: "about" },
         el("div", { class: "mark big", "aria-hidden": "true" }, el("span", { class: "glyph" })),
         el("div", {},
-          el("div", { class: "about-name", text: "Passerelle" }),
+          el("div", { class: "about-name", text: "Claude Passerelle" }),
           el("div", { class: "muted", text: tr("version_v", { v: st.version || "?" }) }),
           el("div", { class: "about-st", text: tr("about_st") }),
         ),
         el("div", { class: "about-act" },
-          el("button", { class: "btn flat", type: "button", onclick: () => invoke("open_url", { url: "https://github.com/moukrea/passerelle" }).catch((e) => toast(String(e), "bad")) }, icon("external"), tr("source")),
+          el("button", { class: "btn flat", type: "button", onclick: () => invoke("open_url", { url: "https://github.com/moukrea/ClaudePasserelle" }).catch((e) => toast(String(e), "bad")) }, icon("external"), tr("source")),
         ),
       ),
       el("p", { class: "muted small", text: tr("about_note") }),

@@ -2,9 +2,9 @@
 //!
 //! Where the programs go:
 //!   Linux    ~/.local/bin/passerelle, ~/.local/bin/passerelle-app, a desktop entry
-//!   macOS    ~/Applications/Passerelle.app (put there by dist/install.sh), the
+//!   macOS    ~/Applications/Claude Passerelle.app (put there by dist/install.sh), the
 //!            command linked from ~/.local/bin/passerelle
-//!   Windows  %LOCALAPPDATA%\Programs\Passerelle, a Start menu shortcut
+//!   Windows  %LOCALAPPDATA%\Programs\ClaudePasserelle, a Start menu shortcut
 //! The service itself is in `service.rs`.
 
 use crate::catalog::CatalogCache;
@@ -113,7 +113,7 @@ pub async fn uninstall(paths: &Paths, config: &Settings, opts: &InstallOptions) 
     }
     claude::uninstall(&paths.claude_settings_file(), &config.base_url())?;
     actions.push(format!(
-        "removed Passerelle keys from {}",
+        "removed Claude Passerelle keys from {}",
         paths.claude_settings_file().display()
     ));
     Ok(json!({"ok": true, "actions": actions}))
@@ -164,13 +164,13 @@ pub fn bin_dir() -> PathBuf {
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir().join("AppData").join("Local"))
             .join("Programs")
-            .join("Passerelle")
+            .join("ClaudePasserelle")
     } else {
         home_dir().join(".local").join("bin")
     }
 }
 
-/// The app bundle this program runs from (`…/Passerelle.app/Contents/MacOS/passerelle`).
+/// The app bundle this program runs from (`…/Claude Passerelle.app/Contents/MacOS/passerelle`).
 #[cfg(target_os = "macos")]
 fn bundle_dir() -> Option<PathBuf> {
     let current = std::env::current_exe().ok()?;
@@ -261,26 +261,29 @@ fn launcher(app: &Path, actions: &mut Vec<String>) -> Result<()> {
     for (dir, name, bytes) in [
         (
             "256x256/apps",
-            "passerelle.png",
+            "claude-passerelle.png",
             &include_bytes!("../../../assets/icon-256.png")[..],
         ),
         (
             "scalable/apps",
-            "passerelle.svg",
+            "claude-passerelle.svg",
             &include_bytes!("../../../assets/icon.svg")[..],
         ),
     ] {
         let folder = icons.join(dir);
         std::fs::create_dir_all(&folder)?;
         crate::store::atomic_write(&folder.join(name), bytes, 0o644)?;
+        // The icon's name before the app became Claude Passerelle.
+        let _ = std::fs::remove_file(folder.join(name.trim_start_matches("claude-")));
     }
 
     let desktop_dir = home_dir().join(".local").join("share").join("applications");
     crate::store::private_dir(&desktop_dir)?;
-    let desktop = desktop_dir.join("passerelle.desktop");
-    let _ = std::fs::remove_file(desktop_dir.join("claude-passerelle.desktop"));
+    let desktop = desktop_dir.join("claude-passerelle.desktop");
+    // The entry's name before the app became Claude Passerelle.
+    let _ = std::fs::remove_file(desktop_dir.join("passerelle.desktop"));
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Passerelle\nComment=Use any model in Claude Code\nExec={}\nIcon=passerelle\nTerminal=false\nCategories=Development;Utility;\nStartupWMClass=passerelle\n",
+        "[Desktop Entry]\nType=Application\nName=Claude Passerelle\nGenericName=Model router for Claude Code\nComment=Give Claude Code more models, with tiers that take over when your quota runs out\nExec={}\nIcon=claude-passerelle\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=claude-passerelle\n",
         app.display()
     );
     crate::store::atomic_write(&desktop, content.as_bytes(), 0o644)?;
@@ -294,7 +297,7 @@ fn launcher(app: &Path, actions: &mut Vec<String>) -> Result<()> {
     let lnk = start_menu_shortcut();
     let quote = |p: &Path| p.display().to_string().replace('\'', "''");
     let script = format!(
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); $s.TargetPath = '{app}'; $s.WorkingDirectory = '{dir}'; $s.IconLocation = '{app},0'; $s.Description = 'Use any model in Claude Code'; $s.Save()",
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); $s.TargetPath = '{app}'; $s.WorkingDirectory = '{dir}'; $s.IconLocation = '{app},0'; $s.Description = 'Give Claude Code more models'; $s.Save()",
         lnk = quote(&lnk),
         app = quote(app),
         dir = quote(app.parent().unwrap_or(app)),
@@ -321,7 +324,7 @@ fn start_menu_shortcut() -> PathBuf {
         .join("Windows")
         .join("Start Menu")
         .join("Programs")
-        .join("Passerelle.lnk")
+        .join("Claude Passerelle.lnk")
 }
 
 /// Put the install folder on the user's PATH, for the `passerelle` command.
@@ -353,8 +356,10 @@ fn uninstall_app(actions: &mut Vec<String>) {
             .join("share")
             .join("icons")
             .join("hicolor");
-        let _ = std::fs::remove_file(icons.join("256x256/apps/passerelle.png"));
-        let _ = std::fs::remove_file(icons.join("scalable/apps/passerelle.svg"));
+        for name in ["passerelle", "claude-passerelle"] {
+            let _ = std::fs::remove_file(icons.join(format!("256x256/apps/{name}.png")));
+            let _ = std::fs::remove_file(icons.join(format!("scalable/apps/{name}.svg")));
+        }
         actions.push("removed GUI binary, icon and desktop entry".into());
     }
     #[cfg(target_os = "macos")]

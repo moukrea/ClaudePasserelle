@@ -58,12 +58,15 @@ impl Paths {
                 env_path("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
             let roaming =
                 env_path("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
-            (roaming.join("Passerelle"), local.join("Passerelle"))
+            (
+                roaming.join("ClaudePasserelle"),
+                local.join("ClaudePasserelle"),
+            )
         } else if cfg!(target_os = "macos") {
             let d = home
                 .join("Library")
                 .join("Application Support")
-                .join("Passerelle");
+                .join("ClaudePasserelle");
             (d.clone(), d)
         } else {
             (linux_config(&home), linux_state(&home))

@@ -96,7 +96,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           New-Item -ItemType Directory -Force stage | Out-Null
           Copy-Item target/release/passerelle.exe, target/release/passerelle-app.exe stage/
-          Compress-Archive -Path stage/* -DestinationPath out/passerelle-windows-x86_64.zip
+          Compress-Archive -Path stage/* -DestinationPath out/claude-passerelle-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ matrix.kind }}
@@ -123,5 +123,5 @@ jobs:
           (cd release && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" release/* \
             --target "$GITHUB_SHA" \
-            --title "Passerelle $VERSION" \
+            --title "Claude Passerelle $VERSION" \
             --notes-file dl/notes/notes.md

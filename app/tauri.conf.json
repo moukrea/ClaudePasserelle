@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Passerelle",
+  "productName": "Claude Passerelle",
   "identifier": "io.github.moukrea.passerelle",
   "build": {
     "frontendDist": "ui"
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Passerelle",
+        "title": "Claude Passerelle",
         "width": 1080,
         "height": 700,
         "minWidth": 560,

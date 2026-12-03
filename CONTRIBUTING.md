@@ -62,7 +62,7 @@ image for personal data before committing it).
 - **Never touch your real `~/.claude` in tests**: point `PASSERELLE_CLAUDE_DIR`,
   `PASSERELLE_CONFIG` and `PASSERELLE_STATE` at test folders.
 - **Claude stays native.** Anthropic traffic is forwarded byte for byte on Claude Code's own
-  claude.ai login; Passerelle only sets `ANTHROPIC_BASE_URL` and the first-party/hint flags, never
+  claude.ai login; Claude Passerelle only sets `ANTHROPIC_BASE_URL` and the first-party/hint flags, never
   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, and backs up `~/.claude/settings.json` before
   changing it.
 - The proxy listens on `127.0.0.1`; never bind it to a public interface by default.

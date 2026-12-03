@@ -1,12 +1,12 @@
 {
   "name": "passerelle",
-  "owner": { "name": "Passerelle" },
-  "description": "Claude Code plugins shipped with Passerelle.",
+  "owner": { "name": "Claude Passerelle" },
+  "description": "Claude Code plugins shipped with Claude Passerelle.",
   "plugins": [
     {
       "name": "passerelle",
       "source": "./passerelle",
-      "description": "Gives third-party models routed by Passerelle the Claude Code know-how Claude models learn in training."
+      "description": "Gives third-party models routed by Claude Passerelle the Claude Code know-how Claude models learn in training."
     }
   ]
 }

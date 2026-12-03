@@ -40,6 +40,6 @@ fi
   section "Fixes" '^fix(\([^)]*\))?:'
   section "Faster" '^perf(\([^)]*\))?:'
   section "Other changes" '^(refactor|docs|build|ci|chore|test|style|revert)(\([^)]*\))?:'
-  printf 'Install or update: see the [README](https://github.com/moukrea/passerelle#install).\n'
+  printf 'Install or update: see the [README](https://github.com/moukrea/ClaudePasserelle#install).\n'
 } > "$notes"
 echo "$next"

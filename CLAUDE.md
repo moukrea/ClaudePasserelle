@@ -1,4 +1,4 @@
-# Passerelle
+# Claude Passerelle
 
 Rust daemon + Tauri app routing Claude Code to foreign providers (see README.md).
 

@@ -33,7 +33,7 @@ pub async fn forward(
     if host.requires_key() && key.is_none() && host.kind != HostKind::OpenCode {
         return Ok(api_error(
             StatusCode::BAD_GATEWAY,
-            format!("Passerelle: host {} has no API key", host.label),
+            format!("Claude Passerelle: host {} has no API key", host.label),
         ));
     }
 

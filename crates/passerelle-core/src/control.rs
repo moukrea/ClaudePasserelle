@@ -1672,7 +1672,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             Ok(json!({
                 "owned": owned,
                 "implied": implied,
-                "available": st.ranking.snapshot.plans,
+                "available": providers::plans_with_free(&st.ranking.snapshot),
+                "free_models": providers::free_by_provider(&st.ranking.snapshot),
             }))
         }
         "plans.set" => {
@@ -1686,7 +1687,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             Ok(json!({
                 "owned": owned,
                 "implied": implied,
-                "available": st.ranking.snapshot.plans,
+                "available": providers::plans_with_free(&st.ranking.snapshot),
+                "free_models": providers::free_by_provider(&st.ranking.snapshot),
             }))
         }
         "ranking.status" => {

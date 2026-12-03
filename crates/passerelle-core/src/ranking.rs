@@ -91,7 +91,7 @@ pub struct RankedModel {
     pub via_cli: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Plan {
     pub provider_key: String,
     #[serde(default)]

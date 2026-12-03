@@ -10,7 +10,10 @@
     ad_custom: "Other (OpenAI compatible)",
     pv_plan: "Subscription", pv_no_plan: "None", pv_no_plan_h: "Free models and API tokens only",
     pv_plan_saved: "{p}: subscription saved",
-    ad_choose_way: "Your plan", ad_way: "Sign-in", ad_free: "free", ad_has_free: "free models",
+    pv_free_n_one: "1 free model", pv_free_n_other: "{n} free models",
+    pv_free_tip: "Models this provider serves at no cost (free, free quota or a free plan).",
+    pv_plan_forbidden: "Forbids third-party CLIs: Claude Passerelle cannot use it",
+    ad_choose_way: "Your plan", ad_way: "Sign-in", ad_free: "free",
     ad_n_plans_one: "1 plan", ad_n_plans_other: "{n} plans", ad_n_accounts_one: "1 account", ad_n_accounts_other: "{n} accounts",
     ad_w_key: "API key", ad_w_key_h: "Paid per token, plus the free models", ad_w_free: "Free",
     ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
@@ -26,7 +29,7 @@
     pv_back_tip: "The provider gave this time. Claude Passerelle uses it again then.",
     pv_retry_tip: "The provider gave no time: Claude Passerelle tries again then, and waits longer each time it is refused again.",
     pv_test: "Test", pv_test_ok: "{p} answers ({ms} ms): back in service", pv_test_bad: "{p} does not answer: {e}",
-    pv_cleared: "Claude Code is back in the lists", pv_models: "Models", pv_models_val: "{n} · {free} free",
+    pv_cleared: "Claude Code is back in the lists",
     pv_credits: "Credits", pv_spent: "Spent", pv_free_acct: "free account", pv_last_error: "Last refusal",
     pv_synced: "synced {t}", pv_add_key: "Add the key", pv_reconnect: "Reconnect",
     pv_cc_plan: "your Claude subscription", pv_cc_models: "Models", pv_cc_on: "Each tier tries Claude first while your quota lasts.",
@@ -53,7 +56,10 @@
     ad_custom: "Autre (compatible OpenAI)",
     pv_plan: "Abonnement", pv_no_plan: "Aucun", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
     pv_plan_saved: "{p} : abonnement enregistré",
-    ad_choose_way: "Votre formule", ad_way: "Connexion", ad_free: "gratuit", ad_has_free: "modèles gratuits",
+    pv_free_n_one: "1 modèle gratuit", pv_free_n_other: "{n} modèles gratuits",
+    pv_free_tip: "Les modèles que ce fournisseur sert sans payer (gratuits, quota gratuit ou abonnement gratuit).",
+    pv_plan_forbidden: "Interdit aux CLI tierces : Claude Passerelle ne peut pas s’en servir",
+    ad_choose_way: "Votre formule", ad_way: "Connexion", ad_free: "gratuit",
     ad_n_plans_one: "1 abonnement", ad_n_plans_other: "{n} abonnements", ad_n_accounts_one: "1 compte", ad_n_accounts_other: "{n} comptes",
     ad_w_key: "Clé d’API", ad_w_key_h: "Payé au jeton, plus les modèles gratuits", ad_w_free: "Gratuit",
     ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
@@ -69,7 +75,7 @@
     pv_back_tip: "Le fournisseur a donné cette heure : Claude Passerelle le réutilise à ce moment-là.",
     pv_retry_tip: "Le fournisseur n’a pas donné d’heure : Claude Passerelle réessaie à ce moment-là, et attend plus longtemps à chaque nouveau refus.",
     pv_test: "Tester", pv_test_ok: "{p} répond ({ms} ms) : remis en service", pv_test_bad: "{p} ne répond pas : {e}",
-    pv_cleared: "Claude Code est de retour dans les listes", pv_models: "Modèles", pv_models_val: "{n} · {free} gratuits",
+    pv_cleared: "Claude Code est de retour dans les listes",
     pv_credits: "Crédits", pv_spent: "Dépensé", pv_free_acct: "compte gratuit", pv_last_error: "Dernier refus",
     pv_synced: "synchronisé {t}", pv_add_key: "Ajouter la clé", pv_reconnect: "Reconnecter",
     pv_cc_plan: "votre abonnement Claude", pv_cc_models: "Modèles", pv_cc_on: "Chaque tier essaie Claude d’abord, tant que votre quota le permet.",
@@ -148,10 +154,10 @@ function meterRow(label, value, total, right, sub) {
     sub ? el("div", { class: "muted small", text: sub }) : null);
 }
 
+/** "12 free models", green, or nothing. */
+const freeBadge = (n) => n ? tipped(badge(trn("pv_free_n", n), "go"), tr("pv_free_tip")) : null;
 const planName = (pl) => (lang === "en" ? pl.plan_en || pl.plan : pl.plan);
 const planPrice = (pl) => (lang === "en" ? pl.price_en || pl.price : pl.price) || "";
-/** Plans a third-party CLI may use: those that forbid it are left out. */
-const usablePlans = (plans) => (plans || []).filter((pl) => pl.cli_ok !== "no");
 
 function claudeCodeRow(p) {
   const q = p.quota || {};
@@ -159,7 +165,7 @@ function claudeCodeRow(p) {
     ? meterRow(label, Math.round((w.utilization || 0) * 100), 100, `${Math.round((w.utilization || 0) * 100)} %`, w.resets_at ? tr("pv_resets", { t: fmtAt(w.resets_at) }) : "")
     : meterRow(label, 0, 0, "—");
   return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
-    el("div", { class: "avatar", style: "--hue:#e0532d" }, icon("spark")),
+    providerAvatar("claude_code"),
     el("div", { class: "pv-id" },
       el("div", { class: "pv-name", text: "Claude Code" }),
       el("div", { class: "pv-state" }, providerState(p), el("span", { class: "muted small", text: tr(p.enabled ? "pv_cc_on" : "pv_cc_off") }))),
@@ -170,27 +176,31 @@ function claudeCodeRow(p) {
 }
 
 function providerRow(p) {
-  const meta = providerMeta(p.kind);
   const c = p.credits;
   const money = (x) => x == null ? "—" : `$${dec(Number(x).toFixed(2))}`;
-  const facts = [p.models ? tr("pv_models_val", { n: p.models, free: p.free_models || 0 }) : tr("not_synced")];
+  const facts = [p.models ? trn("n_models", p.models) : tr("not_synced")];
   if (c) facts.push(c.limit != null ? `${tr("pv_credits")} ${money(c.remaining)} / ${money(c.limit)}` : `${tr("pv_spent")} ${money(c.usage)}`);
   const oauth = oauthKind(p.kind);
   const fix = p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
     ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
     : oauth && p.state === "auth" ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr("pv_reconnect")) : null;
-  const plans = usablePlans(p.plans);
+  // Every plan of the provider is listed; those that forbid third-party CLIs
+  // stay visible, greyed, with the reason, rather than missing.
+  const plans = p.plans || [];
   const plan = plans.length ? select({
     value: p.plan || "",
     options: [{ value: "", label: tr("pv_no_plan"), help: tr("pv_no_plan_h") },
-      ...plans.map((pl) => ({ value: pl.plan, label: planName(pl), help: planPrice(pl) }))],
+      ...plans.map((pl) => ({
+        value: pl.plan, label: planName(pl) + (pl.free ? ` · ${tr("ad_free")}` : ""),
+        help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl), disabled: pl.cli_ok === "no",
+      }))],
     onChange: (v) => setHostPlan(p, v),
   }) : el("span", { class: "muted small", text: tr("pv_no_plan") });
   return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
-    el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
+    providerAvatar(p.kind, p.provider_key),
     el("div", { class: "pv-id" },
       el("div", { class: "pv-name ellipsis", text: p.label, "data-tip": p.label, "data-tip-sub": p.base_url || null }),
-      el("div", { class: "pv-state" }, providerState(p), el("span", { class: "muted small ellipsis", text: facts.join(" · ") }))),
+      el("div", { class: "pv-state" }, providerState(p), freeBadge(p.free_models), el("span", { class: "muted small ellipsis", text: facts.join(" · ") }))),
     el("div", { class: "pv-plan" }, el("span", { class: "muted small", text: tr("pv_plan") }), plan),
     el("div", { class: "pv-actions" },
       fix,
@@ -268,8 +278,10 @@ const PRESET_PK = { "alibaba-qwen": "alibaba", "microsoft-foundry": "microsoft" 
 function addProviders() {
   const preset = (key) => (S.presets || []).find((p) => p.key === key);
   const keyWay = (extra = {}) => ({ id: "key", label: tr("ad_w_key"), help: tr("ad_w_key_h"), flow: "key", ...extra });
-  const planWays = (plans, flow) => usablePlans(plans).map((pl) => ({
-    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), help: planPrice(pl), flow, free: /^\$?0\b|^0 ?\$|gratuit|free/i.test(planPrice(pl)),
+  // Plans that forbid third-party CLIs are shown greyed with the reason, not hidden.
+  const planWays = (plans, flow) => (plans || []).map((pl) => ({
+    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free,
+    disabled: pl.cli_ok === "no", help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl),
   }));
   const list = [
     { pk: "oc", label: "OpenCode", kind: "open_code", ways: (pls) => [
@@ -283,9 +295,10 @@ function addProviders() {
     { pk: "xai", label: "xAI · Grok", kind: "grok", ways: (pls) => [
       ...planWays(pls, "oauth"), ...(preset("xai") ? [keyWay({ kind: "custom_openai", preset: "xai" })] : [])] },
     { pk: "mistral", label: "Mistral", kind: "mistral", ways: (pls) => [...planWays(pls, "key"), keyWay()] },
-    { pk: "google", label: "Google", kind: "antigravity", ways: () => [
+    { pk: "google", label: "Google", kind: "antigravity", ways: (pls) => [
       { id: "antigravity", label: "Antigravity", help: tr("ad_w_antigravity_h"), flow: "cli", free: true },
-      ...(preset("google") ? [keyWay({ kind: "custom_openai", preset: "google", label: tr("ad_w_gemini_key") })] : [])] },
+      ...(preset("google") ? [keyWay({ kind: "custom_openai", preset: "google", label: tr("ad_w_gemini_key") })] : []),
+      ...planWays(pls, "cli")] },
     { pk: "tencent", label: "Tencent · CodeBuddy", kind: "codebuddy", ways: (pls) => [
       { id: "codebuddy", label: "CodeBuddy Code", help: tr("ad_w_oauth_h"), flow: "oauth" },
       ...planWays(pls, "key").map((w) => ({ ...w, kind: "custom_openai", preset: "tencent" })),
@@ -304,7 +317,9 @@ function addProviders() {
 }
 
 async function addProviderFlow() {
-  const plans = await call("plans.get").then((p) => p.available || []).catch(() => []);
+  const pg = await call("plans.get").catch(() => ({}));
+  const plans = pg.available || [];
+  const free = (pk) => (pg.free_models || {})[pk] || 0;
   const plansOf = (pk) => plans.filter((pl) => pl.provider_key === pk);
   const accounts = (pk) => (PV.list || []).filter((h) => h.provider_key === pk).length;
   const body = el("div", { class: "ad-flow" });
@@ -313,32 +328,32 @@ async function addProviderFlow() {
   const pick = () => fill(body,
     el("p", { class: "muted small", text: tr("ad_sub") }),
     el("div", { class: "ad-list" }, ...providers.map((pv) => {
-      const meta = providerMeta(pv.kind);
       const ways = pv.ways(plansOf(pv.pk));
       const n = accounts(pv.pk);
-      const free = ways.some((w) => w.free);
-      const nPlans = ways.filter((w) => w.plan).length;
+      const nPlans = ways.filter((w) => w.plan && !w.disabled).length;
       return el("button", { class: "ad-prov", type: "button", onclick: () => step(pv, ways) },
-        el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
+        providerAvatar(pv.kind, pv.pk),
         el("div", { class: "ad-prov-id" },
           el("span", { class: "ad-prov-name ellipsis", text: pv.label }),
-          el("span", { class: "muted small ellipsis", text: [n ? trn("ad_n_accounts", n) : null, nPlans ? trn("ad_n_plans", nPlans) : null, free ? tr("ad_has_free") : null].filter(Boolean).join(" · ") || " " })),
+          el("span", { class: "ad-prov-sub" }, freeBadge(free(pv.pk)),
+            el("span", { class: "muted small ellipsis", text: [n ? trn("ad_n_accounts", n) : null, nPlans ? trn("ad_n_plans", nPlans) : null].filter(Boolean).join(" · ") || " " }))),
         icon("right"));
     })));
   const step = (pv, ways) => {
-    const meta = providerMeta(pv.kind);
     // No plan assumed: the free way, else the plain key, else the first plan.
-    let way = ways.find((w) => w.free && !w.plan) || ways.find((w) => w.id === "key") || ways[0], key = "", base = way?.base || pv.base || "";
+    const usable = ways.filter((w) => !w.disabled);
+    let way = usable.find((w) => w.free && !w.plan) || usable.find((w) => w.id === "key") || usable[0], key = "", base = way?.base || pv.base || "";
     const n = accounts(pv.pk);
     let name = n ? `${pv.label} ${n + 1}` : pv.label;
     const back = el("button", { class: "btn flat sm", type: "button", onclick: pick }, tr("ad_back"));
-    const header = el("div", { class: "ad-head" }, el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)), el("h4", { text: pv.label }));
+    const header = el("div", { class: "ad-head" }, providerAvatar(pv.kind, pv.pk), el("div", {}, el("h4", { text: pv.label }), freeBadge(free(pv.pk))));
     const waysBox = el("div", { class: "ad-ways", role: "radiogroup" });
     const authBox = el("div", { class: "p-modal-form" });
     const go = el("button", { class: "btn ink", type: "button" });
     const paintWays = () => fill(waysBox, ...ways.map((w) => el("button", {
-      class: "ad-way" + (w === way ? " sel" : ""), type: "button", role: "radio", "aria-checked": String(w === way),
-      onclick: () => { way = w; if (w.base) base = w.base; paintWays(); paintAuth(); },
+      class: "ad-way" + (w === way ? " sel" : "") + (w.disabled ? " dis" : ""), type: "button", role: "radio", "aria-checked": String(w === way),
+      disabled: !!w.disabled,
+      onclick: () => { if (w.disabled) return; way = w; if (w.base) base = w.base; paintWays(); paintAuth(); },
     }, el("span", { class: "ad-radio" }), el("span", { class: "ad-way-t" }, el("b", { text: w.label }), w.help ? el("small", { text: w.help }) : null), w.free ? badge(tr("ad_free"), "go") : null)));
     const paintAuth = () => {
       const keyUrl = KEY_URLS[pv.pk];

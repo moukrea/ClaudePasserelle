@@ -221,9 +221,32 @@ function providerMeta(kind) {
     antigravity: { icon: "globe", hue: "#4285f4" },
   }[kind] || { icon: "globe", hue: "#7055f0" };
 }
-function providerAvatar(kind) {
-  const meta = providerMeta(kind);
-  return el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon));
+// Real logos (app/ui/logos, LobeHub Icons, MIT). "-color" files keep their colors;
+// the others are one-colour marks painted in the text colour, so they follow the theme.
+const LOGO_BY_KIND = {
+  openrouter: "openrouter-color", open_code: "opencode", copilot: "githubcopilot", openai: "openai",
+  grok: "grok", mistral: "mistral-color", antigravity: "antigravity-color", codebuddy: "codebuddy-color",
+  ollama: "ollama", anthropic_native: "claude-color", claude_code: "claudecode-color",
+};
+const LOGO_BY_PROVIDER = {
+  xai: "xai", google: "gemini-color", tencent: "hunyuan-color", alibaba: "qwen-color", baidu: "wenxin-color",
+  byteplus: "bytedance-color", cerebras: "cerebras-color", cohere: "cohere-color", deepseek: "deepseek-color",
+  groq: "groq", meta: "meta-color", microsoft: "azureai-color", minimax: "minimax-color", moonshot: "kimi",
+  nvidia: "nvidia-color", reflection: "reflection-color", stepfun: "stepfun-color", xiaomi: "xiaomimimo", zai: "zai",
+  or: "openrouter-color", oc: "opencode", copilot: "githubcopilot", openai: "openai", mistral: "mistral-color",
+};
+/** A provider's avatar: its logo when known, else the generic icon in its hue. */
+function providerAvatar(kind, providerKey, cls = "avatar") {
+  const file = (kind !== "custom_openai" && LOGO_BY_KIND[kind]) || LOGO_BY_PROVIDER[providerKey] || LOGO_BY_KIND[kind];
+  if (!file) {
+    const meta = providerMeta(kind);
+    return el("div", { class: cls, style: `--hue:${meta.hue}` }, icon(meta.icon));
+  }
+  const url = `logos/${file}.svg`;
+  const mark = file.endsWith("-color")
+    ? el("span", { class: "logo", style: `background-image:url(${url})` })
+    : el("span", { class: "logo mono", style: `-webkit-mask-image:url(${url});mask-image:url(${url})` });
+  return el("div", { class: cls + " has-logo" }, mark);
 }
 
 // ---------- controls ----------
@@ -244,8 +267,9 @@ function select({ value, options, onChange }) {
     ev.stopPropagation();
     popover(btn, el("div", { role: "listbox" }, ...options.map((o) =>
       el("button", {
-        class: "opt" + (o.value === current ? " sel" : ""), type: "button", role: "option",
-        onclick: () => { current = o.value; paint(); closePop(); onChange && onChange(current); },
+        class: "opt" + (o.value === current ? " sel" : "") + (o.disabled ? " dis" : ""), type: "button", role: "option",
+        disabled: !!o.disabled, "aria-disabled": String(!!o.disabled),
+        onclick: () => { if (o.disabled) return; current = o.value; paint(); closePop(); onChange && onChange(current); },
       }, el("b", { text: o.label }), o.help ? el("small", { text: o.help }) : null)
     )), { align: "start", width: btn.offsetWidth });
   });

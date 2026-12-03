@@ -802,3 +802,14 @@ svg.brand { fill: currentColor; stroke: none; }
 .us-bar-fill { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
 .us-bar-val { font-size: 12.5px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
 .us-last-h { padding: 8px 12px 0; margin-bottom: 0; }
+
+/* Real provider logos */
+.avatar.has-logo { background: var(--soft); }
+.avatar .logo { width: 58%; height: 58%; background: center / contain no-repeat; }
+.avatar .logo.mono { background: var(--ink); -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
+.ad-prov-sub { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ad-prov-sub .badge { height: 20px; padding: 0 8px; font-size: 11px; flex: none; }
+.ad-head > div { display: grid; gap: 4px; justify-items: start; }
+.opt.dis { opacity: .5; cursor: not-allowed; }
+.ad-way.dis { opacity: .5; cursor: not-allowed; }
+.ad-way.dis:hover { background: var(--soft); }

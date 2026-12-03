@@ -154,7 +154,8 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         .filter(|p| Some(p.provider_key.as_str()) == provider_key)
         .map(|p| {
             json!({ "plan": p.plan, "plan_en": p.plan_en, "price": p.price,
-                    "price_en": p.price_en, "cli_ok": p.cli_ok })
+                    "price_en": p.price_en, "cli_ok": p.cli_ok,
+                    "free": plan_is_free(&st.ranking.snapshot, p) })
         })
         .collect();
     let plan = host.plan.clone().or_else(|| {
@@ -286,6 +287,59 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
         out["error"] = json!(error_text(error));
     }
     Ok(out)
+}
+
+/// Is this plan free? The export names each CLI's free plan; a `$0` price says
+/// the same for the others.
+pub fn plan_is_free(snapshot: &crate::ranking::Snapshot, plan: &crate::ranking::Plan) -> bool {
+    let named = snapshot
+        .clis
+        .iter()
+        .any(|c| c.provider_key == plan.provider_key && c.free_plan.as_deref() == Some(&plan.plan));
+    // `$0`, `$0/month`, `$0 (beta)`; not `$0.03/h`.
+    let price = plan.price_en.trim_start();
+    let zero = ["$0", "0 $", "0$"].iter().any(|z| {
+        price.strip_prefix(z).is_some_and(|rest| {
+            !rest.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == ',')
+        })
+    });
+    named || zero
+}
+
+/// The export's plans, each with `free`.
+pub fn plans_with_free(snapshot: &crate::ranking::Snapshot) -> Vec<Value> {
+    snapshot
+        .plans
+        .iter()
+        .map(|p| {
+            let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
+            v["free"] = json!(plan_is_free(snapshot, p));
+            v
+        })
+        .collect()
+}
+
+/// Per provider key, how many ranking models it serves for free: free rows,
+/// free-quota rows, and rows a free plan third-party CLIs may use covers.
+pub fn free_by_provider(
+    snapshot: &crate::ranking::Snapshot,
+) -> std::collections::BTreeMap<String, usize> {
+    let free_plans: Vec<&crate::ranking::Plan> = snapshot
+        .plans
+        .iter()
+        .filter(|p| p.cli_ok != "no" && plan_is_free(snapshot, p))
+        .collect();
+    let mut out = std::collections::BTreeMap::new();
+    for m in &snapshot.models {
+        let free = matches!(m.access.as_str(), "free" | "free_quota")
+            || free_plans
+                .iter()
+                .any(|p| p.provider_key == m.provider_key && p.covers.covers(&m.id));
+        if free {
+            *out.entry(m.provider_key.clone()).or_insert(0) += 1;
+        }
+    }
+    out
 }
 
 /// `HTTP 429: {"error":{"message":"…"}}` → `HTTP 429 · …`.
@@ -452,6 +506,23 @@ pub fn ranked_models(st: &AppState, effort: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_is_free_at_zero_not_at_a_few_cents() {
+        let snapshot = crate::ranking::Snapshot::default();
+        let plan = |price: &str| crate::ranking::Plan {
+            provider_key: "x".into(),
+            price_en: price.into(),
+            ..Default::default()
+        };
+        assert!(plan_is_free(&snapshot, &plan("$0/month")));
+        assert!(plan_is_free(&snapshot, &plan("$0 (beta)")));
+        assert!(!plan_is_free(
+            &snapshot,
+            &plan("$0.031232877/h with a monthly")
+        ));
+        assert!(!plan_is_free(&snapshot, &plan("$10/month")));
+    }
 
     #[test]
     fn an_error_reads_as_its_message() {

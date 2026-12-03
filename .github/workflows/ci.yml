@@ -49,8 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The user service and the release are Linux only for now.
-        os: [ubuntu-22.04]
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

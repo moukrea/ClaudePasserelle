@@ -40,10 +40,13 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        # macOS and Windows join once the user service exists there.
         include:
           - os: ubuntu-22.04
             kind: linux
+          - os: macos-latest
+            kind: macos
+          - os: windows-latest
+            kind: windows
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -59,9 +62,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          if [ "${{ matrix.kind }}" = macos ]; then rustup target add x86_64-apple-darwin aarch64-apple-darwin; fi
       - name: Set the version
         shell: bash
         run: |
+          # Windows checkouts have CRLF line endings.
           perl -0pi -e 's/(\[workspace\.package\]\r?\nversion = ")[^"]*"/${1}$ENV{VERSION}"/' Cargo.toml
           grep -q "^version = \"$VERSION\"" Cargo.toml || { echo "::error::could not set the version in Cargo.toml"; exit 1; }
       - name: Build (Linux)
@@ -70,6 +75,28 @@ jobs:
           cargo build --release -p passerelle -p passerelle-app
           test "$(target/release/passerelle --version)" = "passerelle $VERSION"
           dist/package.sh linux target/release out
+      - name: Build (macOS, universal)
+        if: matrix.kind == 'macos'
+        run: |
+          cargo build --release -p passerelle -p passerelle-app --target aarch64-apple-darwin
+          cargo build --release -p passerelle -p passerelle-app --target x86_64-apple-darwin
+          mkdir -p universal
+          for b in passerelle passerelle-app; do
+            lipo -create -output universal/$b target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b
+          done
+          test "$(universal/passerelle --version)" = "passerelle $VERSION"
+          dist/package.sh macos universal out "$VERSION"
+      - name: Build (Windows)
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          cargo build --release -p passerelle -p passerelle-app
+          $v = & target/release/passerelle.exe --version
+          if ($v -ne "passerelle $env:VERSION") { throw "built version is '$v', expected $env:VERSION" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item target/release/passerelle.exe, target/release/passerelle-app.exe stage/
+          Compress-Archive -Path stage/* -DestinationPath out/passerelle-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ matrix.kind }}
@@ -92,7 +119,7 @@ jobs:
         run: |
           mkdir release
           cp dl/build-*/* release/
-          cp dist/install.sh release/
+          cp dist/install.sh dist/install.ps1 release/
           (cd release && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" release/* \
             --target "$GITHUB_SHA" \

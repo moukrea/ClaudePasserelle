@@ -6,7 +6,8 @@ the glyph in white, centred in a squircle of the default accent (coral), as in t
 
 Writes assets/logo.svg (the glyph), assets/icon.svg (the whole icon, any size),
 assets/icon-256.png (README and release archive) and the app's window and bundle icons in
-app/icons/ (PNG sizes Tauri reads, and icon.ico; the .ico needs Pillow).
+app/icons/ (PNG sizes Tauri reads, icon.ico for Windows and icon.icns for macOS; both need
+Pillow).
 """
 import math
 from pathlib import Path
@@ -61,6 +62,7 @@ def main():
         render_png(assets / "icon.svg", icons / name, size)
     from PIL import Image
     Image.open(icons / "icon.png").save(icons / "icon.ico", sizes=[(s, s) for s in (16, 32, 48, 64, 128, 256)])
+    Image.open(icons / "icon.png").save(icons / "icon.icns", format="ICNS")  # the macOS bundle
     print("written: assets/logo.svg assets/icon.svg assets/icon-256.png app/icons/*")
 
 

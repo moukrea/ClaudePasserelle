@@ -1,10 +1,11 @@
 #!/bin/sh
-# Passerelle installer for Linux. Installs or updates, for the current user only.
+# Passerelle installer for Linux and macOS. Installs or updates, for the current user only.
 #
 #   curl -fsSL https://github.com/moukrea/passerelle/releases/latest/download/install.sh | sh
 #
-# The daemon then installs itself, the app, the user service and the Claude Code integration
-# (`passerelle install`), backing up ~/.claude/settings.json before touching it.
+# The daemon then installs itself, the app, the user service (systemd on Linux, a LaunchAgent on
+# macOS) and the Claude Code integration (`passerelle install`), backing up
+# ~/.claude/settings.json before touching it.
 #
 # Options (environment):
 #   PASSERELLE_VERSION=1.2.3     a given release instead of the latest
@@ -35,10 +36,11 @@ case "$os" in
   Linux)
     [ "$arch" = "x86_64" ] || die "Linux $arch is not supported yet (x86_64 only)."
     asset="passerelle-linux-x86_64.tar.gz" ;;
-  *) die "$os is not supported by this script yet: build from source, see https://github.com/$REPO/blob/main/CONTRIBUTING.md" ;;
+  Darwin) asset="passerelle-macos-universal.tar.gz" ;;
+  *) die "$os is not supported by this script. On Windows, run in PowerShell: irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex" ;;
 esac
 
-if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+if [ "$os" = "Linux" ] && { ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; }; then
   die "Passerelle runs as a systemd user service, and no systemd user session was found."
 fi
 
@@ -64,37 +66,56 @@ tar -xzf "$tmp/$asset" -C "$tmp/x"
 
 command -v claude >/dev/null 2>&1 || warn "Claude Code (claude) was not found on this machine: install it first, Passerelle routes its requests."
 
-bin="$HOME/.local/bin"
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
-mkdir -p "$data/icons/hicolor/256x256/apps" "$data/icons/hicolor/scalable/apps"
-cp "$tmp/x/passerelle.png" "$data/icons/hicolor/256x256/apps/passerelle.png"
-cp "$tmp/x/passerelle.svg" "$data/icons/hicolor/scalable/apps/passerelle.svg"
-touch "$data/icons/hicolor" "$data/icons/hicolor/scalable/apps" "$data/icons/hicolor/256x256/apps"
-gtk-update-icon-cache -q -t -f "$data/icons/hicolor" >/dev/null 2>&1 || true
+if [ "$os" = "Linux" ]; then
+  bin="$HOME/.local/bin"
+  data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  mkdir -p "$data/icons/hicolor/256x256/apps" "$data/icons/hicolor/scalable/apps"
+  cp "$tmp/x/passerelle.png" "$data/icons/hicolor/256x256/apps/passerelle.png"
+  cp "$tmp/x/passerelle.svg" "$data/icons/hicolor/scalable/apps/passerelle.svg"
+  touch "$data/icons/hicolor" "$data/icons/hicolor/scalable/apps" "$data/icons/hicolor/256x256/apps"
+  gtk-update-icon-cache -q -t -f "$data/icons/hicolor" >/dev/null 2>&1 || true
 
-# The daemon copies itself and the app to ~/.local/bin, writes the desktop entry and the
-# systemd user service, waits for the proxy to answer, then wires Claude Code.
-say "Installing Passerelle…"
-"$tmp/x/passerelle" install || die "passerelle install failed; run '$bin/passerelle doctor' for details"
-update-desktop-database "$data/applications" >/dev/null 2>&1 || true
+  # The daemon copies itself and the app to ~/.local/bin, writes the desktop entry and the
+  # systemd user service, waits for the proxy to answer, then wires Claude Code.
+  say "Installing Passerelle…"
+  "$tmp/x/passerelle" install || die "passerelle install failed; run '$bin/passerelle doctor' for details"
+  update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 
-# The window needs WebKitGTK 4.1.
-if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4.1'; then
-  warn "The window needs WebKitGTK 4.1. Install it with your package manager, for example:"
-  warn "  Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0    Fedora: sudo dnf install webkit2gtk4.1    Arch: sudo pacman -S webkit2gtk-4.1"
-fi
-
-case ":$PATH:" in *":$bin:"*) ;; *) warn "Add $bin to your PATH to use the 'passerelle' command." ;; esac
-
-if [ -z "${PASSERELLE_NO_LAUNCH:-}" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
-  pkill -x passerelle-app 2>/dev/null || true
-  sleep 1
-  if command -v systemd-run >/dev/null 2>&1; then
-    systemd-run --user --collect --quiet --unit "passerelle-app-$$" "$bin/passerelle-app" >/dev/null 2>&1 \
-      || (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
-  else
-    (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
+  # The window needs WebKitGTK 4.1.
+  if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4.1'; then
+    warn "The window needs WebKitGTK 4.1. Install it with your package manager, for example:"
+    warn "  Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0    Fedora: sudo dnf install webkit2gtk4.1    Arch: sudo pacman -S webkit2gtk-4.1"
   fi
+
+  case ":$PATH:" in *":$bin:"*) ;; *) warn "Add $bin to your PATH to use the 'passerelle' command." ;; esac
+
+  if [ -z "${PASSERELLE_NO_LAUNCH:-}" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+    pkill -x passerelle-app 2>/dev/null || true
+    sleep 1
+    if command -v systemd-run >/dev/null 2>&1; then
+      systemd-run --user --collect --quiet --unit "passerelle-app-$$" "$bin/passerelle-app" >/dev/null 2>&1 \
+        || (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
+    else
+      (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
+    fi
+  fi
+
+else
+  # macOS: the app bundle goes to ~/Applications; its daemon links the command into
+  # ~/.local/bin and loads the LaunchAgent.
+  apps="$HOME/Applications"
+  app="$apps/Passerelle.app"
+  mkdir -p "$apps"
+  pkill -x passerelle-app 2>/dev/null || true
+  rm -rf "$app.new"
+  cp -R "$tmp/x/Passerelle.app" "$app.new"
+  xattr -dr com.apple.quarantine "$app.new" 2>/dev/null || true
+  rm -rf "$app"
+  mv "$app.new" "$app"
+  say "Installing Passerelle…"
+  "$app/Contents/MacOS/passerelle" install || die "passerelle install failed; run '$app/Contents/MacOS/passerelle doctor' for details"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "Add $HOME/.local/bin to your PATH to use the 'passerelle' command." ;; esac
+  [ -n "${PASSERELLE_NO_LAUNCH:-}" ] || open "$app"
 fi
 
 say "Passerelle is installed. New Claude Code sessions go through it."

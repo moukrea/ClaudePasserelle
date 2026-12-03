@@ -25,17 +25,17 @@ pub struct UsageRecord {
     pub routed_model: Option<String>,
     pub host_id: Option<String>,
     pub tier: Option<String>,
-    /// The tier row the request went through, when it did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The tier row the request went through, or null.
+    #[serde(default)]
     pub row: Option<String>,
-    /// The effort the router read from the request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The effort the router read from the request, or null.
+    #[serde(default)]
     pub effort: Option<String>,
-    /// The candidate that refused just before the one that answered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The candidate that refused just before the one that answered, or null.
+    #[serde(default)]
     pub fallback_from: Option<String>,
-    /// The Claude Code quota status seen on a native answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The Claude Code quota status seen on a native answer, or null.
+    #[serde(default)]
     pub quota_status: Option<String>,
     pub status: u16,
     pub error: Option<String>,

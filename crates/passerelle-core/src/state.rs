@@ -106,6 +106,12 @@ impl AppState {
         let _ = crate::store::write_json(&self.paths.pauses_file(), &self.tiers.pauses());
     }
 
+    /// Write the session pins out. The mod reads this file: it must know
+    /// whether a tier row is being served by Claude or by another host.
+    pub fn save_pins(&self) {
+        let _ = crate::store::write_json(&self.paths.pins_file(), &self.tiers.pins());
+    }
+
     /// How many ranking rows land on a catalog model of an enabled host.
     /// Recomputed whenever the catalog or the hosts change.
     pub fn refresh_ranking_match(&mut self) {

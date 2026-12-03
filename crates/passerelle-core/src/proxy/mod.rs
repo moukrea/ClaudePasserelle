@@ -178,6 +178,8 @@ struct Route {
     upstream_id: String,
     /// The model name Claude Code sees in the response.
     virtual_model: String,
+    /// What refused just before, when the router fell back to this route.
+    fallback_from: Option<String>,
 }
 
 enum RouteDecision {
@@ -365,13 +367,23 @@ async fn forward_tier_row(
         (native, candidates, ttl_ms)
     };
 
+    // Which candidate refused just before the one that answers.
+    let mut previous: Option<String> = None;
+
     // Claude first, while its quota holds.
     if let Some(native) = native_model {
+        let now = crate::ranking::now_ms();
         let blocked = {
             let st = proxy.state.read().expect("state lock");
-            st.tiers.quota.blocked_until()
+            // Two sources: a rejection the quota headers announced, and a
+            // pause put by a refusal that carried no header at all (a bare
+            // 429 is exactly that, and it must not be retried every turn).
+            st.tiers
+                .quota
+                .blocked_until()
+                .or_else(|| st.tiers.paused_until("anthropic", now).map(|p| p.until))
         };
-        if blocked.is_none_or(|until| until <= crate::ranking::now_ms()) {
+        if blocked.is_none_or(|until| until <= now) {
             if let Ok(mut response) =
                 forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone()).await
             {
@@ -380,11 +392,37 @@ async fn forward_tier_row(
                     if !session.is_empty() {
                         st.tiers.pin(&session, &row, "anthropic", &effort);
                         st.tiers.touch_pin(&session, &row);
+                        st.save_pins();
                     }
                     return Ok(response);
                 }
-                // Claude refused: pause it until the quota says it is back.
+                // Claude refused. Log it and record it, so a row that never
+                // serves Claude leaves a trace instead of failing in silence.
+                let status = response.status().as_u16();
+                let detail = response_detail(&mut response).await;
+                tracing::warn!(
+                    row = %row,
+                    status,
+                    detail = %detail,
+                    "the native Claude attempt failed; falling back to the list"
+                );
+                record_attempt(proxy, &row, "anthropic", &effort, status, &detail);
+                // A quota rejection pauses Claude until the quota says it is
+                // back. A refusal with no quota header pauses it for a short
+                // while, so the next turn does not pay the same round trip.
                 pause_from_response(proxy, "anthropic", &mut response);
+                if pause_absent(proxy, "anthropic") {
+                    record_pause(
+                        proxy,
+                        "anthropic",
+                        "",
+                        crate::tiers::PauseReason::RateLimited,
+                        60_000,
+                        status,
+                        &detail,
+                    );
+                }
+                previous = Some("anthropic".to_string());
             }
         }
     }
@@ -426,7 +464,6 @@ async fn forward_tier_row(
     }
 
     let mut last_error: Option<Response> = None;
-    let mut previous: Option<String> = None;
     for choice in order {
         let key = choice.key().to_string();
         let response = match &choice {
@@ -441,6 +478,7 @@ async fn forward_tier_row(
                     host_id: host_id.to_string(),
                     upstream_id: upstream_id.to_string(),
                     virtual_model: row.clone(),
+                    fallback_from: previous.clone(),
                 };
                 forward_route(proxy, parts.clone(), bytes.clone(), route).await
             }
@@ -452,6 +490,7 @@ async fn forward_tier_row(
             let mut st = proxy.state.write().expect("state lock");
             if !session.is_empty() {
                 st.tiers.pin(&session, &row, &key, &effort);
+                st.save_pins();
             }
             drop(st);
             // A fallback is worth seeing: which candidate refused before this
@@ -538,6 +577,75 @@ async fn needs_fallback(response: &mut Response) -> bool {
     failed
 }
 
+/// Does this candidate have no pause right now?
+fn pause_absent(proxy: &Proxy, key: &str) -> bool {
+    let st = proxy.state.read().expect("state lock");
+    st.tiers.paused_until(key, crate::ranking::now_ms()).is_none()
+}
+
+/// Put a pause on a candidate, and persist it.
+fn record_pause(
+    proxy: &Proxy,
+    key: &str,
+    host_id: &str,
+    reason: crate::tiers::PauseReason,
+    duration_ms: u64,
+    status: u16,
+    detail: &str,
+) {
+    let now = crate::ranking::now_ms();
+    let mut st = proxy.state.write().expect("state lock");
+    st.tiers.pause(crate::tiers::Pause {
+        key: key.to_string(),
+        host_id: host_id.to_string(),
+        until: now + duration_ms,
+        reason,
+        since: now,
+        last_error: Some(format!("HTTP {status}: {detail}")),
+    });
+    st.save_pauses();
+}
+
+/// The first bytes of a failed response, for the log and the usage record. The
+/// body is put back so the caller can still pass it on untouched.
+async fn response_detail(response: &mut Response) -> String {
+    let body = std::mem::replace(response.body_mut(), Body::empty());
+    let bytes = axum::body::to_bytes(body, 8192).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes).trim().to_string();
+    *response.body_mut() = Body::from(bytes);
+    if text.chars().count() > 300 {
+        text.chars().take(300).collect::<String>() + "…"
+    } else {
+        text
+    }
+}
+
+/// Write one usage record for a refused attempt. The winning candidate writes
+/// its own through the usual tap; this one exists so a failed native attempt
+/// leaves a trace like any other.
+fn record_attempt(
+    proxy: &Proxy,
+    row: &str,
+    key: &str,
+    effort: &str,
+    status: u16,
+    detail: &str,
+) {
+    let path = proxy.state.read().expect("state lock").paths.usage_file();
+    let record = crate::usage::UsageRecord {
+        at: crate::store::now_rfc3339(),
+        row: Some(row.to_string()),
+        effort: Some(effort.to_string()),
+        requested_model: row.to_string(),
+        routed_model: Some(key.to_string()),
+        host_id: Some(key.split_once('/').map(|(h, _)| h.to_string()).unwrap_or_else(|| "anthropic".into())),
+        status,
+        error: Some(format!("HTTP {status}: {detail}")),
+        ..Default::default()
+    };
+    let _ = crate::usage::append(&path, &record);
+}
+
 /// Read the refusal of a failed candidate and pause it accordingly.
 fn pause_from_response(proxy: &Proxy, key: &str, response: &mut Response) {
     let status = response.status().as_u16();
@@ -597,6 +705,7 @@ fn alias_route(state: &SharedState, alias: &str) -> Option<Route> {
         host_id: target.host_id.clone(),
         upstream_id: target.upstream_id.clone(),
         virtual_model: alias.to_string(),
+        fallback_from: None,
     })
 }
 
@@ -648,6 +757,7 @@ fn tier_route(
             host_id: target.host_id.clone(),
             upstream_id: target.upstream_id.clone(),
             virtual_model: model.to_string(),
+            fallback_from: None,
         });
     }
 
@@ -679,6 +789,7 @@ fn tier_route(
         host_id: host_id.to_string(),
         upstream_id: upstream_id.to_string(),
         virtual_model: model.to_string(),
+        fallback_from: None,
     })
 }
 
@@ -822,7 +933,7 @@ async fn forward_native(
     if tap {
         if let Some(model) = native_model {
             let tier = classify_tier(&model).map(|t| t.as_str().to_string());
-            let meta = crate::usage::from_headers(
+            let mut meta = crate::usage::from_headers(
                 &parts.headers,
                 model.clone(),
                 model,
@@ -830,6 +941,10 @@ async fn forward_native(
                 tier,
                 None,
             );
+            meta.quota_status = headers
+                .get("anthropic-ratelimit-unified-status")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             return Ok(crate::usage::tap_response(out, meta, &usage_path));
         }
     }
@@ -950,6 +1065,7 @@ async fn forward_route(
     // effort, and what refused just before.
     meta.row = Some(route.virtual_model.clone()).filter(|m| m.starts_with(crate::settings::claude::ALIAS_PREFIX));
     meta.effort = header_effort(&bytes);
+    meta.fallback_from = route.fallback_from.clone();
 
     // Only ChatGPT OAuth uses the Codex token bundle. Every other OAuth host
     // (Grok, Copilot, Antigravity) has its own branch below; without this

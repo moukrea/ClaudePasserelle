@@ -138,6 +138,12 @@ impl Paths {
         self.state.join("pauses.json")
     }
 
+    /// The session pins, for the mod: it reads this file to know whether a row
+    /// is being served by Claude or by something else.
+    pub fn pins_file(&self) -> PathBuf {
+        self.state.join("pins.json")
+    }
+
     pub fn events_file(&self) -> PathBuf {
         self.state.join("events.jsonl")
     }

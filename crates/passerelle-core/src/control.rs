@@ -342,7 +342,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 st.save_names();
                 // A default model saved under an id from before 0.2 follows
                 // its row to the new name.
-                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m))
+                {
                     claude::set_default_model(&path, &new)?;
                 }
             }
@@ -571,7 +572,10 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "auth.copilot.finish" => {
             let start: crate::oauth::device::DeviceStart = serde_json::from_value(
-                params.get("start").cloned().context("auth.copilot.finish needs start")?,
+                params
+                    .get("start")
+                    .cloned()
+                    .context("auth.copilot.finish needs start")?,
             )
             .context("invalid device start payload")?;
             let host_id = params
@@ -585,8 +589,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             let token_json = serde_json::to_string(&tokens)?;
             {
                 let mut st = state.write().expect("state lock");
-                st.vault
-                    .set(format!("host:{host_id}:oauth"), token_json);
+                st.vault.set(format!("host:{host_id}:oauth"), token_json);
                 if let Some(host) = st.hosts.get_mut(host_id) {
                     host.auth = "oauth".into();
                 }
@@ -626,7 +629,10 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "auth.codebuddy.finish" => {
             let start: crate::oauth::codebuddy::CodeBuddyStart = serde_json::from_value(
-                params.get("start").cloned().context("auth.codebuddy.finish needs start")?,
+                params
+                    .get("start")
+                    .cloned()
+                    .context("auth.codebuddy.finish needs start")?,
             )
             .context("invalid CodeBuddy start payload")?;
             let host_id = params
@@ -640,8 +646,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             let token_json = serde_json::to_string(&tokens)?;
             let host = {
                 let mut st = state.write().expect("state lock");
-                st.vault
-                    .set(format!("host:{host_id}:oauth"), token_json);
+                st.vault.set(format!("host:{host_id}:oauth"), token_json);
                 if let Some(host) = st.hosts.get_mut(host_id) {
                     host.auth = "oauth".into();
                 }
@@ -721,8 +726,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             let token_json = serde_json::to_string(&tokens)?;
             {
                 let mut st = state.write().expect("state lock");
-                st.vault
-                    .set(format!("host:{host_id}:oauth"), token_json);
+                st.vault.set(format!("host:{host_id}:oauth"), token_json);
                 if let Some(host) = st.hosts.get_mut(host_id) {
                     host.auth = "oauth".into();
                 }
@@ -744,7 +748,10 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "auth.grok.finish" => {
             let start: crate::oauth::device::DeviceStart = serde_json::from_value(
-                params.get("start").cloned().context("auth.grok.finish needs start")?,
+                params
+                    .get("start")
+                    .cloned()
+                    .context("auth.grok.finish needs start")?,
             )
             .context("invalid device start payload")?;
             let host_id = params
@@ -758,8 +765,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             let token_json = serde_json::to_string(&tokens)?;
             {
                 let mut st = state.write().expect("state lock");
-                st.vault
-                    .set(format!("host:{host_id}:oauth"), token_json);
+                st.vault.set(format!("host:{host_id}:oauth"), token_json);
                 if let Some(host) = st.hosts.get_mut(host_id) {
                     host.auth = "oauth".into();
                 }
@@ -913,9 +919,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         .map(str::to_string);
                     match raw {
                         Some(raw) => match host.kind {
-                            HostKind::Grok => serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
-                                .ok()
-                                .map(|t| t.access_token),
+                            HostKind::Grok => {
+                                serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.access_token)
+                            }
                             HostKind::Copilot => {
                                 serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&raw)
                                     .ok()
@@ -928,8 +936,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 } else {
                     None
                 };
-                let key = oauth_key
-                    .or_else(|| vault.get(&host.secret_key()).map(str::to_string));
+                let key = oauth_key.or_else(|| vault.get(&host.secret_key()).map(str::to_string));
                 match catalog::sync_host(&client, host, key.as_deref()).await {
                     Ok(cat) => {
                         let count = cat.models.len();
@@ -1104,7 +1111,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 st.save_names();
                 // A default model saved under an id from before 0.2 follows
                 // its row to the new name.
-                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m))
+                {
                     claude::set_default_model(&path, &new)?;
                 }
             }
@@ -1161,7 +1169,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 st.save_names();
                 // A default model saved under an id from before 0.2 follows
                 // its row to the new name.
-                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m)) {
+                if let Some(new) = claude::default_model(&path)?.and_then(|m| st.renamed_alias(&m))
+                {
                     claude::set_default_model(&path, &new)?;
                 }
             }
@@ -1216,7 +1225,9 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 TierRule::default()
             };
             for tier in crate::config::Tier::ALL {
-                tiers.entry(tier.as_str().to_string()).or_insert_with(|| fill.clone());
+                tiers
+                    .entry(tier.as_str().to_string())
+                    .or_insert_with(|| fill.clone());
             }
             st.config.profiles.insert(main.clone(), tiers);
             st.config.save(&st.paths.config_file())?;
@@ -1352,11 +1363,17 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     refreshed_oauth
                         .get(&host.id)
                         .cloned()
-                        .or_else(|| st.vault.get(&format!("host:{}:oauth", host.id)).map(str::to_string))
+                        .or_else(|| {
+                            st.vault
+                                .get(&format!("host:{}:oauth", host.id))
+                                .map(str::to_string)
+                        })
                         .and_then(|raw| match host.kind {
-                            HostKind::Grok => serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
-                                .ok()
-                                .map(|t| t.access_token),
+                            HostKind::Grok => {
+                                serde_json::from_str::<crate::oauth::grok::GrokTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.access_token)
+                            }
                             HostKind::Copilot => {
                                 serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&raw)
                                     .ok()
@@ -1545,9 +1562,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     .and_then(|c| c.get("content"))
                     .and_then(|c| c.get("parts"))
                     .and_then(Value::as_array)
-                    .and_then(|parts| {
-                        parts.iter().find(|p| p.get("functionCall").is_some())
-                    })
+                    .and_then(|parts| parts.iter().find(|p| p.get("functionCall").is_some()))
                     .and_then(|p| p.get("functionCall"))
                     .and_then(|c| c.get("name"))
                     .and_then(Value::as_str)
@@ -1569,7 +1584,10 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             Ok(quota_status(&st))
         }
         "quota.clear" => {
-            let key = params.get("key").and_then(Value::as_str).map(str::to_string);
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let mut st = state.write().expect("state lock");
             match key.as_deref() {
                 None => {
@@ -1706,14 +1724,8 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     let mut value = serde_json::to_value(&candidate).unwrap_or(Value::Null);
                     if let Some(object) = value.as_object_mut() {
                         object.insert("available".into(), json!(pause.is_none()));
-                        object.insert(
-                            "paused_until".into(),
-                            json!(pause.map(|p| p.until)),
-                        );
-                        object.insert(
-                            "reason".into(),
-                            json!(pause.map(|p| p.reason.as_str())),
-                        );
+                        object.insert("paused_until".into(), json!(pause.map(|p| p.until)));
+                        object.insert("reason".into(), json!(pause.map(|p| p.reason.as_str())));
                         object.insert(
                             "pinned_sessions".into(),
                             json!(st.tiers.pinned_count(&candidate.key)),
@@ -1760,9 +1772,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     continue;
                 };
                 for model in &entry.models {
-                    let row = matched
-                        .get(&model.key)
-                        .and_then(|id| st.ranking.model(id));
+                    let row = matched.get(&model.key).and_then(|id| st.ranking.model(id));
                     let tier = row.and_then(|row| {
                         let score = st.ranking.score_at(row, &effort)?;
                         tier_of_score(&st.ranking, score, &effort)
@@ -1811,7 +1821,6 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         other => bail!("unknown control method {other:?}"),
     }
 }
-
 
 /// `haiku`, `sonnet`, `opus`, `fable`: the tiers that have a row.
 fn tier_from_str(name: &str) -> Option<crate::config::Tier> {

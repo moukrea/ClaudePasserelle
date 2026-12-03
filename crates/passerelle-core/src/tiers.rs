@@ -57,7 +57,11 @@ impl ClaudeQuota {
             // The API sends milliseconds; a value that looks like seconds is
             // taken as such rather than landing in 1970.
             let raw: u64 = get(name)?.parse().ok()?;
-            Some(if raw < 10_000_000_000 { raw * 1000 } else { raw })
+            Some(if raw < 10_000_000_000 {
+                raw * 1000
+            } else {
+                raw
+            })
         };
 
         let Some(status) = get("anthropic-ratelimit-unified-status") else {
@@ -89,7 +93,10 @@ impl ClaudeQuota {
         if self.status.as_deref() != Some("rejected") {
             return None;
         }
-        Some(self.resets_at.unwrap_or_else(|| self.observed_at + 3_600_000))
+        Some(
+            self.resets_at
+                .unwrap_or_else(|| self.observed_at + 3_600_000),
+        )
     }
 
     /// The reason to show for a Claude rejection: extra usage paid for it, or
@@ -405,7 +412,10 @@ mod tests {
     #[test]
     fn a_response_without_the_status_header_teaches_nothing() {
         let mut quota = ClaudeQuota::default();
-        let seen = quota.observe(&headers(&[("anthropic-ratelimit-unified-5h-utilization", "0.4")]));
+        let seen = quota.observe(&headers(&[(
+            "anthropic-ratelimit-unified-5h-utilization",
+            "0.4",
+        )]));
         assert!(!seen);
         assert!(quota.status.is_none());
     }
@@ -415,7 +425,10 @@ mod tests {
         let mut quota = ClaudeQuota::default();
         let seen = quota.observe(&headers(&[
             ("anthropic-ratelimit-unified-status", "allowed_warning"),
-            ("anthropic-ratelimit-unified-representative-claim", "five_hour"),
+            (
+                "anthropic-ratelimit-unified-representative-claim",
+                "five_hour",
+            ),
             ("anthropic-ratelimit-unified-5h-utilization", "0.82"),
             ("anthropic-ratelimit-unified-5h-reset", "1796250000000"),
             ("anthropic-ratelimit-unified-7d-utilization", "0.41"),
@@ -451,7 +464,10 @@ mod tests {
         assert_eq!(quota.blocked_until(), Some(1_796_250_000_000));
 
         let mut plain = ClaudeQuota::default();
-        plain.observe(&headers(&[("anthropic-ratelimit-unified-status", "rejected")]));
+        plain.observe(&headers(&[(
+            "anthropic-ratelimit-unified-status",
+            "rejected",
+        )]));
         assert_eq!(plain.rejection_reason(), "quota_allowance");
         // No reset named: an hour, rather than forever.
         let until = plain.blocked_until().unwrap();
@@ -466,7 +482,10 @@ mod tests {
             Refusal::classify(429, Some(3600), ""),
             Refusal::Quota(PauseReason::QuotaAllowance)
         );
-        assert_eq!(Refusal::classify(402, None, ""), Refusal::Quota(PauseReason::QuotaCredits));
+        assert_eq!(
+            Refusal::classify(402, None, ""),
+            Refusal::Quota(PauseReason::QuotaCredits)
+        );
         assert_eq!(Refusal::classify(529, None, ""), Refusal::Overloaded);
         assert_eq!(Refusal::classify(503, None, ""), Refusal::Overloaded);
         assert_eq!(Refusal::classify(401, None, ""), Refusal::Auth);
@@ -514,12 +533,18 @@ mod tests {
         let mut state = TierState::default();
         let row = "passerelle/tier/opus-auto";
         state.pin("s1", row, "openrouter-1/glm", "high");
-        assert_eq!(state.pinned("s1", row, "high", 60_000), Some("openrouter-1/glm"));
+        assert_eq!(
+            state.pinned("s1", row, "high", 60_000),
+            Some("openrouter-1/glm")
+        );
         // A different effort is a different cache: the pin no longer applies.
         assert_eq!(state.pinned("s1", row, "max", 60_000), None);
         // So does a pin left untouched past the cache lifetime. `pinned` is
         // called within the same millisecond, so ask the clock directly.
-        assert_eq!(state.pinned("s1", row, "high", u64::MAX), Some("openrouter-1/glm"));
+        assert_eq!(
+            state.pinned("s1", row, "high", u64::MAX),
+            Some("openrouter-1/glm")
+        );
 
         let pins = state.pins();
         assert_eq!(pins.len(), 1);

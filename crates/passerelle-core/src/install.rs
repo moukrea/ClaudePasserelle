@@ -142,14 +142,28 @@ fn install_app(actions: &mut Vec<String>) -> Result<()> {
     actions.push(format!("installed {}", target.display()));
 
     // The brand icon (tools/make-icons.py), named in the desktop entry.
-    let icons = home_dir().join(".local").join("share").join("icons").join("hicolor");
+    let icons = home_dir()
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor");
     for (dir, bytes) in [
-        ("256x256/apps", &include_bytes!("../../../assets/icon-256.png")[..]),
-        ("scalable/apps", &include_bytes!("../../../assets/icon.svg")[..]),
+        (
+            "256x256/apps",
+            &include_bytes!("../../../assets/icon-256.png")[..],
+        ),
+        (
+            "scalable/apps",
+            &include_bytes!("../../../assets/icon.svg")[..],
+        ),
     ] {
         let folder = icons.join(dir);
         std::fs::create_dir_all(&folder)?;
-        let name = if dir.starts_with("scalable") { "passerelle.svg" } else { "passerelle.png" };
+        let name = if dir.starts_with("scalable") {
+            "passerelle.svg"
+        } else {
+            "passerelle.png"
+        };
         crate::store::atomic_write(&folder.join(name), bytes, 0o644)?;
     }
 
@@ -174,7 +188,11 @@ fn uninstall_app(actions: &mut Vec<String>) {
     let _ = std::fs::remove_file(&bin);
     let _ = std::fs::remove_file(&desktop);
     let _ = std::fs::remove_file(&legacy_desktop);
-    let icons = home_dir().join(".local").join("share").join("icons").join("hicolor");
+    let icons = home_dir()
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor");
     let _ = std::fs::remove_file(icons.join("256x256/apps/passerelle.png"));
     let _ = std::fs::remove_file(icons.join("scalable/apps/passerelle.svg"));
     actions.push("removed GUI binary, icon and desktop entry".into());

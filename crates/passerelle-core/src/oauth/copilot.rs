@@ -34,7 +34,8 @@ pub struct CopilotTokens {
 
 fn config() -> DeviceConfig {
     DeviceConfig {
-        client_id: std::env::var("PASSERELLE_COPILOT_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.into()),
+        client_id: std::env::var("PASSERELLE_COPILOT_CLIENT_ID")
+            .unwrap_or_else(|_| CLIENT_ID.into()),
         device_url: std::env::var("PASSERELLE_COPILOT_DEVICE_URL")
             .unwrap_or_else(|_| DEVICE_URL.into()),
         token_url: std::env::var("PASSERELLE_COPILOT_GITHUB_TOKEN_URL")
@@ -66,7 +67,10 @@ struct CopilotTokenResponse {
 }
 
 /// Swap a GitHub access token for a short-lived Copilot token.
-pub async fn exchange(client: &reqwest::Client, github_access_token: &str) -> Result<CopilotTokens> {
+pub async fn exchange(
+    client: &reqwest::Client,
+    github_access_token: &str,
+) -> Result<CopilotTokens> {
     let response = client
         .get(copilot_token_url())
         .header("authorization", format!("token {github_access_token}"))

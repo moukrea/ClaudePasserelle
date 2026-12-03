@@ -265,10 +265,17 @@ impl AppState {
     /// model of each tier, and which catalog key each `/model` id serves, so
     /// it can say in words which model really answers.
     pub fn save_names(&self) {
-        let hosts: BTreeMap<String, String> =
-            self.hosts.hosts.iter().map(|h| (h.id.clone(), h.label.clone())).collect();
-        let aliases: BTreeMap<String, String> =
-            self.aliases.iter().map(|(alias, t)| (alias.clone(), t.key.clone())).collect();
+        let hosts: BTreeMap<String, String> = self
+            .hosts
+            .hosts
+            .iter()
+            .map(|h| (h.id.clone(), h.label.clone()))
+            .collect();
+        let aliases: BTreeMap<String, String> = self
+            .aliases
+            .iter()
+            .map(|(alias, t)| (alias.clone(), t.key.clone()))
+            .collect();
         let names = serde_json::json!({
             "hosts": hosts,
             "native": self.ranking.snapshot.claude,
@@ -409,9 +416,13 @@ mod tests {
         // The id from before 0.2 still routes, and is renamed to the new one.
         let legacy = crate::projection::legacy_alias_for(&key);
         assert_eq!(st.resolve_alias(&legacy).map(|t| t.key), Some(key.clone()));
-        assert_eq!(st.renamed_alias(&legacy), Some(crate::projection::alias_for(&key)));
         assert_eq!(
-            st.renamed_alias("passerelle/claude-tier-opus-auto").as_deref(),
+            st.renamed_alias(&legacy),
+            Some(crate::projection::alias_for(&key))
+        );
+        assert_eq!(
+            st.renamed_alias("passerelle/claude-tier-opus-auto")
+                .as_deref(),
             Some("passerelle/tier/opus-auto")
         );
         assert_eq!(st.renamed_alias(&alias), None);

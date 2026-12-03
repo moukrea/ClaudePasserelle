@@ -20,25 +20,139 @@ pub struct Preset {
 
 /// Every preset Passerelle ships with, sorted by key.
 pub const PRESETS: &[Preset] = &[
-    Preset { kind: HostKind::CustomOpenAI, key: "alibaba-qwen", label: "Alibaba Qwen", base_url: Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "baidu", label: "Baidu ERNIE", base_url: Some("https://qianfan.baidubce.com/v2"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "byteplus", label: "ByteDance Seed", base_url: Some("https://ark.ap-southeast.bytepluses.com/api/v3"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "cerebras", label: "Cerebras", base_url: Some("https://api.cerebras.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "cohere", label: "Cohere", base_url: Some("https://api.cohere.ai/compatibility/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "deepseek", label: "DeepSeek", base_url: Some("https://api.deepseek.com/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "google", label: "Google Gemini", base_url: Some("https://generativelanguage.googleapis.com/v1beta/openai"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "groq", label: "Groq", base_url: Some("https://api.groq.com/openai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "meta", label: "Meta Muse", base_url: Some("https://api.meta.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "microsoft-foundry", label: "Microsoft Foundry", base_url: Some("https://models.inference.ai.azure.com"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "minimax", label: "MiniMax", base_url: Some("https://api.minimax.io/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "moonshot", label: "Moonshot Kimi", base_url: Some("https://api.moonshot.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "nvidia", label: "NVIDIA NIM", base_url: Some("https://integrate.api.nvidia.com/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "reflection", label: "Reflection Beam", base_url: Some("https://api.reflection.ai/openai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "stepfun", label: "StepFun", base_url: Some("https://api.stepfun.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "tencent", label: "Tencent Hunyuan", base_url: Some("https://api.hunyuan.cloud.tencent.com/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "xai", label: "xAI Grok", base_url: Some("https://api.x.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "xiaomi", label: "Xiaomi MiMo", base_url: Some("https://api.mimo.ai/v1"), auth_header: None },
-    Preset { kind: HostKind::CustomOpenAI, key: "zai", label: "Z.ai GLM", base_url: Some("https://api.z.ai/api/paas/v4"), auth_header: None },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "alibaba-qwen",
+        label: "Alibaba Qwen",
+        base_url: Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "baidu",
+        label: "Baidu ERNIE",
+        base_url: Some("https://qianfan.baidubce.com/v2"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "byteplus",
+        label: "ByteDance Seed",
+        base_url: Some("https://ark.ap-southeast.bytepluses.com/api/v3"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "cerebras",
+        label: "Cerebras",
+        base_url: Some("https://api.cerebras.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "cohere",
+        label: "Cohere",
+        base_url: Some("https://api.cohere.ai/compatibility/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "deepseek",
+        label: "DeepSeek",
+        base_url: Some("https://api.deepseek.com/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "google",
+        label: "Google Gemini",
+        base_url: Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "groq",
+        label: "Groq",
+        base_url: Some("https://api.groq.com/openai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "meta",
+        label: "Meta Muse",
+        base_url: Some("https://api.meta.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "microsoft-foundry",
+        label: "Microsoft Foundry",
+        base_url: Some("https://models.inference.ai.azure.com"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "minimax",
+        label: "MiniMax",
+        base_url: Some("https://api.minimax.io/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "moonshot",
+        label: "Moonshot Kimi",
+        base_url: Some("https://api.moonshot.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "nvidia",
+        label: "NVIDIA NIM",
+        base_url: Some("https://integrate.api.nvidia.com/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "reflection",
+        label: "Reflection Beam",
+        base_url: Some("https://api.reflection.ai/openai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "stepfun",
+        label: "StepFun",
+        base_url: Some("https://api.stepfun.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "tencent",
+        label: "Tencent Hunyuan",
+        base_url: Some("https://api.hunyuan.cloud.tencent.com/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "xai",
+        label: "xAI Grok",
+        base_url: Some("https://api.x.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "xiaomi",
+        label: "Xiaomi MiMo",
+        base_url: Some("https://api.mimo.ai/v1"),
+        auth_header: None,
+    },
+    Preset {
+        kind: HostKind::CustomOpenAI,
+        key: "zai",
+        label: "Z.ai GLM",
+        base_url: Some("https://api.z.ai/api/paas/v4"),
+        auth_header: None,
+    },
 ];
 
 pub fn find(key: &str) -> Option<&'static Preset> {
@@ -79,7 +193,9 @@ mod tests {
     fn every_preset_has_an_https_base_url() {
         for preset in PRESETS {
             assert!(
-                preset.base_url.is_some_and(|url| url.starts_with("https://")),
+                preset
+                    .base_url
+                    .is_some_and(|url| url.starts_with("https://")),
                 "preset {} has no https base URL",
                 preset.key
             );
@@ -91,7 +207,10 @@ mod tests {
         let preset = find("groq").expect("groq preset");
         let host = host_for(preset, "Groq perso");
         assert_eq!(host.label, "Groq perso");
-        assert_eq!(host.base_url.as_deref(), Some("https://api.groq.com/openai/v1"));
+        assert_eq!(
+            host.base_url.as_deref(),
+            Some("https://api.groq.com/openai/v1")
+        );
         assert!(host.enabled);
     }
 }

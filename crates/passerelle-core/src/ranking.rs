@@ -228,8 +228,7 @@ impl Default for Ranking {
 
 /// Parse a document, refusing a version this binary cannot read.
 pub fn parse(text: &str) -> Result<Snapshot> {
-    let snapshot: Snapshot =
-        serde_json::from_str(text).context("parse the ranking export")?;
+    let snapshot: Snapshot = serde_json::from_str(text).context("parse the ranking export")?;
     if snapshot.version > 1 {
         anyhow::bail!(
             "the ranking export is version {} and this Passerelle reads up to 1",
@@ -253,7 +252,9 @@ pub async fn load(
     cache_file: &std::path::Path,
     etag_file: &std::path::Path,
 ) -> Ranking {
-    let cached = crate::store::read_json::<Snapshot>(cache_file).ok().flatten();
+    let cached = crate::store::read_json::<Snapshot>(cache_file)
+        .ok()
+        .flatten();
     let age = std::fs::metadata(cache_file)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -303,7 +304,9 @@ pub async fn fetch(
     etag_file: &std::path::Path,
     cache_file: &std::path::Path,
 ) -> Result<Snapshot> {
-    let etag = std::fs::read_to_string(etag_file).ok().map(|s| s.trim().to_string());
+    let etag = std::fs::read_to_string(etag_file)
+        .ok()
+        .map(|s| s.trim().to_string());
     let mut request = client
         .get(RAW_URL)
         .header("accept", "application/json")
@@ -434,7 +437,9 @@ impl Ranking {
             }
             let mut hit: Option<(String, String, String)> = None;
             'search: for kind in kinds {
-                let Some(pool) = pools.get(kind) else { continue };
+                let Some(pool) = pools.get(kind) else {
+                    continue;
+                };
                 // An exact upstream id wins over a normalised one, which wins
                 // over a label match.
                 for upstream in &row.upstream {
@@ -474,7 +479,10 @@ impl Ranking {
                 ranking_id: row.id.clone(),
                 plan_id: None,
                 key: key.clone(),
-                host_id: key.split_once('/').map(|(h, _)| h.to_string()).unwrap_or_default(),
+                host_id: key
+                    .split_once('/')
+                    .map(|(h, _)| h.to_string())
+                    .unwrap_or_default(),
                 upstream_id,
                 provider_key: row.provider_key.clone(),
             });
@@ -505,7 +513,11 @@ impl Ranking {
         let start = ladder.iter().position(|l| *l == effort)?;
         // Above the requested level first (a stronger model is closer), then
         // below: `minimal` is published nowhere, so `low` serves it.
-        for level in ladder.iter().skip(start).chain(ladder.iter().take(start).rev()) {
+        for level in ladder
+            .iter()
+            .skip(start)
+            .chain(ladder.iter().take(start).rev())
+        {
             if let Some(score) = perf.get(*level) {
                 return Some(*score);
             }
@@ -537,17 +549,25 @@ impl Ranking {
             .iter()
             .copied()
             .filter(|s| *s > ref_score + f64::EPSILON)
-            .fold(None, |acc: Option<f64>, s| Some(acc.map_or(s, |a| a.min(s))));
+            .fold(None, |acc: Option<f64>, s| {
+                Some(acc.map_or(s, |a| a.min(s)))
+            });
         let below = scores
             .iter()
             .copied()
             .filter(|s| *s < ref_score - f64::EPSILON)
-            .fold(None, |acc: Option<f64>, s| Some(acc.map_or(s, |a| a.max(s))));
+            .fold(None, |acc: Option<f64>, s| {
+                Some(acc.map_or(s, |a| a.max(s)))
+            });
         Some(Band {
             reference: ref_id.clone(),
             ref_score,
-            high: above.map(|a| (a + ref_score) / 2.0).unwrap_or(f64::INFINITY),
-            low: below.map(|b| (b + ref_score) / 2.0).unwrap_or(f64::NEG_INFINITY),
+            high: above
+                .map(|a| (a + ref_score) / 2.0)
+                .unwrap_or(f64::INFINITY),
+            low: below
+                .map(|b| (b + ref_score) / 2.0)
+                .unwrap_or(f64::NEG_INFINITY),
         })
     }
 
@@ -558,10 +578,9 @@ impl Ranking {
             .iter()
             .find(|row| row.provider_key == provider_key && row.model == upstream_id)
             .or_else(|| {
-                self.snapshot
-                    .cache
-                    .iter()
-                    .find(|row| row.provider_key == provider_key && (row.model == "*" || row.model.is_empty()))
+                self.snapshot.cache.iter().find(|row| {
+                    row.provider_key == provider_key && (row.model == "*" || row.model.is_empty())
+                })
             })
     }
 }
@@ -872,11 +891,11 @@ pub fn candidates(
         };
         out.sort_by(|a, b| match policy {
             crate::config::TierPolicy::BestScore => desc(a.1, b.1).then_with(|| tie(a, b)),
-            crate::config::TierPolicy::FreeFirst => a
-                .2
-                .cmp(&b.2)
-                .then_with(|| desc(a.1, b.1))
-                .then_with(|| tie(a, b)),
+            crate::config::TierPolicy::FreeFirst => {
+                a.2.cmp(&b.2)
+                    .then_with(|| desc(a.1, b.1))
+                    .then_with(|| tie(a, b))
+            }
             // Equal value means either two free models or none priced: the
             // better score then decides.
             crate::config::TierPolicy::Value => desc(a.4, b.4)
@@ -923,7 +942,9 @@ pub fn candidates(
                 in_band: band.as_ref().map(|b| b.contains(score)).unwrap_or(false),
                 access,
                 plan,
-                price_mixed: ranking.model(&matched.ranking_id).and_then(|m| m.price_mixed),
+                price_mixed: ranking
+                    .model(&matched.ranking_id)
+                    .and_then(|m| m.price_mixed),
                 context: model.map(|m| m.context),
             }
         })
@@ -1001,7 +1022,10 @@ mod tests {
         assert_eq!(s.version, 1);
         assert!(!s.models.is_empty(), "the export carries models");
         assert_eq!(s.tiers.len(), 4, "four tier references");
-        assert_eq!(s.claude.get("opus").map(String::as_str), Some("claude-opus-5-5"));
+        assert_eq!(
+            s.claude.get("opus").map(String::as_str),
+            Some("claude-opus-5-5")
+        );
         // Every tier reference must exist in the model list.
         for id in s.tiers.values() {
             assert!(s.models.iter().any(|m| &m.id == id), "{id} is not a model");
@@ -1100,7 +1124,11 @@ mod tests {
             "github-copilot-1",
             crate::catalog::HostCatalog {
                 fetched_at: String::new(),
-                models: vec![model_ref("github-copilot-1", "claude-opus-5.5", "Anthropic Claude Opus 5.5")],
+                models: vec![model_ref(
+                    "github-copilot-1",
+                    "claude-opus-5.5",
+                    "Anthropic Claude Opus 5.5",
+                )],
             },
         );
         let text = r#"{"version":1,"models":[
@@ -1451,7 +1479,11 @@ mod tests {
             "antigravity-1",
             crate::catalog::HostCatalog {
                 fetched_at: String::new(),
-                models: vec![model_ref("antigravity-1", "gemini-4-hydrogen", "Gemini 4 Hydrogen")],
+                models: vec![model_ref(
+                    "antigravity-1",
+                    "gemini-4-hydrogen",
+                    "Gemini 4 Hydrogen",
+                )],
             },
         );
         let ranking = Ranking {
@@ -1484,7 +1516,10 @@ mod tests {
         assert!(list.is_empty(), "{list:?}");
         assert_eq!(excluded[0].reason, Exclusion::HostBlocked);
         assert_eq!(excluded[0].reason.as_str(), "host_blocked");
-        assert_eq!(excluded[0].key.as_deref(), Some("antigravity-1/gemini-4-hydrogen"));
+        assert_eq!(
+            excluded[0].key.as_deref(),
+            Some("antigravity-1/gemini-4-hydrogen")
+        );
         assert_eq!(excluded[0].provider_key, "google");
     }
 

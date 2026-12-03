@@ -88,7 +88,10 @@ impl HostKind {
     pub fn default_headers(self) -> Vec<(&'static str, &'static str)> {
         match self {
             HostKind::Copilot => vec![
-                ("copilot-integration-id", crate::oauth::copilot::INTEGRATION_ID),
+                (
+                    "copilot-integration-id",
+                    crate::oauth::copilot::INTEGRATION_ID,
+                ),
                 ("editor-version", "vscode/1.96.0"),
             ],
             // The license gate reads the client identity.
@@ -99,9 +102,15 @@ impl HostKind {
             // The subscription proxy answers HTTP 426 without these headers.
             HostKind::Grok => vec![
                 ("x-grok-client-version", crate::oauth::grok::CLIENT_VERSION),
-                ("x-grok-client-identifier", crate::oauth::grok::CLIENT_IDENTIFIER),
+                (
+                    "x-grok-client-identifier",
+                    crate::oauth::grok::CLIENT_IDENTIFIER,
+                ),
                 ("x-grok-client-mode", crate::oauth::grok::CLIENT_MODE),
-                ("user-agent", concat!("grok-shell/", "1.0.97", " (linux; x86_64)")),
+                (
+                    "user-agent",
+                    concat!("grok-shell/", "1.0.97", " (linux; x86_64)"),
+                ),
             ],
             _ => Vec::new(),
         }
@@ -248,18 +257,17 @@ impl Host {
 
     /// Name of the header that carries the credential.
     pub fn credential_header(&self) -> &str {
-        self.auth_header
-            .as_deref()
-            .unwrap_or(match self.kind {
-                HostKind::CodeBuddy => "x-api-key",
-                _ => "authorization",
-            })
+        self.auth_header.as_deref().unwrap_or(match self.kind {
+            HostKind::CodeBuddy => "x-api-key",
+            _ => "authorization",
+        })
     }
 
     /// Whether the credential is sent as a bearer token. A custom header
     /// carries the raw value instead.
     pub fn credential_is_bearer(&self) -> bool {
-        self.credential_header().eq_ignore_ascii_case("authorization")
+        self.credential_header()
+            .eq_ignore_ascii_case("authorization")
     }
 
     /// Apply the credential to a request builder, honouring the host's

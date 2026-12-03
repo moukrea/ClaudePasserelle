@@ -54,9 +54,7 @@ pub fn from_cli_auth() -> Option<GrokTokens> {
             .get("refresh_token")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
-        expires_at: entry
-            .get("expires_at")
-            .and_then(serde_json::Value::as_i64),
+        expires_at: entry.get("expires_at").and_then(serde_json::Value::as_i64),
     })
 }
 

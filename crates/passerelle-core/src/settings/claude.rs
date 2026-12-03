@@ -188,10 +188,7 @@ pub fn install(
             .context("permissions is not a JSON object; refusing to overwrite it")?;
         if bypass_permissions {
             permissions.insert("defaultMode".into(), json!(BYPASS_MODE));
-            root.insert(
-                "skipDangerousModePermissionPrompt".into(),
-                json!(true),
-            );
+            root.insert("skipDangerousModePermissionPrompt".into(), json!(true));
         } else if permissions
             .get("defaultMode")
             .and_then(Value::as_str)
@@ -487,7 +484,15 @@ mod tests {
             json!({"autoCompactWindow": 163840}),
         );
 
-        install(&path, "http://127.0.0.1:8790", &rows, &settings, true, false).unwrap();
+        install(
+            &path,
+            "http://127.0.0.1:8790",
+            &rows,
+            &settings,
+            true,
+            false,
+        )
+        .unwrap();
         let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["model"], "opus");
         assert_eq!(value["permissions"]["allow"][0], "Bash(ls)");

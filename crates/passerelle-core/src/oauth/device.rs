@@ -114,10 +114,7 @@ pub async fn poll(
             .form(&[
                 ("client_id", config.client_id.as_str()),
                 ("device_code", start.device_code.as_str()),
-                (
-                    "grant_type",
-                    "urn:ietf:params:oauth:grant-type:device_code",
-                ),
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ])
             .header("accept", "application/json")
             .timeout(Duration::from_secs(30))
@@ -142,7 +139,10 @@ pub async fn poll(
             Some("authorization_pending") | Some("slow_down") => {
                 tokio::time::sleep(Duration::from_secs(start.interval_secs)).await;
             }
-            Some(other) => bail!("device login refused: {other} {}", parsed.error_description.unwrap_or_default()),
+            Some(other) => bail!(
+                "device login refused: {other} {}",
+                parsed.error_description.unwrap_or_default()
+            ),
             None => bail!("device token response has no access_token (HTTP {status})"),
         }
     }

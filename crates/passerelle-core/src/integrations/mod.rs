@@ -5,6 +5,4 @@
 
 pub mod registry;
 
-pub use registry::{
-    AuthKind, CacheMode, Integration, Invalidator, Status, INTEGRATIONS,
-};
+pub use registry::{AuthKind, CacheMode, Integration, Invalidator, Status, INTEGRATIONS};

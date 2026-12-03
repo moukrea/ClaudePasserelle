@@ -46,7 +46,9 @@ pub fn is_anthropic_model(upstream_id: &str) -> bool {
 pub fn host_slug(host_id: &str) -> &str {
     match host_id.rsplit_once('-') {
         Some((head, tail))
-            if !head.is_empty() && tail.len() == 8 && tail.chars().all(|c| c.is_ascii_hexdigit()) =>
+            if !head.is_empty()
+                && tail.len() == 8
+                && tail.chars().all(|c| c.is_ascii_hexdigit()) =>
         {
             head
         }
@@ -61,7 +63,12 @@ pub fn host_slug(host_id: &str) -> &str {
 /// could run anyway.
 pub fn alias_for(key: &str) -> String {
     let (host_id, upstream) = key.split_once('/').unwrap_or((key, ""));
-    format!("{}{}/{}", crate::settings::claude::ALIAS_PREFIX, host_slug(host_id), upstream)
+    format!(
+        "{}{}/{}",
+        crate::settings::claude::ALIAS_PREFIX,
+        host_slug(host_id),
+        upstream
+    )
 }
 
 /// The same with the full host id, for a second host of the same provider.
@@ -151,13 +158,19 @@ fn tier_rows_inner(
     let mut out = PickerBuild::default();
     for (tier, mode) in tier_rows.rows() {
         let alias = crate::config::TierRowsSettings::alias(tier, mode);
-        let label = format!("Passerelle: {} tier ({})", title_case(tier.as_str()), mode.as_str());
+        let label = format!(
+            "Passerelle: {} tier ({})",
+            title_case(tier.as_str()),
+            mode.as_str()
+        );
         let widest = row_window(hosts, cache, picker, ranking, tier, mode, tier_rows);
         out.rows.push(ModelPickerRow {
             model: alias.clone(),
             label: Some(label.clone()),
             description: Some(match mode {
-                crate::config::TierRowMode::Auto => "Claude first, then the ranked list".to_string(),
+                crate::config::TierRowMode::Auto => {
+                    "Claude first, then the ranked list".to_string()
+                }
                 crate::config::TierRowMode::Handpicked => "Your own picks, ranked".to_string(),
             }),
             behaves_as: Some(widest.0.to_string()),
@@ -227,8 +240,14 @@ fn row_window(
             implied: &implied,
             allow_partial_plans: tier_rows.allow_partial_plans,
         };
-        let (_, candidates, _) =
-            crate::ranking::candidates(ranking, tier, &tier_rows.default_effort, policy, &handpicked, &ctx);
+        let (_, candidates, _) = crate::ranking::candidates(
+            ranking,
+            tier,
+            &tier_rows.default_effort,
+            policy,
+            &handpicked,
+            &ctx,
+        );
         contexts = candidates
             .iter()
             .filter_map(|candidate| candidate.context)
@@ -413,7 +432,10 @@ mod tests {
         let mut reasoning = model("h", "reasoner", false, 200_000, true);
         reasoning.reasoning = true;
         assert_eq!(max_effort(&reasoning), "max");
-        assert_eq!(max_effort(&model("h", "plain", false, 200_000, true)), "high");
+        assert_eq!(
+            max_effort(&model("h", "plain", false, 200_000, true)),
+            "high"
+        );
         let mut levels = model("a", "gemini-4-hydrogen", false, 1_000_000, true);
         levels.efforts = vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()];
         assert_eq!(max_effort(&levels), "xhigh");
@@ -500,12 +522,8 @@ mod tests {
             ..PickerProjection::default()
         };
         picker.max_rows = 20;
-        picker
-            .providers
-            .insert(or.id.clone(), ProviderMode::Free);
-        picker
-            .providers
-            .insert(mi.id.clone(), ProviderMode::All);
+        picker.providers.insert(or.id.clone(), ProviderMode::Free);
+        picker.providers.insert(mi.id.clone(), ProviderMode::All);
 
         let first = build(&hosts, &cache, &picker);
         let labels: Vec<&str> = first
@@ -520,9 +538,7 @@ mod tests {
         assert!(!labels.contains(&"mi-no-tools"));
 
         // An explicit exclusion wins over the host policy.
-        picker
-            .overrides
-            .insert(format!("{}/mi-paid", mi.id), false);
+        picker.overrides.insert(format!("{}/mi-paid", mi.id), false);
         let build = build(&hosts, &cache, &picker);
         assert!(!build
             .rows
@@ -547,12 +563,8 @@ mod tests {
             },
         );
         let mut picker = PickerProjection::default();
-        picker
-            .providers
-            .insert(mi.id.clone(), ProviderMode::Select);
-        picker
-            .overrides
-            .insert(format!("{}/mi-b", mi.id), true);
+        picker.providers.insert(mi.id.clone(), ProviderMode::Select);
+        picker.overrides.insert(format!("{}/mi-b", mi.id), true);
 
         let build = build(&hosts, &cache, &picker);
         let labels: Vec<&str> = build

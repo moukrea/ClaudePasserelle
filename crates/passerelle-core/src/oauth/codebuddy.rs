@@ -94,13 +94,9 @@ pub async fn start(client: &reqwest::Client) -> Result<CodeBuddyStart> {
 }
 
 /// Poll until the browser login completes.
-pub async fn poll(
-    client: &reqwest::Client,
-    start: &CodeBuddyStart,
-) -> Result<CodeBuddyTokens> {
-    let token_url = std::env::var("CODEBUDDY_TOKEN_URL").unwrap_or_else(|_| {
-        format!("{}/v2/plugin/auth/token?platform=CLI", base_url())
-    });
+pub async fn poll(client: &reqwest::Client, start: &CodeBuddyStart) -> Result<CodeBuddyTokens> {
+    let token_url = std::env::var("CODEBUDDY_TOKEN_URL")
+        .unwrap_or_else(|_| format!("{}/v2/plugin/auth/token?platform=CLI", base_url()));
     let deadline = now_secs() + start.expires_in_secs as i64;
     loop {
         if now_secs() > deadline {
@@ -137,7 +133,10 @@ pub async fn poll(
                     });
                 }
             }
-            bail!("CodeBuddy token response has no access_token: {}", text.trim());
+            bail!(
+                "CodeBuddy token response has no access_token: {}",
+                text.trim()
+            );
         }
         if status.as_u16() == 404 {
             bail!("CodeBuddy token endpoint not found (is CODEBUDDY_TOKEN_URL set?)");

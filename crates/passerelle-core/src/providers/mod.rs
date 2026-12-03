@@ -64,14 +64,16 @@ pub fn fold_midconversation_effort(body: &mut Value) {
 /// image sent once keeps affecting all later turns.
 pub fn has_images(body: &Value) -> bool {
     fn in_blocks(blocks: &[Value]) -> bool {
-        blocks.iter().any(|block| match block.get("type").and_then(Value::as_str) {
-            Some("image") => true,
-            Some("tool_result") => block
-                .get("content")
-                .and_then(Value::as_array)
-                .is_some_and(|content| in_blocks(content)),
-            _ => false,
-        })
+        blocks
+            .iter()
+            .any(|block| match block.get("type").and_then(Value::as_str) {
+                Some("image") => true,
+                Some("tool_result") => block
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .is_some_and(|content| in_blocks(content)),
+                _ => false,
+            })
     }
     body.get("messages")
         .and_then(Value::as_array)

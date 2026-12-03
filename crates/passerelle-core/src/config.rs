@@ -180,18 +180,13 @@ impl Settings {
     ) -> Option<TierRule> {
         if let Some(main) = main_model {
             if let Some(profile) = self.profiles.get(main) {
-                return Some(
-                    profile
-                        .get(tier.as_str())
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            if follow_main_default {
-                                TierRule::follow_main()
-                            } else {
-                                TierRule::default()
-                            }
-                        }),
-                );
+                return Some(profile.get(tier.as_str()).cloned().unwrap_or_else(|| {
+                    if follow_main_default {
+                        TierRule::follow_main()
+                    } else {
+                        TierRule::default()
+                    }
+                }));
             }
             if follow_main_default {
                 return Some(TierRule::follow_main());
@@ -734,15 +729,24 @@ mod tests {
         let path = dir.join("config.toml");
         // Written before tier rows: the picker moves to manual, and the file
         // now records [tier_rows].
-        std::fs::write(&path, "[picker]\nmode = \"free_auto\"\ninclude_free = true\n").unwrap();
+        std::fs::write(
+            &path,
+            "[picker]\nmode = \"free_auto\"\ninclude_free = true\n",
+        )
+        .unwrap();
         let first = Settings::load(&path).unwrap();
         assert_eq!(first.picker.mode, ProjectionMode::Manual);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("[tier_rows]"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("[tier_rows]"));
         // The person then picks free_auto again: it survives a reload.
         let mut chosen = first;
         chosen.picker.mode = ProjectionMode::FreeAuto;
         chosen.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).unwrap().picker.mode, ProjectionMode::FreeAuto);
+        assert_eq!(
+            Settings::load(&path).unwrap().picker.mode,
+            ProjectionMode::FreeAuto
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -392,7 +392,12 @@ async fn run() -> Result<()> {
                 print_json(&out)
             }
         },
-        Cmd::Models { free, tools, query, all } => {
+        Cmd::Models {
+            free,
+            tools,
+            query,
+            all,
+        } => {
             let out = passerelle_core::control::call(
                 &paths,
                 "catalog.list",
@@ -460,11 +465,15 @@ async fn run() -> Result<()> {
                 .await?;
                 println!(
                     "Open {}",
-                    out.get("verification_url").and_then(Value::as_str).unwrap_or_default()
+                    out.get("verification_url")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
                 );
                 println!(
                     "Code: {}",
-                    out.get("user_code").and_then(Value::as_str).unwrap_or_default()
+                    out.get("user_code")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
                 );
                 println!("Waiting for the sign-in…");
                 let start = out.get("start").cloned().unwrap_or(Value::Null);
@@ -485,7 +494,9 @@ async fn run() -> Result<()> {
                 .await?;
                 println!(
                     "Open {}",
-                    out.get("verification_url").and_then(Value::as_str).unwrap_or_default()
+                    out.get("verification_url")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
                 );
                 println!("Waiting for the sign-in…");
                 let start = out.get("start").cloned().unwrap_or(Value::Null);

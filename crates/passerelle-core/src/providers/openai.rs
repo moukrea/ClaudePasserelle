@@ -45,13 +45,8 @@ pub async fn forward(
         .and_then(Value::as_bool)
         // The Messages API answers in one piece unless asked to stream.
         .unwrap_or(false);
-    let mut openai = translate_request(
-        &original,
-        upstream_id,
-        stream,
-        host.kind,
-        supported_efforts,
-    )?;
+    let mut openai =
+        translate_request(&original, upstream_id, stream, host.kind, supported_efforts)?;
     if let Some(object) = openai.as_object_mut() {
         if host.kind == HostKind::OpenAI {
             if let Some(max) = object.remove("max_tokens") {
@@ -138,13 +133,8 @@ pub async fn forward(
                 }
                 if let Ok(retry_response) = retry_req.send().await {
                     if retry_response.status().is_success() {
-                        return finish_success(
-                            retry_response,
-                            &original,
-                            stream,
-                            virtual_model,
-                        )
-                        .await;
+                        return finish_success(retry_response, &original, stream, virtual_model)
+                            .await;
                     }
                 }
             }
@@ -217,7 +207,8 @@ fn refuses_any_effort(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     (lower.contains("reasoning_effort") || lower.contains("reasoning effort"))
         && (lower.contains("not enabled")
-            || (lower.contains("not supported for this model") && refused_effort_levels(text).is_none()))
+            || (lower.contains("not supported for this model")
+                && refused_effort_levels(text).is_none()))
 }
 
 /// Recover the accepted effort levels from a provider's refusal.
@@ -1144,8 +1135,7 @@ mod tests {
             "max_tokens": 100,
             "stream": true
         });
-        let out =
-            translate_request(&original, "gpt-test", true, HostKind::OpenAI, &[]).unwrap();
+        let out = translate_request(&original, "gpt-test", true, HostKind::OpenAI, &[]).unwrap();
         assert_eq!(out["model"], "gpt-test");
         assert_eq!(out["messages"][0]["role"], "system");
         assert!(out["messages"]
@@ -1196,14 +1186,26 @@ mod tests {
         // declare `max` and `xhigh`, and those must reach the upstream.
         let gpt = offered(&["max", "xhigh", "high", "medium", "low"]);
         assert_eq!(map_effort(HostKind::CustomOpenAI, "max", &gpt), Some("max"));
-        assert_eq!(map_effort(HostKind::CustomOpenAI, "xhigh", &gpt), Some("xhigh"));
+        assert_eq!(
+            map_effort(HostKind::CustomOpenAI, "xhigh", &gpt),
+            Some("xhigh")
+        );
         // A model that stops at `high` steps down, never up.
         let capped = offered(&["high", "medium", "low"]);
-        assert_eq!(map_effort(HostKind::CustomOpenAI, "max", &capped), Some("high"));
-        assert_eq!(map_effort(HostKind::CustomOpenAI, "xhigh", &capped), Some("high"));
+        assert_eq!(
+            map_effort(HostKind::CustomOpenAI, "max", &capped),
+            Some("high")
+        );
+        assert_eq!(
+            map_effort(HostKind::CustomOpenAI, "xhigh", &capped),
+            Some("high")
+        );
         // Mistral's real list, including the `medium` hole.
         let mistral = offered(&["none", "low", "high", "xhigh", "max"]);
-        assert_eq!(map_effort(HostKind::Mistral, "medium", &mistral), Some("low"));
+        assert_eq!(
+            map_effort(HostKind::Mistral, "medium", &mistral),
+            Some("low")
+        );
         assert_eq!(map_effort(HostKind::Mistral, "max", &mistral), Some("max"));
     }
 
@@ -1214,7 +1216,10 @@ mod tests {
         assert_eq!(negotiate_effort("max", &offered(&["none", "low"])), "low");
         assert_eq!(negotiate_effort("none", &offered(&["high"])), "high");
         // An unknown level falls back to the first declared one.
-        assert_eq!(negotiate_effort("turbo", &offered(&["high", "low"])), "high");
+        assert_eq!(
+            negotiate_effort("turbo", &offered(&["high", "low"])),
+            "high"
+        );
         // An empty list never yields a value the upstream cannot parse.
         assert_eq!(negotiate_effort("max", &[]), "high");
     }
@@ -1228,16 +1233,26 @@ mod tests {
             "max_tokens": 10
         });
         // Mistral publishes no list, so `max` clamps to `high`.
-        let out =
-            translate_request(&original, "deepseek-v4-1-flash-1017", true, HostKind::Mistral, &[])
-                .unwrap();
+        let out = translate_request(
+            &original,
+            "deepseek-v4-1-flash-1017",
+            true,
+            HostKind::Mistral,
+            &[],
+        )
+        .unwrap();
         assert_eq!(out["reasoning_effort"], "high");
         let out = translate_request(&original, "gpt-5", true, HostKind::OpenAI, &[]).unwrap();
         assert_eq!(out["reasoning_effort"], "high");
         let declared = offered(&["max", "xhigh", "high", "medium", "low"]);
-        let out =
-            translate_request(&original, "gpt-6.2", true, HostKind::CustomOpenAI, &declared)
-                .unwrap();
+        let out = translate_request(
+            &original,
+            "gpt-6.2",
+            true,
+            HostKind::CustomOpenAI,
+            &declared,
+        )
+        .unwrap();
         assert_eq!(out["reasoning_effort"], "max");
     }
 
@@ -1263,14 +1278,18 @@ mod tests {
         // Mistral's exact shape: Python enum reprs inside a list.
         // Mistral also spells it "Must be one of (<ReasoningEffort.none: …>)".
         let must = r#"{"error":{"message":"reasoning_effort='xhigh' is not supported for this model. Must be one of (<ReasoningEffort.none: 'none'>, <ReasoningEffort.high: 'high'>)"}}"#;
-        assert_eq!(refused_effort_levels(must).expect("levels"), vec!["none", "high"]);
+        assert_eq!(
+            refused_effort_levels(must).expect("levels"),
+            vec!["none", "high"]
+        );
         let mistral = r#"{"object":"error","message":"reasoning_effort xhigh is not supported for this model, supported values: [<ReasoningEffort.high: 'high'>, <ReasoningEffort.low: 'low'>, <ReasoningEffort.medium: 'medium'>]"}"#;
         let levels = refused_effort_levels(mistral).expect("levels");
         assert_eq!(levels, vec!["low", "medium", "high"]);
         assert_eq!(negotiate_effort("xhigh", &levels), "high");
         assert_eq!(negotiate_effort("low", &levels), "low");
         // A plain JSON array works too.
-        let plain = r#"{"error":{"message":"bad reasoning_effort","supported values": ["low","high"]}}"#;
+        let plain =
+            r#"{"error":{"message":"bad reasoning_effort","supported values": ["low","high"]}}"#;
         assert_eq!(
             refused_effort_levels(plain).expect("levels"),
             vec!["low", "high"]
@@ -1293,7 +1312,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod cache_tests {
     use super::*;
@@ -1311,7 +1329,10 @@ mod cache_tests {
         });
         let first = translate_request(&original, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
         let second = translate_request(&original, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
-        assert_eq!(first, second, "identical prompts must translate identically");
+        assert_eq!(
+            first, second,
+            "identical prompts must translate identically"
+        );
         // The system prompt is a single stable block, never reordered.
         assert_eq!(first["messages"][0]["role"], "system");
     }
@@ -1331,7 +1352,10 @@ mod cache_tests {
         high["output_config"] = json!({"effort": "high"});
         let a = translate_request(&low, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
         let b = translate_request(&high, "m", true, HostKind::CustomOpenAI, &[]).unwrap();
-        assert_eq!(a["messages"], b["messages"], "effort must not rewrite the prompt");
+        assert_eq!(
+            a["messages"], b["messages"],
+            "effort must not rewrite the prompt"
+        );
         assert_ne!(a["reasoning_effort"], b["reasoning_effort"]);
     }
 }

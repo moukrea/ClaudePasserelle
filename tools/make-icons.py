@@ -4,8 +4,9 @@ the glyph in white, centred in a squircle of the default accent (coral), as in t
 
     python3 tools/make-icons.py      # needs Playwright for Python (pip install playwright; playwright install chromium)
 
-Writes assets/logo.svg (the glyph), assets/icon.svg (the whole icon, any size) and
-assets/icon-256.png (README and release archive).
+Writes assets/logo.svg (the glyph), assets/icon.svg (the whole icon, any size),
+assets/icon-256.png (README and release archive) and the app's window and bundle icons in
+app/icons/ (PNG sizes Tauri reads, and icon.ico; the .ico needs Pillow).
 """
 import math
 from pathlib import Path
@@ -54,7 +55,13 @@ def main():
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="{CORAL}" d="{squircle_path(100, 3)}"/>'
         f'<g transform="translate({o:.3f} {o:.3f}) scale({k:.4f})">{glyph}</g></svg>\n')
     render_png(assets / "icon.svg", assets / "icon-256.png", 256)
-    print("written: assets/logo.svg assets/icon.svg assets/icon-256.png")
+    icons = ROOT / "app/icons"
+    for name, size in (("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256),
+                       ("256x256.png", 256), ("512x512.png", 512), ("icon.png", 1024)):
+        render_png(assets / "icon.svg", icons / name, size)
+    from PIL import Image
+    Image.open(icons / "icon.png").save(icons / "icon.ico", sizes=[(s, s) for s in (16, 32, 48, 64, 128, 256)])
+    print("written: assets/logo.svg assets/icon.svg assets/icon-256.png app/icons/*")
 
 
 if __name__ == "__main__":

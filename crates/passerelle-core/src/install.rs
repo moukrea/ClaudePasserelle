@@ -141,12 +141,24 @@ fn install_app(actions: &mut Vec<String>) -> Result<()> {
     replace_file(&source, &target)?;
     actions.push(format!("installed {}", target.display()));
 
+    // The brand icon (tools/make-icons.py), named in the desktop entry.
+    let icons = home_dir().join(".local").join("share").join("icons").join("hicolor");
+    for (dir, bytes) in [
+        ("256x256/apps", &include_bytes!("../../../assets/icon-256.png")[..]),
+        ("scalable/apps", &include_bytes!("../../../assets/icon.svg")[..]),
+    ] {
+        let folder = icons.join(dir);
+        std::fs::create_dir_all(&folder)?;
+        let name = if dir.starts_with("scalable") { "passerelle.svg" } else { "passerelle.png" };
+        crate::store::atomic_write(&folder.join(name), bytes, 0o644)?;
+    }
+
     let desktop_dir = home_dir().join(".local").join("share").join("applications");
     crate::store::private_dir(&desktop_dir)?;
     let desktop = desktop_dir.join("passerelle.desktop");
     let _ = std::fs::remove_file(desktop_dir.join("claude-passerelle.desktop"));
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Passerelle\nComment=Use any model in Claude Code\nExec={}/.local/bin/passerelle-app\nIcon=applications-internet\nTerminal=false\nCategories=Development;Utility;\n",
+        "[Desktop Entry]\nType=Application\nName=Passerelle\nComment=Use any model in Claude Code\nExec={}/.local/bin/passerelle-app\nIcon=passerelle\nTerminal=false\nCategories=Development;Utility;\n",
         home_dir().display()
     );
     crate::store::atomic_write(&desktop, content.as_bytes(), 0o644)?;
@@ -162,7 +174,10 @@ fn uninstall_app(actions: &mut Vec<String>) {
     let _ = std::fs::remove_file(&bin);
     let _ = std::fs::remove_file(&desktop);
     let _ = std::fs::remove_file(&legacy_desktop);
-    actions.push("removed GUI binary and desktop entry".into());
+    let icons = home_dir().join(".local").join("share").join("icons").join("hicolor");
+    let _ = std::fs::remove_file(icons.join("256x256/apps/passerelle.png"));
+    let _ = std::fs::remove_file(icons.join("scalable/apps/passerelle.svg"));
+    actions.push("removed GUI binary, icon and desktop entry".into());
 }
 
 fn install_binary(actions: &mut Vec<String>) -> Result<()> {

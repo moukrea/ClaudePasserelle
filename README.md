@@ -120,9 +120,9 @@ python3 -I .claude/skills/update-model-ranking/tools/serve.py --export ~/ranking
 
 ## Uninstall
 
-- **Linux**: `passerelle uninstall; rm -f ~/.local/bin/passerelle ~/.local/share/icons/hicolor/256x256/apps/passerelle.png ~/.local/share/icons/hicolor/scalable/apps/passerelle.svg`
+- **Linux**: `passerelle uninstall; rm -f ~/.local/bin/passerelle`
 
-`passerelle uninstall` stops and removes the service, the app, its desktop entry and the mod, and
+`passerelle uninstall` stops and removes the service, the app, its icon and desktop entry and the mod, and
 takes Passerelle's keys out of `~/.claude/settings.json`. Your settings and API keys stay in
 private folders ([docs/internals.md](docs/internals.md#folders)) until you delete them.
 

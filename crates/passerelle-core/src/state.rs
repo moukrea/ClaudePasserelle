@@ -2,8 +2,9 @@ use crate::catalog::CatalogCache;
 use crate::config::Settings;
 use crate::hosts::Hosts;
 use crate::paths::Paths;
-use crate::projection::{build, AliasTarget, PickerBuild};
+use crate::projection::{AliasTarget, PickerBuild};
 use crate::ranking::Ranking;
+use crate::tiers::{ClaudeQuota, Pause, TierState};
 use crate::vault::Vault;
 use anyhow::Result;
 use serde::Serialize;
@@ -34,6 +35,8 @@ pub struct AppState {
     pub last_main_model: Option<String>,
     /// The model ranking, with the catalog match recomputed from it.
     pub ranking: Ranking,
+    /// Quota, pauses and pins of the tier router.
+    pub tiers: TierState,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -56,9 +59,11 @@ impl AppState {
             main_models: BTreeMap::new(),
             last_main_model: None,
             ranking: Ranking::default(),
+            tiers: TierState::default(),
         };
         state.refresh_ranking_match();
         state.rebuild_aliases();
+        state.load_tier_state();
         Ok(state)
     }
 
@@ -77,7 +82,28 @@ impl AppState {
             main_models: BTreeMap::new(),
             last_main_model: None,
             ranking: Ranking::default(),
+            tiers: TierState::default(),
         }
+    }
+
+    /// Restore the quota picture and the pauses: both describe the outside
+    /// world, so a restart must not forget them. A pause that expired while
+    /// the daemon was down is simply dropped.
+    pub fn load_tier_state(&mut self) {
+        let now = crate::ranking::now_ms();
+        if let Ok(Some(quota)) = crate::store::read_json::<ClaudeQuota>(&self.paths.quota_file()) {
+            self.tiers.quota = quota;
+        }
+        if let Ok(Some(pauses)) = crate::store::read_json::<Vec<Pause>>(&self.paths.pauses_file()) {
+            for pause in pauses.into_iter().filter(|p| p.active(now)) {
+                self.tiers.pause(pause);
+            }
+        }
+    }
+
+    /// Write the pauses out, so a restart keeps them.
+    pub fn save_pauses(&self) {
+        let _ = crate::store::write_json(&self.paths.pauses_file(), &self.tiers.pauses());
     }
 
     /// How many ranking rows land on a catalog model of an enabled host.
@@ -163,12 +189,24 @@ impl AppState {
     }
 
     pub fn rebuild_aliases(&mut self) {
-        let build = build(&self.hosts, &self.catalog, &self.config.picker);
+        let build = crate::projection::build_with_tiers(
+            &self.hosts,
+            &self.catalog,
+            &self.config.picker,
+            &self.config.tier_rows,
+            Some(&self.ranking),
+        );
         self.aliases = build.aliases;
     }
 
     pub fn build_picker(&self) -> PickerBuild {
-        build(&self.hosts, &self.catalog, &self.config.picker)
+        crate::projection::build_with_tiers(
+            &self.hosts,
+            &self.catalog,
+            &self.config.picker,
+            &self.config.tier_rows,
+            Some(&self.ranking),
+        )
     }
 
     pub fn snapshot(&self) -> serde_json::Value {

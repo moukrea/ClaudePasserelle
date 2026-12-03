@@ -393,8 +393,8 @@ fn map_effort<'a>(
 }
 
 /// Effort levels from cheapest to most expensive, so an unsupported request
-/// can step down to the nearest accepted level.
-pub(crate) const EFFORT_LADDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+/// can step down to the nearest accepted level. Defined once, in `tiers`.
+pub(crate) use crate::tiers::EFFORT_LADDER;
 
 fn effort_rank(level: &str) -> Option<usize> {
     EFFORT_LADDER.iter().position(|known| *known == level)

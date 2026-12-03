@@ -20,6 +20,7 @@ pub mod proxy;
 pub mod settings;
 pub mod state;
 pub mod store;
+pub mod tiers;
 pub mod usage;
 pub mod vault;
 

@@ -232,6 +232,19 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
                 }
             }
 
+            // A tier row resolves its own list and walks it, failures included.
+            // It never goes through the single-alias path below: the row is
+            // not one model.
+            {
+                let rows = proxy.state.read().expect("state lock").config.tier_rows.clone();
+                if let Some((tier, mode)) = rows.row_for(&model) {
+                    if parts.uri.path().ends_with("/count_tokens") {
+                        return Ok(estimate_tokens(&model, &bytes));
+                    }
+                    return forward_tier_row(&proxy, parts, bytes, tier, mode).await;
+                }
+            }
+
             let decision = if model.starts_with(crate::settings::claude::ALIAS_PREFIX) {
                 match alias_route(&proxy.state, &model) {
                     Some(route) => RouteDecision::Route(route),
@@ -270,6 +283,303 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
     }
 
     forward_native(&proxy, parts, bytes).await
+}
+
+/// The route a tier row settles on for this request.
+enum TierChoice {
+    /// The native Claude model of that tier.
+    Native(String),
+    /// A catalog model of an enabled host.
+    Candidate(crate::ranking::Candidate),
+}
+
+impl TierChoice {
+    fn key(&self) -> &str {
+        match self {
+            TierChoice::Native(_) => "anthropic",
+            TierChoice::Candidate(candidate) => &candidate.key,
+        }
+    }
+}
+
+/// Serve a tier row: Claude first while its quota holds, then the session's
+/// pin, then the ranked list. A candidate that refuses before the first byte
+/// is paused and the next one tried, so Claude Code only sees an error when
+/// the whole list has said no.
+async fn forward_tier_row(
+    proxy: &Proxy,
+    parts: axum::http::request::Parts,
+    bytes: Bytes,
+    tier: crate::config::Tier,
+    mode: crate::config::TierRowMode,
+) -> Result<Response> {
+    let row = crate::config::TierRowsSettings::alias(tier, mode);
+    let session = session_id(&parts.headers).unwrap_or_default();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let effort = {
+        let st = proxy.state.read().expect("state lock");
+        crate::tiers::requested_effort(&body, &st.config.tier_rows.default_effort)
+    };
+
+    // The list, minus what is paused or pinned-broken.
+    let (native_model, candidates, ttl_ms) = {
+        let st = proxy.state.read().expect("state lock");
+        let rows = &st.config.tier_rows;
+        let (owned, implied) = crate::control::owned_and_implied(&st);
+        let handpicked = if mode == crate::config::TierRowMode::Handpicked {
+            rows.handpicked.get(tier).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let policy = rows.policy.get(tier).copied().unwrap_or_default();
+        let ctx = crate::ranking::RowContext {
+            hosts: &st.hosts,
+            catalog: &st.catalog,
+            owned: &owned,
+            implied: &implied,
+            allow_partial_plans: rows.allow_partial_plans,
+        };
+        let (_, candidates, _) =
+            crate::ranking::candidates(&st.ranking, tier, &effort, policy, &handpicked, &ctx);
+        // How long a pin on this tier stays meaningful: the shortest cache
+        // lifetime among the models it can serve.
+        let ttl_ms = candidates
+            .iter()
+            .filter_map(|c| {
+                st.ranking
+                    .cache_for(&c.provider_key, upstream_of(&c.key))
+                    .and_then(|row| row.ttl_s)
+            })
+            .min()
+            .unwrap_or(300)
+            * 1000;
+        let native = if rows.claude_first {
+            st.ranking
+                .snapshot
+                .claude
+                .get(tier.as_str())
+                .cloned()
+        } else {
+            None
+        };
+        (native, candidates, ttl_ms)
+    };
+
+    // Claude first, while its quota holds.
+    if let Some(native) = native_model {
+        let blocked = {
+            let st = proxy.state.read().expect("state lock");
+            st.tiers.quota.blocked_until()
+        };
+        if blocked.is_none_or(|until| until <= crate::ranking::now_ms()) {
+            if let Ok(mut response) =
+                forward_native_as(proxy, parts.clone(), bytes.clone(), native.clone()).await
+            {
+                if !needs_fallback(&mut response).await {
+                    let mut st = proxy.state.write().expect("state lock");
+                    if !session.is_empty() {
+                        st.tiers.pin(&session, &row, "anthropic", &effort);
+                        st.tiers.touch_pin(&session, &row);
+                    }
+                    return Ok(response);
+                }
+                // Claude refused: pause it until the quota says it is back.
+                pause_from_response(proxy, "anthropic", &mut response);
+            }
+        }
+    }
+
+    // The session's pin, when it still applies and still answers.
+    let pinned = {
+        let st = proxy.state.read().expect("state lock");
+        if session.is_empty() {
+            None
+        } else {
+            st.tiers
+                .pinned(&session, &row, &effort, ttl_ms)
+                .map(str::to_string)
+        }
+    };
+    let mut order: Vec<TierChoice> = Vec::new();
+    if let Some(pinned) = pinned {
+        if let Some(position) = candidates.iter().position(|c| c.key == pinned) {
+            let mut pinned_candidate = candidates[position].clone();
+            pinned_candidate.key = pinned;
+            order.push(TierChoice::Candidate(pinned_candidate));
+        }
+    }
+    for candidate in candidates {
+        if order.iter().any(|choice| choice.key() == candidate.key) {
+            continue;
+        }
+        // Paused candidates are skipped without being tried.
+        let paused = {
+            let st = proxy.state.read().expect("state lock");
+            st.tiers
+                .paused_until(&candidate.key, crate::ranking::now_ms())
+                .is_some()
+        };
+        if paused {
+            continue;
+        }
+        order.push(TierChoice::Candidate(candidate));
+    }
+
+    let mut last_error: Option<Response> = None;
+    let mut previous: Option<String> = None;
+    for choice in order {
+        let key = choice.key().to_string();
+        let response = match &choice {
+            TierChoice::Native(model) => {
+                forward_native_as(proxy, parts.clone(), bytes.clone(), model.clone()).await
+            }
+            TierChoice::Candidate(candidate) => {
+                let Some((host_id, upstream_id)) = candidate.key.split_once('/') else {
+                    continue;
+                };
+                let route = Route {
+                    host_id: host_id.to_string(),
+                    upstream_id: upstream_id.to_string(),
+                    virtual_model: row.clone(),
+                };
+                forward_route(proxy, parts.clone(), bytes.clone(), route).await
+            }
+        };
+        let Ok(mut response) = response else {
+            continue;
+        };
+        if !needs_fallback(&mut response).await {
+            let mut st = proxy.state.write().expect("state lock");
+            if !session.is_empty() {
+                st.tiers.pin(&session, &row, &key, &effort);
+            }
+            drop(st);
+            // A fallback is worth seeing: which candidate refused before this
+            // one answered.
+            if let Some(previous) = previous.as_deref() {
+                if let Ok(value) = axum::http::HeaderValue::from_str(previous) {
+                    response
+                        .headers_mut()
+                        .insert("x-passerelle-fallback-from", value);
+                }
+                tracing::info!(row = %row, served = %key, after = %previous, "tier row fell back");
+            }
+            return Ok(response);
+        }
+        // It refused: pause it for as long as it asked, and try the next.
+        pause_from_response(proxy, &key, &mut response);
+        previous = Some(key);
+        last_error = Some(response);
+    }
+
+    Ok(last_error.unwrap_or_else(|| {
+        api_error(
+            StatusCode::BAD_GATEWAY,
+            format!("Passerelle: no model left for {row}; every candidate refused"),
+        )
+    }))
+}
+
+/// The effort a forwarded request carries, for the usage record. Cheap to
+/// compute and only for the log: the router already read it.
+fn header_effort(bytes: &[u8]) -> Option<String> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    Some(crate::tiers::requested_effort(&value, "high"))
+}
+
+/// The upstream id inside a catalog key.
+fn upstream_of(key: &str) -> &str {
+    key.split_once('/').map(|(_, upstream)| upstream).unwrap_or(key)
+}
+
+/// Does this response have to be replaced by the next candidate? A non-success
+/// status always does; a success that carries an `error` event before any real
+/// one does too, which is how an upstream reports a refusal inside a 200.
+async fn needs_fallback(response: &mut Response) -> bool {
+    if !response.status().is_success() {
+        return true;
+    }
+    let is_sse = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if !is_sse {
+        return false;
+    }
+    // Read the opening of the stream and put it back. An upstream can answer
+    // 200 and then begin with an `error` event, which is a refusal all the
+    // same: that is the "malformed response (HTTP 200)" Claude Code reports.
+    let body = std::mem::replace(response.body_mut(), Body::empty());
+    let mut stream = body.into_data_stream();
+    let mut head = bytes::BytesMut::new();
+    let header = response.headers().clone();
+    while head.len() < 4096 {
+        match stream.next().await {
+            Some(Ok(chunk)) => head.extend_from_slice(&chunk),
+            Some(Err(_)) => {
+                *response.body_mut() = Body::from_stream(stream);
+                return true;
+            }
+            None => break,
+        }
+        // Enough to see the first event's name and its `type`.
+        if head.windows(2).any(|w| w == b"\n\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&head);
+    let failed = text.contains("\"type\":\"error\"") || text.starts_with("event: error");
+    // Rebuild the body with what was read in front of the rest of the stream.
+    let replay = futures_util::stream::once(async move { Ok(head.freeze()) })
+        .chain(stream);
+    *response.body_mut() = Body::from_stream(replay);
+    *response.headers_mut() = header;
+    failed
+}
+
+/// Read the refusal of a failed candidate and pause it accordingly.
+fn pause_from_response(proxy: &Proxy, key: &str, response: &mut Response) {
+    let status = response.status().as_u16();
+    let retry = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let refusal = crate::tiers::Refusal::classify(status, retry, "");
+    let Some(reason) = refusal.reason() else {
+        return;
+    };
+    let Some(duration) = refusal.pause_ms(retry) else {
+        return;
+    };
+    let now = crate::ranking::now_ms();
+    let mut st = proxy.state.write().expect("state lock");
+    st.tiers.pause(crate::tiers::Pause {
+        key: key.to_string(),
+        host_id: key.split_once('/').map(|(h, _)| h.to_string()).unwrap_or_default(),
+        until: now + duration,
+        reason,
+        since: now,
+        last_error: Some(format!("HTTP {status}")),
+    });
+    st.save_pauses();
+}
+
+/// Send a request to the native Claude API under a given model id.
+async fn forward_native_as(
+    proxy: &Proxy,
+    parts: axum::http::request::Parts,
+    bytes: Bytes,
+    model: String,
+) -> Result<Response> {
+    let mut body: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
+    if let Some(object) = body.as_object_mut() {
+        object.insert("model".into(), Value::String(model));
+    }
+    let bytes = Bytes::from(serde_json::to_vec(&body)?);
+    forward_native(proxy, parts, bytes).await
 }
 
 fn request_model(bytes: &[u8]) -> Option<String> {
@@ -486,6 +796,18 @@ async fn forward_native(
     let upstream = builder.send().await.context("send upstream request")?;
     let status = upstream.status();
     let headers = upstream.headers().clone();
+    // The quota headers describe the whole account, whatever model answered,
+    // and must be read before the response is handed on.
+    if parts.uri.path() == "/v1/messages" {
+        if let Ok(mut st) = proxy.state.write() {
+            if st.tiers.quota.observe(&headers) {
+                let snapshot = st.tiers.quota.clone();
+                let path = st.paths.quota_file();
+                drop(st);
+                let _ = crate::store::write_json(&path, &snapshot);
+            }
+        }
+    }
     let stream = upstream.bytes_stream();
 
     let mut out = Response::new(Body::from_stream(stream));
@@ -616,7 +938,7 @@ async fn forward_route(
         }
     }
     let tier = classify_tier(&route.virtual_model).map(|t| t.as_str().to_string());
-    let meta = crate::usage::from_headers(
+    let mut meta = crate::usage::from_headers(
         &parts.headers,
         route.virtual_model.clone(),
         route.upstream_id.clone(),
@@ -624,6 +946,10 @@ async fn forward_route(
         tier,
         pricing,
     );
+    // A tier row is a routing decision worth recording: which row, at which
+    // effort, and what refused just before.
+    meta.row = Some(route.virtual_model.clone()).filter(|m| m.starts_with(crate::settings::claude::ALIAS_PREFIX));
+    meta.effort = header_effort(&bytes);
 
     // Only ChatGPT OAuth uses the Codex token bundle. Every other OAuth host
     // (Grok, Copilot, Antigravity) has its own branch below; without this
@@ -1282,6 +1608,9 @@ mod tests {
                     models: vec![model.clone()],
                 },
             );
+            // The default picker is Manual now: these tests want the model in
+            // `/model`, so they force it through an override.
+            st.config.picker.overrides.insert(model.key.clone(), true);
             st.rebuild_aliases();
             assert!(st.aliases.contains_key(&alias));
         }
@@ -1400,9 +1729,10 @@ mod tests {
                 host.id.clone(),
                 HostCatalog {
                     fetched_at: String::new(),
-                    models: vec![model],
+                    models: vec![model.clone()],
                 },
             );
+            st.config.picker.overrides.insert(model.key.clone(), true);
             st.rebuild_aliases();
             assert!(st.aliases.contains_key(&alias));
         }

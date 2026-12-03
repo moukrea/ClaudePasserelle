@@ -74,11 +74,20 @@ impl Settings {
                 let mut settings: Settings =
                     toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
                 settings.normalize();
+                let before = settings.picker.mode;
+                settings.adopt_tier_rows();
+                // The migration is a one-time rewrite: leaving the old picker
+                // on disk would bring every individual model back on the next
+                // start.
+                if settings.picker.mode != before {
+                    settings.save(path)?;
+                }
                 Ok(settings)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut settings = Settings::default();
                 settings.normalize();
+                settings.adopt_tier_rows();
                 Ok(settings)
             }
             Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
@@ -88,6 +97,22 @@ impl Settings {
     pub fn save(&self, path: &Path) -> Result<()> {
         let text = toml::to_string_pretty(self).context("serialize config")?;
         crate::store::atomic_write(path, text.as_bytes(), 0o600)
+    }
+
+    /// The tier rows replace the per-model projection, so a config still on
+    /// `free_auto` (every row of the old picker) moves to `manual` once the
+    /// tier rows are on. Explicit overrides survive: a model the person
+    /// forced in stays in `/model`.
+    pub fn adopt_tier_rows(&mut self) {
+        if !self.tier_rows.enabled {
+            return;
+        }
+        if self.picker.mode == ProjectionMode::FreeAuto {
+            self.picker.mode = ProjectionMode::Manual;
+            self.picker.include_free = false;
+            self.picker.include_paid = false;
+            self.picker.providers.clear();
+        }
     }
 
     pub fn normalize(&mut self) {
@@ -586,8 +611,11 @@ pub struct PickerProjection {
 impl Default for PickerProjection {
     fn default() -> Self {
         PickerProjection {
-            mode: ProjectionMode::FreeAuto,
-            include_free: true,
+            // The tier rows are the way in now; individual models are kept
+            // only when the person adds them. An existing config file keeps
+            // its own [picker] block, so nobody loses rows already in /model.
+            mode: ProjectionMode::Manual,
+            include_free: false,
             require_tools: true,
             min_context: 100_000,
             max_rows: 30,
@@ -663,6 +691,31 @@ impl Default for UsageSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tier_rows_take_over_from_the_free_auto_picker() {
+        let mut settings = Settings::default();
+        settings.picker.mode = ProjectionMode::FreeAuto;
+        settings.picker.include_free = true;
+        settings
+            .picker
+            .providers
+            .insert("openrouter-1".into(), ProviderMode::Free);
+        settings.picker.overrides.insert("or-1/glm".into(), true);
+        settings.adopt_tier_rows();
+        assert_eq!(settings.picker.mode, ProjectionMode::Manual);
+        assert!(!settings.picker.include_free);
+        assert!(settings.picker.providers.is_empty());
+        // What the person forced in stays.
+        assert_eq!(settings.picker.overrides.get("or-1/glm"), Some(&true));
+
+        // With the tier rows off, nothing moves.
+        let mut off = Settings::default();
+        off.picker.mode = ProjectionMode::FreeAuto;
+        off.tier_rows.enabled = false;
+        off.adopt_tier_rows();
+        assert_eq!(off.picker.mode, ProjectionMode::FreeAuto);
+    }
 
     #[test]
     fn profile_prompt_and_specific_profile() {

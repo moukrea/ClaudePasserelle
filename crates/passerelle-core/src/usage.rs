@@ -25,6 +25,18 @@ pub struct UsageRecord {
     pub routed_model: Option<String>,
     pub host_id: Option<String>,
     pub tier: Option<String>,
+    /// The tier row the request went through, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+    /// The effort the router read from the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The candidate that refused just before the one that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_from: Option<String>,
+    /// The Claude Code quota status seen on a native answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_status: Option<String>,
     pub status: u16,
     pub error: Option<String>,
     pub input_tokens: u64,
@@ -45,6 +57,11 @@ pub struct Meta {
     pub routed_model: String,
     pub host_id: String,
     pub tier: Option<String>,
+    /// Set when the request went through a tier row.
+    pub row: Option<String>,
+    pub effort: Option<String>,
+    pub fallback_from: Option<String>,
+    pub quota_status: Option<String>,
     pub pricing: Option<Pricing>,
     pub started: Instant,
 }
@@ -72,6 +89,10 @@ pub fn from_headers(
         routed_model,
         host_id,
         tier,
+        row: None,
+        effort: None,
+        fallback_from: None,
+        quota_status: None,
         pricing,
         started: Instant::now(),
     }
@@ -208,6 +229,10 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
             routed_model: Some(meta.routed_model),
             host_id: Some(meta.host_id),
             tier: meta.tier,
+            row: meta.row,
+            effort: meta.effort,
+            fallback_from: meta.fallback_from,
+            quota_status: meta.quota_status,
             status,
             error: (!response.status().is_success()).then(|| format!("HTTP {status}")),
             duration_ms: meta.started.elapsed().as_millis() as u64,
@@ -265,6 +290,10 @@ pub fn tap_response(response: Response, meta: Meta, path: &Path) -> Response {
             routed_model: Some(meta.routed_model),
             host_id: Some(meta.host_id),
             tier: meta.tier,
+            row: meta.row,
+            effort: meta.effort,
+            fallback_from: meta.fallback_from,
+            quota_status: meta.quota_status,
             status: if error.is_some() { 502 } else { 200 },
             error,
             input_tokens: input,
@@ -398,6 +427,10 @@ mod tap_tests {
             routed_model: "free/model".into(),
             host_id: "or-1".into(),
             tier: Some("haiku".into()),
+            row: None,
+            effort: None,
+            fallback_from: None,
+            quota_status: None,
             pricing: None,
             started: Instant::now(),
         };
@@ -435,6 +468,10 @@ mod tap_tests {
             routed_model: "gemini".into(),
             host_id: "ag-1".into(),
             tier: None,
+            row: None,
+            effort: None,
+            fallback_from: None,
+            quota_status: None,
             pricing: None,
             started: Instant::now(),
         };

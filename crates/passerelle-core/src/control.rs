@@ -1067,7 +1067,16 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
         }
         "picker.apply" => {
             let build = {
-                let st = state.read().expect("state lock");
+                let mut st = state.write().expect("state lock");
+                // Applying the projection is the moment the tier rows take
+                // over: persist the move so a restart does not compute rows
+                // the person never sees.
+                let before = st.config.picker.mode;
+                st.config.adopt_tier_rows();
+                if st.config.picker.mode != before {
+                    st.config.save(&st.paths.config_file())?;
+                    st.rebuild_aliases();
+                }
                 st.build_picker()
             };
             let (path, base_url, auto_mode, bypass) = {
@@ -1546,6 +1555,55 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             };
             Ok(result)
         }
+        "quota.status" => {
+            let st = state.read().expect("state lock");
+            Ok(quota_status(&st))
+        }
+        "quota.clear" => {
+            let key = params.get("key").and_then(Value::as_str).map(str::to_string);
+            let mut st = state.write().expect("state lock");
+            match key.as_deref() {
+                None => {
+                    st.tiers.clear_all_pauses();
+                    st.tiers.quota.status = None;
+                    st.tiers.quota.resets_at = None;
+                }
+                Some("anthropic") => {
+                    st.tiers.quota.status = None;
+                    st.tiers.quota.resets_at = None;
+                }
+                Some(key) => st.tiers.clear_pause(key),
+            }
+            st.save_pauses();
+            Ok(quota_status(&st))
+        }
+        "sessions.pins" => {
+            let st = state.read().expect("state lock");
+            Ok(json!(st.tiers.pins()))
+        }
+        "plans.get" => {
+            let st = state.read().expect("state lock");
+            let (owned, implied) = owned_and_implied(&st);
+            Ok(json!({
+                "owned": owned,
+                "implied": implied,
+                "available": st.ranking.snapshot.plans,
+            }))
+        }
+        "plans.set" => {
+            let owned: Vec<crate::config::OwnedPlan> =
+                serde_json::from_value(params.get("owned").cloned().unwrap_or(json!([])))
+                    .map_err(|e| anyhow::anyhow!("plans.set needs owned: {e}"))?;
+            let mut st = state.write().expect("state lock");
+            st.config.plans = owned;
+            st.config.save(&st.paths.config_file())?;
+            let (owned, implied) = owned_and_implied(&st);
+            Ok(json!({
+                "owned": owned,
+                "implied": implied,
+                "available": st.ranking.snapshot.plans,
+            }))
+        }
         "ranking.status" => {
             let st = state.read().expect("state lock");
             Ok(serde_json::to_value(st.ranking.status())?)
@@ -1631,6 +1689,30 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 .unwrap_or_default();
             let (band, candidates, excluded) =
                 crate::ranking::candidates(&st.ranking, tier, &effort, policy, &handpicked, &ctx);
+            let now = crate::ranking::now_ms();
+            let candidates: Vec<Value> = candidates
+                .into_iter()
+                .map(|candidate| {
+                    let pause = st.tiers.paused_until(&candidate.key, now);
+                    let mut value = serde_json::to_value(&candidate).unwrap_or(Value::Null);
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("available".into(), json!(pause.is_none()));
+                        object.insert(
+                            "paused_until".into(),
+                            json!(pause.map(|p| p.until)),
+                        );
+                        object.insert(
+                            "reason".into(),
+                            json!(pause.map(|p| p.reason.as_str())),
+                        );
+                        object.insert(
+                            "pinned_sessions".into(),
+                            json!(st.tiers.pinned_count(&candidate.key)),
+                        );
+                    }
+                    value
+                })
+                .collect();
             Ok(json!({
                 "tier": tier.as_str(),
                 "mode": mode.as_str(),
@@ -1736,7 +1818,7 @@ fn tier_from_str(name: &str) -> Option<crate::config::Tier> {
 
 /// The plans the person declared, and those an OAuth host proves by itself:
 /// being signed in to Copilot is owning its plan.
-fn owned_and_implied(
+pub fn owned_and_implied(
     st: &crate::state::AppState,
 ) -> (Vec<crate::config::OwnedPlan>, Vec<crate::config::OwnedPlan>) {
     use crate::config::OwnedPlan;
@@ -1773,8 +1855,25 @@ fn claude_entry(st: &crate::state::AppState, tier: crate::config::Tier) -> Value
     if !st.config.tier_rows.claude_first {
         return Value::Null;
     }
-    let _ = tier;
-    Value::Null
+    let Some(model) = st.ranking.snapshot.claude.get(tier.as_str()).cloned() else {
+        return Value::Null;
+    };
+    let now = crate::ranking::now_ms();
+    let blocked_until = st.tiers.quota.blocked_until().filter(|until| *until > now);
+    json!({
+        "model": model,
+        "available": blocked_until.is_none(),
+        "paused_until": blocked_until,
+        "reason": blocked_until.map(|_| st.tiers.quota.rejection_reason()),
+    })
+}
+
+/// `quota.status`: the Claude Code quota and every active pause.
+fn quota_status(st: &crate::state::AppState) -> Value {
+    json!({
+        "anthropic": st.tiers.quota,
+        "pauses": st.tiers.pauses(),
+    })
 }
 
 /// Which tier a score falls in, at an effort level.

@@ -105,6 +105,141 @@ fn description(model: &ModelRef, host_label: &str) -> String {
     parts.join(" · ")
 }
 
+/// The `/model` rows of the tier mode: eight lines at most, one `(auto)` and
+/// one `(handpicked)` per tier that has a list. They replace the per-model
+/// rows unless the person keeps individual ones.
+fn tier_rows_inner(
+    hosts: &Hosts,
+    cache: &CatalogCache,
+    tier_rows: &crate::config::TierRowsSettings,
+    picker: &PickerProjection,
+    ranking: Option<&crate::ranking::Ranking>,
+) -> PickerBuild {
+    let mut out = PickerBuild::default();
+    for (tier, mode) in tier_rows.rows() {
+        let alias = crate::config::TierRowsSettings::alias(tier, mode);
+        let label = format!("Passerelle: {} tier ({})", title_case(tier.as_str()), mode.as_str());
+        let widest = row_window(hosts, cache, picker, ranking, tier, mode, tier_rows);
+        out.rows.push(ModelPickerRow {
+            model: alias.clone(),
+            label: Some(label.clone()),
+            description: Some(match mode {
+                crate::config::TierRowMode::Auto => "Claude first, then the ranked list".to_string(),
+                crate::config::TierRowMode::Handpicked => "Your own picks, ranked".to_string(),
+            }),
+            behaves_as: Some(widest.0.to_string()),
+        });
+        out.model_settings.insert(
+            alias.clone(),
+            json!({
+                "autoCompactWindow": widest.1,
+                // The list follows the request's effort, so no cap is honest.
+                "maxEffortLevel": "max",
+            }),
+        );
+        out.aliases.insert(
+            alias.clone(),
+            AliasTarget {
+                alias: alias.clone(),
+                key: alias.clone(),
+                host_id: String::new(),
+                upstream_id: String::new(),
+                virtual_model: alias,
+                label,
+                context: widest.1,
+            },
+        );
+    }
+    out
+}
+
+/// `fable` -> `Fable`, for the row label.
+fn title_case(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// The `behavesAs` target and the window to advertise for a row.
+///
+/// Taken from the models the row may actually serve, in ranking order, not
+/// from every model in every catalog: a catalog still lists 4K models, and a
+/// row must not announce 4K because of one. The five first candidates decide;
+/// when no ranking is available yet, every tool-capable model past
+/// `min_context` stands in.
+fn row_window(
+    hosts: &Hosts,
+    cache: &CatalogCache,
+    picker: &PickerProjection,
+    ranking: Option<&crate::ranking::Ranking>,
+    tier: crate::config::Tier,
+    mode: crate::config::TierRowMode,
+    tier_rows: &crate::config::TierRowsSettings,
+) -> (&'static str, u32) {
+    let mut contexts: Vec<u32> = Vec::new();
+    if let Some(ranking) = ranking {
+        let (owned, implied) = (Vec::new(), Vec::new());
+        let handpicked = if mode == crate::config::TierRowMode::Handpicked {
+            tier_rows.handpicked.get(tier).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let policy = tier_rows.policy.get(tier).copied().unwrap_or_default();
+        let ctx = crate::ranking::RowContext {
+            hosts,
+            catalog: cache,
+            owned: &owned,
+            implied: &implied,
+            allow_partial_plans: tier_rows.allow_partial_plans,
+        };
+        let (_, candidates, _) =
+            crate::ranking::candidates(ranking, tier, &tier_rows.default_effort, policy, &handpicked, &ctx);
+        contexts = candidates
+            .iter()
+            .filter_map(|candidate| candidate.context)
+            .take(5)
+            .collect();
+    }
+    if contexts.is_empty() {
+        contexts = hosts
+            .enabled()
+            .filter_map(|host| cache.get(&host.id))
+            .flat_map(|catalog| catalog.models.iter())
+            .filter(|model| model.tools && model.context >= picker.min_context)
+            .map(|model| model.context)
+            .collect();
+    }
+    let smallest = contexts.into_iter().min().unwrap_or(1_000_000);
+    match smallest {
+        context if context < 200_000 => ("claude-haiku-4-5", context),
+        context if context < 1_000_000 => ("claude-opus-4-6", context),
+        _ => ("claude-opus-5-5", 1_000_000),
+    }
+}
+
+/// The whole `/model` projection: the tier rows when they are enabled, plus
+/// the individual models the person explicitly kept.
+pub fn build_with_tiers(
+    hosts: &Hosts,
+    cache: &CatalogCache,
+    picker: &PickerProjection,
+    tier_rows: &crate::config::TierRowsSettings,
+    ranking: Option<&crate::ranking::Ranking>,
+) -> PickerBuild {
+    let mut out = build(hosts, cache, picker);
+    if tier_rows.enabled {
+        let mut tiers = tier_rows_inner(hosts, cache, tier_rows, picker, ranking);
+        // The tier rows come first: they are the way in.
+        tiers.rows.append(&mut out.rows);
+        tiers.model_settings.extend(out.model_settings.into_iter());
+        tiers.aliases.extend(out.aliases.into_iter());
+        return tiers;
+    }
+    out
+}
+
 pub fn build(hosts: &Hosts, cache: &CatalogCache, picker: &PickerProjection) -> PickerBuild {
     let mut candidates: Vec<(&crate::hosts::Host, &ModelRef)> = Vec::new();
     for host in hosts.enabled() {
@@ -272,7 +407,14 @@ mod tests {
                 ],
             },
         );
-        let build = build(&hosts, &cache, &PickerProjection::default());
+        // The default is Manual now (the tier rows are the way in), so a
+        // free-auto projection has to be asked for.
+        let picker = PickerProjection {
+            mode: ProjectionMode::FreeAuto,
+            include_free: true,
+            ..PickerProjection::default()
+        };
+        let build = build(&hosts, &cache, &picker);
         assert_eq!(build.rows.len(), 1);
         assert_eq!(build.rows[0].label.as_deref(), Some("big:free"));
         assert_eq!(build.aliases.len(), 1);
@@ -307,7 +449,10 @@ mod tests {
                 ],
             },
         );
-        let mut picker = PickerProjection::default();
+        let mut picker = PickerProjection {
+            include_free: true,
+            ..PickerProjection::default()
+        };
         picker.max_rows = 20;
         picker
             .providers

@@ -128,6 +128,16 @@ impl Paths {
         self.state.join("ranking.etag")
     }
 
+    /// The last quota picture the native API gave, and the pauses put on
+    /// candidates. Both outlive a restart: they describe the outside world.
+    pub fn quota_file(&self) -> PathBuf {
+        self.state.join("quota.json")
+    }
+
+    pub fn pauses_file(&self) -> PathBuf {
+        self.state.join("pauses.json")
+    }
+
     pub fn events_file(&self) -> PathBuf {
         self.state.join("events.jsonl")
     }

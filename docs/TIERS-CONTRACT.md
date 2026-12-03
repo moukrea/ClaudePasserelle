@@ -94,16 +94,25 @@ pub struct TierRowsSettings {
     pub enabled: bool,                       // default true
     pub claude_first: bool,                  // default true: native tier model while quota lasts
     pub auto: TierSet<bool>,                 // which (auto) rows exist; default all true
-    pub policy: TierSet<Policy>,             // default free_first for every tier
+    pub policy: TierSet<Policy>,             // default best_score for every tier
+    pub dir: TierSet<SortDir>,               // default desc (best first)
+    pub priority: TierSet<Vec<AccessGroup>>, // kinds of access served first, in order; default none
     pub handpicked: TierSet<Vec<String>>,    // ModelRef keys ("host_id/upstream_id"); empty = no row
     pub disabled: TierSet<Vec<String>>,      // keys switched off in that tier's (auto) list
     pub allow_partial_plans: bool,           // default false: cli_ok = partial excluded from auto
 }
 pub struct TierSet<T> { pub fable: T, pub opus: T, pub sonnet: T, pub haiku: T }
-pub enum Policy { FreeFirst, BestScore, Value }   // "free_first" | "best_score" | "value"
+pub enum Policy { BestScore, Value }      // "best_score" | "value"; "free_first" reads as best_score
+pub enum SortDir { Desc, Asc }            // "desc" | "asc"
+pub enum AccessGroup { Plan, Api, Free }  // "plan" | "api" | "free"
+// The priority groups come first, in their order; the rest follow, mixed. The
+// measure (score, or score per dollar with free and plan models priceless) then
+// orders each group in `dir`. [free, plan, api] is what free_first was.
 
 pub struct OwnedPlan { pub provider_key: String, pub plan: String }
-// Settings.plans: Vec<OwnedPlan>   (plans the user declares; OAuth hosts imply theirs)
+// Host.plan: Option<String>  (the subscription of that account, as the export names it)
+// Settings.plans: Vec<OwnedPlan>  (plans declared per provider before 0.2; still read.
+// Setting a plan on a host drops the provider-wide one.) OAuth hosts imply theirs.
 ```
 
 `PickerProjection::default()` changes to `mode = Manual`, `include_free =
@@ -137,7 +146,10 @@ Fetches now, ignoring the daily schedule.
 ### `plans.get` → `{ "owned": [OwnedPlan], "implied": [OwnedPlan], "available": [Plan] }`
 `implied`: plans an OAuth host proves (Copilot, ChatGPT, Grok). `available`: the
 export's plans, for the GUI's picker.
+`owned` includes every enabled host's `plan`.
 ### `plans.set { "owned": [OwnedPlan] }` → same as `plans.get`
+### `hosts.update { "id", "plan": "OpenCode Go" | null, … }`
+Sets or clears the account's subscription.
 
 ### `tiers.config.get` → `TierRowsSettings`
 ### `tiers.config.set { "config": TierRowsSettings }` → `TierRowsSettings`
@@ -148,7 +160,7 @@ Saves, rebuilds the projection and applies it to Claude Code's settings
 The router's live order for that row at that effort. The GUI never reorders it.
 ```jsonc
 {
-  "tier": "opus", "mode": "auto", "effort": "high", "policy": "free_first",
+  "tier": "opus", "mode": "auto", "effort": "high", "policy": "best_score", "dir": "desc", "priority": [],
   "band": { "ref": "claude-opus-55-anthropic", "ref_score": 51.8, "low": 46.6, "high": 56.8 },
   // The native entry is `null` when claude_first is off, so the GUI cannot
   // show "Claude first" for a row that will never try it.
@@ -218,11 +230,13 @@ Claude Code first (`id: "claude-code"`, its switch is `claude_first`, with
 `quota` and its tier `models`), then every host:
 ```jsonc
 { "id": "openrouter-1a2b3c4d", "kind": "openrouter", "label": "OpenRouter", "enabled": true,
+  "provider_key": "or", "plan": "OpenCode Go" | null,
+  "plans": [{ "plan", "plan_en", "price", "price_en", "cli_ok" }],   // that provider's, free ones included
   "auth": "vault", "has_key": true, "models": 436, "free_models": 13, "last_sync": "…",
   "state": "ok" | "off" | "needs_key" | "auth" | "limited" | "busy",
   "reason": "quota_credits" | null, "until": 1796250000000 | null,
   "reset_known": false,          // false: a guessed pause, retried at `until`
-  "paused_models": 2, "last_error": "HTTP 429: …" | null,
+  "paused_models": 2, "last_error": "HTTP 429 · Free usage limit reached." | null,  // words, not JSON
   "credits": { "currency": "USD", "usage": 0.78, "limit": null, "remaining": null,
                "free_tier": false } | null }   // OpenRouter only, cached 5 min
 ```

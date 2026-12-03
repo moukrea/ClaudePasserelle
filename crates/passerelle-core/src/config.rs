@@ -396,13 +396,53 @@ impl TierRule {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TierPolicy {
-    /// Free, then included in a plan, then paid; the score orders each group.
+    /// The score at the request's effort. `free_first` was a policy of its
+    /// own before 0.2; it reads as this one now (priorities replace it).
     #[default]
-    FreeFirst,
-    /// The score at the request's effort, nothing else.
+    #[serde(alias = "free_first")]
     BestScore,
-    /// Score per dollar, free first, like the ranking page.
+    /// Score per dollar; free and plan-covered models count as priceless.
     Value,
+}
+
+/// Which way a tier's list runs.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDir {
+    /// The best first.
+    #[default]
+    Desc,
+    Asc,
+}
+
+/// How a model is paid for, for a tier's priorities.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessGroup {
+    /// Included in a subscription the person has.
+    Plan,
+    /// Paid per token.
+    Api,
+    /// Free, with or without a quota.
+    Free,
+}
+
+/// A tier's order: the measure, its direction, and the kinds of access that
+/// come first, in that order; the others follow, mixed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TierOrder {
+    pub policy: TierPolicy,
+    pub dir: SortDir,
+    pub priority: Vec<AccessGroup>,
+}
+
+impl From<TierPolicy> for TierOrder {
+    fn from(policy: TierPolicy) -> Self {
+        TierOrder {
+            policy,
+            ..Default::default()
+        }
+    }
 }
 
 /// One value per reachable tier: Fable, Opus, Sonnet, Haiku. The other
@@ -460,7 +500,19 @@ impl Default for TierSet<Vec<String>> {
 
 impl Default for TierSet<TierPolicy> {
     fn default() -> Self {
-        TierSet::all(TierPolicy::FreeFirst)
+        TierSet::all(TierPolicy::BestScore)
+    }
+}
+
+impl Default for TierSet<SortDir> {
+    fn default() -> Self {
+        TierSet::all(SortDir::Desc)
+    }
+}
+
+impl Default for TierSet<Vec<AccessGroup>> {
+    fn default() -> Self {
+        TierSet::all(Vec::new())
     }
 }
 
@@ -476,6 +528,10 @@ pub struct TierRowsSettings {
     pub auto: TierSet<bool>,
     /// How each `(auto)` row orders its candidates.
     pub policy: TierSet<TierPolicy>,
+    /// Best first (`desc`) or the other way round.
+    pub dir: TierSet<SortDir>,
+    /// Kinds of access served first, in that order.
+    pub priority: TierSet<Vec<AccessGroup>>,
     /// Catalog keys (`host_id/upstream_id`) per tier; empty = no row.
     pub handpicked: TierSet<Vec<String>>,
     /// Catalog keys the person switched off in a tier's `(auto)` list.
@@ -493,6 +549,8 @@ impl Default for TierRowsSettings {
             claude_first: true,
             auto: TierSet::default(),
             policy: TierSet::default(),
+            dir: TierSet::default(),
+            priority: TierSet::default(),
             handpicked: TierSet::default(),
             disabled: TierSet::default(),
             allow_partial_plans: false,
@@ -502,6 +560,15 @@ impl Default for TierRowsSettings {
 }
 
 impl TierRowsSettings {
+    /// How a tier's `(auto)` row orders its candidates.
+    pub fn order(&self, tier: Tier) -> TierOrder {
+        TierOrder {
+            policy: self.policy.get(tier).copied().unwrap_or_default(),
+            dir: self.dir.get(tier).copied().unwrap_or_default(),
+            priority: self.priority.get(tier).cloned().unwrap_or_default(),
+        }
+    }
+
     /// The alias a row is known by in `/model`.
     pub fn alias(tier: Tier, mode: TierRowMode) -> String {
         format!("passerelle/tier/{}-{}", tier.as_str(), mode.as_str())

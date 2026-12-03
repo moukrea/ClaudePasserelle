@@ -8,6 +8,16 @@
 (() => {
   Object.assign(I18N.en, {
     ad_custom: "Other (OpenAI compatible)",
+    pv_plan: "Subscription", pv_no_plan: "None", pv_no_plan_h: "Free models and API tokens only",
+    pv_plan_saved: "{p}: subscription saved",
+    ad_choose_way: "Your plan", ad_way: "Sign-in", ad_free: "free", ad_has_free: "free models",
+    ad_n_plans_one: "1 plan", ad_n_plans_other: "{n} plans", ad_n_accounts_one: "1 account", ad_n_accounts_other: "{n} accounts",
+    ad_w_key: "API key", ad_w_key_h: "Paid per token, plus the free models", ad_w_free: "Free",
+    ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
+    ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day",
+    ad_w_antigravity_h: "Gemini and more through Antigravity's own sign-in, free", ad_w_gemini_key: "Gemini API key",
+    ad_w_oauth_h: "Sign in with your account", ad_w_local: "Local server",
+    ad_none: "Nothing to fill in: the free models work without an account.",
     pv_sub: "Who answers when Claude Code asks. Claude Passerelle remembers limits and tries again by itself.",
     pv_add: "Add a provider", pv_sync_all: "Sync all", pv_plans: "My subscriptions",
     pv_ok: "Working", pv_off: "Off", pv_needs_key: "Key missing", pv_auth: "Key refused",
@@ -23,7 +33,7 @@
     pv_cc_off: "Off: tier rows skip Claude Code's own models.", pv_cc_on_done: "Claude Code is back in the tiers", pv_cc_off_done: "Claude Code left the tiers",
     pv_q5: "5 hours", pv_q7: "7 days", pv_resets: "resets {t}",
     pv_empty: "Add a provider to give Claude Code more models.",
-    ad_title: "Add a provider", ad_back: "Back", ad_sub: "Pick a provider: the right sign-in follows.",
+    ad_title: "Add a provider", ad_back: "Back", ad_sub: "Pick a provider, then your plan: the right sign-in follows. Add one again for a second account.",
     ad_g_sub: "With a subscription", ad_g_key: "With an API key", ad_g_local: "Local or other",
     ad_oauth: "Claude Passerelle opens {p}'s sign-in in your browser. Come back here once signed in.",
     ad_cli: "Sign in with Antigravity's own app first: Claude Passerelle adopts that session.",
@@ -41,6 +51,16 @@
   });
   Object.assign(I18N.fr, {
     ad_custom: "Autre (compatible OpenAI)",
+    pv_plan: "Abonnement", pv_no_plan: "Aucun", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
+    pv_plan_saved: "{p} : abonnement enregistré",
+    ad_choose_way: "Votre formule", ad_way: "Connexion", ad_free: "gratuit", ad_has_free: "modèles gratuits",
+    ad_n_plans_one: "1 abonnement", ad_n_plans_other: "{n} abonnements", ad_n_accounts_one: "1 compte", ad_n_accounts_other: "{n} comptes",
+    ad_w_key: "Clé d’API", ad_w_key_h: "Payé au jeton, plus les modèles gratuits", ad_w_free: "Gratuit",
+    ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
+    ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour",
+    ad_w_antigravity_h: "Gemini et d’autres via la connexion d’Antigravity, gratuit", ad_w_gemini_key: "Clé d’API Gemini",
+    ad_w_oauth_h: "Connexion avec votre compte", ad_w_local: "Serveur local",
+    ad_none: "Rien à remplir : les modèles gratuits marchent sans compte.",
     pv_sub: "Qui répond quand Claude Code demande. Claude Passerelle retient les limites et réessaie tout seul.",
     pv_add: "Ajouter un fournisseur", pv_sync_all: "Tout synchroniser", pv_plans: "Mes abonnements",
     pv_ok: "Opérationnel", pv_off: "Désactivé", pv_needs_key: "Clé manquante", pv_auth: "Clé refusée",
@@ -56,7 +76,7 @@
     pv_cc_off: "Désactivé : les lignes tier sautent les modèles de Claude Code.", pv_cc_on_done: "Claude Code revient dans les tiers", pv_cc_off_done: "Claude Code a quitté les tiers",
     pv_q5: "5 heures", pv_q7: "7 jours", pv_resets: "remise à zéro {t}",
     pv_empty: "Ajoutez un fournisseur pour donner plus de modèles à Claude Code.",
-    ad_title: "Ajouter un fournisseur", ad_back: "Retour", ad_sub: "Choisissez un fournisseur : la bonne connexion suit.",
+    ad_title: "Ajouter un fournisseur", ad_back: "Retour", ad_sub: "Choisissez un fournisseur, puis votre formule : la bonne connexion suit. Ajoutez-le à nouveau pour un second compte.",
     ad_g_sub: "Avec un abonnement", ad_g_key: "Avec une clé d’API", ad_g_local: "En local ou autre",
     ad_oauth: "Claude Passerelle ouvre la connexion de {p} dans votre navigateur. Revenez ici une fois connecté.",
     ad_cli: "Connectez-vous d’abord dans l’application Antigravity : Claude Passerelle reprend cette session.",
@@ -97,10 +117,9 @@ function renderProviders() {
   fill($("page-in"),
     pageHead(tr("tab_hosts"), tr("pv_sub"), [
       headBtn("refresh", tr("pv_sync_all"), () => syncAllHosts()),
-      headBtn("gift", tr("pv_plans"), () => openPlans()),
       el("button", { class: "btn ink", type: "button", onclick: () => addProviderFlow() }, icon("plus"), tr("pv_add")),
     ]),
-    el("div", { class: "cards" }, ...PV.list.map((p) => p.id === "claude-code" ? claudeCodeCard(p) : providerCard(p))),
+    el("div", { class: "pv-list" }, ...PV.list.map((p) => p.id === "claude-code" ? claudeCodeRow(p) : providerRow(p))),
     hosts.length ? null : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("plus")), el("span", { text: tr("pv_empty") })),
   );
 }
@@ -108,7 +127,7 @@ function renderProviders() {
 /** The state badge, with the reset time and whether the provider gave it. */
 function providerState(p) {
   const when = p.until ? (p.reset_known ? tr("pv_back_at", { t: fmtAt(p.until) }) : tr("pv_retry_at", { t: fmtAt(p.until) })) : "";
-  const tip = p.until ? tr(p.reset_known ? "pv_back_tip" : "pv_retry_tip") : (p.last_error || "");
+  const tip = [p.until ? tr(p.reset_known ? "pv_back_tip" : "pv_retry_tip") : "", p.last_error || ""].filter(Boolean).join("\n\n");
   switch (p.state) {
     case "ok": return badge(tr("pv_ok"), "go dot");
     case "off": return badge(tr("pv_off"));
@@ -129,62 +148,71 @@ function meterRow(label, value, total, right, sub) {
     sub ? el("div", { class: "muted small", text: sub }) : null);
 }
 
-function claudeCodeCard(p) {
+const planName = (pl) => (lang === "en" ? pl.plan_en || pl.plan : pl.plan);
+const planPrice = (pl) => (lang === "en" ? pl.price_en || pl.price : pl.price) || "";
+/** Plans a third-party CLI may use: those that forbid it are left out. */
+const usablePlans = (plans) => (plans || []).filter((pl) => pl.cli_ok !== "no");
+
+function claudeCodeRow(p) {
   const q = p.quota || {};
   const win = (label, w) => w
     ? meterRow(label, Math.round((w.utilization || 0) * 100), 100, `${Math.round((w.utilization || 0) * 100)} %`, w.resets_at ? tr("pv_resets", { t: fmtAt(w.resets_at) }) : "")
     : meterRow(label, 0, 0, "—");
-  const names = Object.values(p.models || {}).map(claudeName).join(", ") || "Fable, Opus, Sonnet, Haiku";
-  return el("article", { class: "card" + (p.enabled ? " plain" : ""), style: "--hue:#e0532d" },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: "--hue:#e0532d" }, icon("spark")),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name ellipsis", text: "Claude Code" }),
-        el("div", { class: "c-state" }, providerState(p), badge(tr("pv_cc_plan")))),
-      el("div", { class: "c-top" }, tipped(toggle({ checked: p.enabled, onChange: (v) => toggleClaudeCode(v) }), p.enabled ? tr("disable") : tr("enable")))),
-    el("div", { class: "c-body" },
-      win(tr("pv_q5"), q.five_hour),
-      win(tr("pv_q7"), q.seven_day),
-      el("div", { class: "fact" }, el("span", { class: "name", text: tr("pv_cc_models") }), el("span", { class: "ellipsis", text: names, "data-tip": names }))),
-    el("div", { class: "c-foot" },
-      el("span", { class: "muted small pv-note", text: tr(p.enabled ? "pv_cc_on" : "pv_cc_off") }),
-      p.state === "limited" ? el("button", { class: "btn flat sm", type: "button", onclick: () => probeProvider(p) }, icon("play"), tr("pv_test")) : null));
+  return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
+    el("div", { class: "avatar", style: "--hue:#e0532d" }, icon("spark")),
+    el("div", { class: "pv-id" },
+      el("div", { class: "pv-name", text: "Claude Code" }),
+      el("div", { class: "pv-state" }, providerState(p), el("span", { class: "muted small", text: tr(p.enabled ? "pv_cc_on" : "pv_cc_off") }))),
+    el("div", { class: "pv-meters" }, win(tr("pv_q5"), q.five_hour), win(tr("pv_q7"), q.seven_day)),
+    el("div", { class: "pv-actions" },
+      p.state === "limited" ? el("button", { class: "btn flat sm", type: "button", onclick: () => probeProvider(p) }, icon("play"), tr("pv_test")) : null,
+      tipped(toggle({ checked: p.enabled, onChange: (v) => toggleClaudeCode(v) }), p.enabled ? tr("disable") : tr("enable"))));
 }
 
-function providerCard(p) {
+function providerRow(p) {
   const meta = providerMeta(p.kind);
   const c = p.credits;
   const money = (x) => x == null ? "—" : `$${dec(Number(x).toFixed(2))}`;
-  const credits = c ? (c.limit != null
-    ? meterRow(tr("pv_credits"), Number(c.limit) - Number(c.remaining ?? c.limit), Number(c.limit), `${money(c.remaining)} / ${money(c.limit)}`, c.free_tier ? tr("pv_free_acct") : "")
-    : el("div", { class: "fact" }, el("span", { class: "name", text: tr("pv_spent") }), el("span", { class: "mono", text: money(c.usage) + (c.free_tier ? ` · ${tr("pv_free_acct")}` : "") }))) : null;
+  const facts = [p.models ? tr("pv_models_val", { n: p.models, free: p.free_models || 0 }) : tr("not_synced")];
+  if (c) facts.push(c.limit != null ? `${tr("pv_credits")} ${money(c.remaining)} / ${money(c.limit)}` : `${tr("pv_spent")} ${money(c.usage)}`);
   const oauth = oauthKind(p.kind);
   const fix = p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
     ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
-    : oauth && (p.state === "auth" || p.auth === "oauth") ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr("pv_reconnect")) : null;
-  return el("article", { class: "card" + (p.enabled ? " plain" : ""), style: `--hue:${meta.hue}` },
-    el("div", { class: "c-head" },
-      el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
-      el("div", { class: "c-id" },
-        el("div", { class: "c-name ellipsis", text: p.label, "data-tip": p.label, "data-tip-sub": p.base_url || null }),
-        el("div", { class: "c-state" }, providerState(p))),
-      el("div", { class: "c-top" },
-        tipped(toggle({ checked: p.enabled, onChange: () => toggleHost(p) }), p.enabled ? tr("disable") : tr("enable")),
-        menuButton([
-          { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
-          { label: tr("sync"), icon: "refresh", onClick: () => syncHost(p.id) },
-          "sep",
-          { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(p) },
-        ]))),
-    el("div", { class: "c-body" },
-      credits,
-      el("div", { class: "fact" }, el("span", { class: "name", text: tr("pv_models") }), el("span", { class: "mono", text: p.models ? tr("pv_models_val", { n: p.models, free: p.free_models || 0 }) : tr("not_synced") })),
-      p.last_error && p.state !== "ok" ? el("div", { class: "fact" }, el("span", { class: "name", text: tr("pv_last_error") }), el("span", { class: "mono ellipsis", text: p.last_error, "data-tip": p.last_error })) : null),
-    el("div", { class: "c-foot" },
-      el("span", { class: "muted small", text: tr("pv_synced", { t: fmtWhen(p.last_sync) }) }),
-      el("div", { class: "p-actions" },
-        fix,
-        p.enabled && p.models ? el("button", { class: "btn flat sm", type: "button", onclick: () => probeProvider(p) }, icon("play"), tr("pv_test")) : null)));
+    : oauth && p.state === "auth" ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr("pv_reconnect")) : null;
+  const plans = usablePlans(p.plans);
+  const plan = plans.length ? select({
+    value: p.plan || "",
+    options: [{ value: "", label: tr("pv_no_plan"), help: tr("pv_no_plan_h") },
+      ...plans.map((pl) => ({ value: pl.plan, label: planName(pl), help: planPrice(pl) }))],
+    onChange: (v) => setHostPlan(p, v),
+  }) : el("span", { class: "muted small", text: tr("pv_no_plan") });
+  return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
+    el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
+    el("div", { class: "pv-id" },
+      el("div", { class: "pv-name ellipsis", text: p.label, "data-tip": p.label, "data-tip-sub": p.base_url || null }),
+      el("div", { class: "pv-state" }, providerState(p), el("span", { class: "muted small ellipsis", text: facts.join(" · ") }))),
+    el("div", { class: "pv-plan" }, el("span", { class: "muted small", text: tr("pv_plan") }), plan),
+    el("div", { class: "pv-actions" },
+      fix,
+      p.enabled && p.models ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
+      tipped(toggle({ checked: p.enabled, onChange: () => toggleHost(p) }), p.enabled ? tr("disable") : tr("enable")),
+      menuButton([
+        { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
+        { label: tr("sync"), icon: "refresh", onClick: () => syncHost(p.id) },
+        oauth ? { label: tr("pv_reconnect"), icon: "key", onClick: () => oauthHost(p) } : null,
+        "sep",
+        { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(p) },
+      ].filter(Boolean))));
+}
+
+async function setHostPlan(p, plan) {
+  await act(async () => {
+    await call("hosts.update", { id: p.id, plan: plan || null });
+    await call("picker.apply").catch(() => null);
+    TS.cands = {}; TS.cfg = null; MS.data = null;
+    await loadProviders(true);
+    if (page === "hosts") renderPage();
+  }, tr("pv_plan_saved", { p: p.label }));
 }
 
 async function probeProvider(p) {
@@ -192,11 +220,18 @@ async function probeProvider(p) {
     const out = await call("providers.probe", { id: p.id });
     if (out.cleared) toast(tr("pv_cleared"));
     else if (out.ok) toast(tr("pv_test_ok", { p: p.label, ms: out.latency_ms ?? "?" }));
-    else toast(tr("pv_test_bad", { p: p.label, e: typeof out.error === "string" ? out.error : JSON.stringify(out.error || out.status) }), "bad");
+    else toast(tr("pv_test_bad", { p: p.label, e: shortError(out.error || (out.status ? `HTTP ${out.status}` : "?")) }), "bad");
     await loadProviders(true);
     TS.cands = {}; TS.cfg = null;
     if (page === "hosts") renderPage();
   });
+}
+
+/** A provider's error in a sentence: the daemon already unwraps the JSON; this trims the rest. */
+function shortError(e) {
+  let text = typeof e === "string" ? e : (e && (e.message || e.error?.message)) || JSON.stringify(e);
+  text = String(text).replace(/\s*\(?https?:\/\/\S+\)?/g, "").replace(/\s+/g, " ").trim();
+  return text.length > 140 ? text.slice(0, 137) + "…" : text;
 }
 
 async function toggleClaudeCode(on) {
@@ -216,95 +251,142 @@ function menuButton(items) {
 }
 
 // ---------- Add a provider ----------
+// One entry per provider. Its ways in are its plans (free ones included) and the
+// plain API key; each way says how to sign in. Adding the same provider again
+// makes a second account, under its own name.
 const KEY_URLS = {
-  openrouter: "https://openrouter.ai/settings/keys",
-  openai: "https://platform.openai.com/api-keys",
-  mistral: "https://console.mistral.ai/api-keys",
-  open_code: "https://opencode.ai/auth",
-  deepseek: "https://platform.deepseek.com/api_keys",
-  google: "https://aistudio.google.com/apikey",
-  groq: "https://console.groq.com/keys",
-  xai: "https://console.x.ai",
-  cohere: "https://dashboard.cohere.com/api-keys",
-  nvidia: "https://build.nvidia.com",
+  or: "https://openrouter.ai/settings/keys", openai: "https://platform.openai.com/api-keys",
+  mistral: "https://console.mistral.ai/api-keys", oc: "https://opencode.ai/auth",
+  deepseek: "https://platform.deepseek.com/api_keys", google: "https://aistudio.google.com/apikey",
+  groq: "https://console.groq.com/keys", xai: "https://console.x.ai", cohere: "https://dashboard.cohere.com/api-keys",
+  nvidia: "https://build.nvidia.com", zai: "https://z.ai/manage-apikey/apikey-list", moonshot: "https://platform.moonshot.ai/console/api-keys",
+  minimax: "https://www.minimax.io/platform/user-center/basic-information/interface-key", cerebras: "https://cloud.cerebras.ai",
 };
+const PRESET_PK = { "alibaba-qwen": "alibaba", "microsoft-foundry": "microsoft" };
 
-function addChoices() {
-  const sub = [
-    { id: "copilot", kind: "copilot", label: "GitHub Copilot", flow: "oauth" },
-    { id: "chatgpt", kind: "openai", label: "ChatGPT", flow: "oauth" },
-    { id: "grok", kind: "grok", label: "Grok Build", flow: "oauth" },
-    { id: "codebuddy", kind: "codebuddy", label: "CodeBuddy Code", flow: "oauth" },
-    { id: "antigravity", kind: "antigravity", label: "Antigravity", flow: "cli" },
+/** The providers offered, with a `ways` builder: (plans of that provider) → ways in. */
+function addProviders() {
+  const preset = (key) => (S.presets || []).find((p) => p.key === key);
+  const keyWay = (extra = {}) => ({ id: "key", label: tr("ad_w_key"), help: tr("ad_w_key_h"), flow: "key", ...extra });
+  const planWays = (plans, flow) => usablePlans(plans).map((pl) => ({
+    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), help: planPrice(pl), flow, free: /^\$?0\b|^0 ?\$|gratuit|free/i.test(planPrice(pl)),
+  }));
+  const list = [
+    { pk: "oc", label: "OpenCode", kind: "open_code", ways: (pls) => [
+      { id: "zen-free", label: tr("ad_w_zen_free"), help: tr("ad_w_zen_free_h"), flow: "none", free: true },
+      keyWay({ label: tr("ad_w_zen_key"), help: tr("ad_w_key_h") }),
+      ...planWays(pls, "key")] },
+    { pk: "or", label: "OpenRouter", kind: "openrouter", ways: () => [
+      { id: "free", label: tr("ad_w_free"), help: tr("ad_w_or_free_h"), flow: "key", free: true }, keyWay()] },
+    { pk: "copilot", label: "GitHub Copilot", kind: "copilot", ways: (pls) => planWays(pls, "oauth") },
+    { pk: "openai", label: "OpenAI · ChatGPT", kind: "openai", ways: (pls) => [...planWays(pls, "oauth"), keyWay()] },
+    { pk: "xai", label: "xAI · Grok", kind: "grok", ways: (pls) => [
+      ...planWays(pls, "oauth"), ...(preset("xai") ? [keyWay({ kind: "custom_openai", preset: "xai" })] : [])] },
+    { pk: "mistral", label: "Mistral", kind: "mistral", ways: (pls) => [...planWays(pls, "key"), keyWay()] },
+    { pk: "google", label: "Google", kind: "antigravity", ways: () => [
+      { id: "antigravity", label: "Antigravity", help: tr("ad_w_antigravity_h"), flow: "cli", free: true },
+      ...(preset("google") ? [keyWay({ kind: "custom_openai", preset: "google", label: tr("ad_w_gemini_key") })] : [])] },
+    { pk: "tencent", label: "Tencent · CodeBuddy", kind: "codebuddy", ways: (pls) => [
+      { id: "codebuddy", label: "CodeBuddy Code", help: tr("ad_w_oauth_h"), flow: "oauth" },
+      ...planWays(pls, "key").map((w) => ({ ...w, kind: "custom_openai", preset: "tencent" })),
+      ...(preset("tencent") ? [keyWay({ kind: "custom_openai", preset: "tencent" })] : [])] },
   ];
-  const keyed = [
-    { id: "openrouter", kind: "openrouter", label: "OpenRouter", flow: "key" },
-    { id: "openai", kind: "openai", label: "OpenAI API", flow: "key" },
-    { id: "mistral", kind: "mistral", label: "Mistral", flow: "key" },
-    { id: "open_code", kind: "open_code", label: "OpenCode Zen", flow: "key_optional" },
-    ...(S.presets || []).map((p) => ({ id: p.key, kind: p.kind, label: p.label, flow: "key", preset: p.key, base: p.base_url })),
-  ].sort((a, b) => a.label.localeCompare(b.label));
-  const local = [
-    { id: "ollama", kind: "ollama", label: "Ollama", flow: "url", base: "http://localhost:11434" },
-    { id: "custom", kind: "custom_openai", label: tr("ad_custom"), flow: "custom" },
-  ];
-  return [["ad_g_sub", sub], ["ad_g_key", keyed], ["ad_g_local", local]];
+  const taken = new Set(["xai", "google", "tencent"]);
+  for (const p of S.presets || []) {
+    if (taken.has(p.key)) continue;
+    const pk = PRESET_PK[p.key] || p.key;
+    list.push({ pk, label: p.label, kind: p.kind, preset: p.key, base: p.base_url, ways: (pls) => [...planWays(pls, "key"), keyWay()] });
+  }
+  list.push(
+    { pk: "ollama", label: "Ollama", kind: "ollama", local: true, ways: () => [{ id: "url", label: tr("ad_w_local"), help: "http://localhost:11434", flow: "url", base: "http://localhost:11434", free: true }] },
+    { pk: "custom", label: tr("ad_custom"), kind: "custom_openai", local: true, ways: () => [{ id: "custom", label: tr("ad_custom"), help: tr("ad_custom_url"), flow: "custom" }] });
+  return list;
 }
 
-function addProviderFlow() {
+async function addProviderFlow() {
+  const plans = await call("plans.get").then((p) => p.available || []).catch(() => []);
+  const plansOf = (pk) => plans.filter((pl) => pl.provider_key === pk);
+  const accounts = (pk) => (PV.list || []).filter((h) => h.provider_key === pk).length;
   const body = el("div", { class: "ad-flow" });
   const m = modal({ title: tr("ad_title"), body, wide: true });
+  const providers = addProviders();
   const pick = () => fill(body,
     el("p", { class: "muted small", text: tr("ad_sub") }),
-    ...addChoices().map(([title, items]) => el("div", { class: "ad-group" },
-      el("div", { class: "ad-group-h", text: tr(title) }),
-      el("div", { class: "ad-grid" }, ...items.map((c) => {
-        const meta = providerMeta(c.kind);
-        return el("button", { class: "ad-tile", type: "button", onclick: () => step(c) },
-          el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
-          el("span", { class: "ellipsis", text: c.label }));
-      })))));
-  const step = (c) => {
-    const meta = providerMeta(c.kind);
-    let key = "", base = c.base || "", name = c.label;
+    el("div", { class: "ad-list" }, ...providers.map((pv) => {
+      const meta = providerMeta(pv.kind);
+      const ways = pv.ways(plansOf(pv.pk));
+      const n = accounts(pv.pk);
+      const free = ways.some((w) => w.free);
+      const nPlans = ways.filter((w) => w.plan).length;
+      return el("button", { class: "ad-prov", type: "button", onclick: () => step(pv, ways) },
+        el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)),
+        el("div", { class: "ad-prov-id" },
+          el("span", { class: "ad-prov-name ellipsis", text: pv.label }),
+          el("span", { class: "muted small ellipsis", text: [n ? trn("ad_n_accounts", n) : null, nPlans ? trn("ad_n_plans", nPlans) : null, free ? tr("ad_has_free") : null].filter(Boolean).join(" · ") || " " })),
+        icon("right"));
+    })));
+  const step = (pv, ways) => {
+    const meta = providerMeta(pv.kind);
+    // No plan assumed: the free way, else the plain key, else the first plan.
+    let way = ways.find((w) => w.free && !w.plan) || ways.find((w) => w.id === "key") || ways[0], key = "", base = way?.base || pv.base || "";
+    const n = accounts(pv.pk);
+    let name = n ? `${pv.label} ${n + 1}` : pv.label;
     const back = el("button", { class: "btn flat sm", type: "button", onclick: pick }, tr("ad_back"));
-    const header = el("div", { class: "ad-head" }, el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)), el("h4", { text: c.label }));
-    const keyUrl = KEY_URLS[c.preset || c.kind];
-    const fields = [];
-    if (c.flow === "oauth") fields.push(el("p", { class: "p-modal-note", text: tr("ad_oauth", { p: c.label }) }));
-    if (c.flow === "cli") fields.push(el("p", { class: "p-modal-note", text: tr("ad_cli") }));
-    if (c.flow === "custom") fields.push(
-      field(tr("ad_name"), el("input", { class: "p-input", type: "text", oninput: (e) => { name = e.target.value; } })),
-      field(tr("ad_custom_url"), el("input", { class: "p-input", type: "text", placeholder: "https://…/v1", oninput: (e) => { base = e.target.value; } })));
-    if (c.flow === "url") fields.push(field(tr("ad_url"), el("input", { class: "p-input", type: "text", value: base, oninput: (e) => { base = e.target.value; } })));
-    if (["key", "key_optional", "custom"].includes(c.flow)) fields.push(
-      field(tr(c.flow === "key_optional" ? "ad_key_opt" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })),
-      keyUrl ? el("button", { class: "btn flat sm ad-link", type: "button", onclick: () => openUrl(keyUrl) }, icon("external"), tr("ad_key_get")) : null);
-    const go = el("button", { class: "btn ink", type: "button" }, c.flow === "oauth" || c.flow === "cli" ? tr("ad_connect") : tr("ad_add"));
+    const header = el("div", { class: "ad-head" }, el("div", { class: "avatar", style: `--hue:${meta.hue}` }, icon(meta.icon)), el("h4", { text: pv.label }));
+    const waysBox = el("div", { class: "ad-ways", role: "radiogroup" });
+    const authBox = el("div", { class: "p-modal-form" });
+    const go = el("button", { class: "btn ink", type: "button" });
+    const paintWays = () => fill(waysBox, ...ways.map((w) => el("button", {
+      class: "ad-way" + (w === way ? " sel" : ""), type: "button", role: "radio", "aria-checked": String(w === way),
+      onclick: () => { way = w; if (w.base) base = w.base; paintWays(); paintAuth(); },
+    }, el("span", { class: "ad-radio" }), el("span", { class: "ad-way-t" }, el("b", { text: w.label }), w.help ? el("small", { text: w.help }) : null), w.free ? badge(tr("ad_free"), "go") : null)));
+    const paintAuth = () => {
+      const keyUrl = KEY_URLS[pv.pk];
+      const f = way.flow;
+      fill(authBox,
+        field(tr("ad_name"), el("input", { class: "p-input", type: "text", value: name, oninput: (e) => { name = e.target.value; } })),
+        f === "oauth" ? el("p", { class: "p-modal-note", text: tr("ad_oauth", { p: pv.label }) }) : null,
+        f === "cli" ? el("p", { class: "p-modal-note", text: tr("ad_cli") }) : null,
+        f === "none" ? el("p", { class: "p-modal-note", text: tr("ad_none") }) : null,
+        f === "custom" ? field(tr("ad_custom_url"), el("input", { class: "p-input", type: "text", value: base, placeholder: "https://…/v1", oninput: (e) => { base = e.target.value; } })) : null,
+        f === "url" ? field(tr("ad_url"), el("input", { class: "p-input", type: "text", value: base, oninput: (e) => { base = e.target.value; } })) : null,
+        f === "key" || f === "custom" ? field(tr(way.free ? "ad_key_opt" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
+        (f === "key" || f === "custom") && keyUrl ? el("button", { class: "btn flat sm ad-link", type: "button", onclick: () => openUrl(keyUrl) }, icon("external"), tr("ad_key_get")) : null);
+      fill(go, f === "oauth" || f === "cli" ? tr("ad_connect") : tr("ad_add"));
+    };
     go.onclick = async () => {
       go.disabled = true;
-      const oauth = c.flow === "oauth" || c.flow === "cli";
-      const out = await act(() => call("hosts.add", {
-        kind: c.kind, label: (name || c.label).trim(), preset: c.preset,
-        base_url: !oauth && base.trim() ? base.trim() : undefined,
-        api_key: !oauth && key.trim() ? key.trim() : undefined,
-      }));
+      const kind = way.kind || pv.kind;
+      const oauth = way.flow === "oauth" || way.flow === "cli";
+      const presetKey = way.preset || pv.preset;
+      const out = await act(async () => {
+        const added = await call("hosts.add", {
+          kind, label: (name || pv.label).trim(), preset: presetKey,
+          base_url: !oauth && base.trim() ? base.trim() : undefined,
+          api_key: !oauth && key.trim() ? key.trim() : undefined,
+        });
+        if (way.plan && added.host?.id) await call("hosts.update", { id: added.host.id, plan: way.plan });
+        return added;
+      });
       if (!out) { go.disabled = false; return; }
       m.close();
       if (oauth) {
         await refresh({ render: false });
-        await oauthHost({ id: out.host?.id, kind: c.kind });
+        await oauthHost({ id: out.host?.id, kind });
       } else if (out.sync && !out.sync.ok) {
-        toast(tr("ad_added_fail", { p: c.label, e: out.sync.error }), "bad");
+        toast(tr("ad_added_fail", { p: name, e: shortError(out.sync.error) }), "bad");
       } else {
         await call("picker.apply").catch(() => null);
-        toast(tr("ad_added", { p: c.label, models: trn("n_models", out.sync?.count || 0) }));
+        toast(tr("ad_added", { p: name, models: trn("n_models", out.sync?.count || 0) }));
       }
       await loadProviders(true);
-      TS.cands = {}; MS.data = null;
+      TS.cands = {}; TS.cfg = null; MS.data = null;
       go_("hosts");
     };
-    fill(body, header, el("div", { class: "p-modal-form" }, ...fields), el("div", { class: "btn-row ad-actions" }, back, go));
+    paintWays(); paintAuth();
+    fill(body, header,
+      el("div", { class: "ad-sec", text: tr(ways.length > 1 ? "ad_choose_way" : "ad_way") }), waysBox,
+      authBox, el("div", { class: "btn-row ad-actions" }, back, go));
   };
   pick();
 }

@@ -166,7 +166,17 @@ pub fn summary(records: &[UsageRecord]) -> Value {
     let mut errors = 0;
     let mut by_host: std::collections::BTreeMap<String, u64> = Default::default();
     let mut by_model: std::collections::BTreeMap<String, u64> = Default::default();
+    // The model that really answered: a tier row's pick, else the model asked.
+    let mut by_served: std::collections::BTreeMap<String, u64> = Default::default();
     for r in records {
+        if r.status < 400 {
+            let served = r
+                .routed_model
+                .as_deref()
+                .filter(|m| !matches!(*m, "anthropic" | "native"))
+                .unwrap_or(&r.requested_model);
+            *by_served.entry(served.to_string()).or_default() += 1;
+        }
         input += r.input_tokens;
         output += r.output_tokens;
         read += r.cache_read_tokens;
@@ -200,6 +210,7 @@ pub fn summary(records: &[UsageRecord]) -> Value {
         "cost_usd": if cost_known { Some(cost) } else { None },
         "by_host": by_host,
         "by_model": by_model,
+        "by_served": by_served,
         "recent": records.iter().rev().take(30).cloned().collect::<Vec<_>>(),
     })
 }

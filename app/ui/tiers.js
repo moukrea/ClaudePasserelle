@@ -13,10 +13,12 @@
     e_max: "Max", e_xhigh: "X-high", e_high: "High", e_medium: "Medium", e_low: "Low", e_minimal: "Minimal", e_none: "None",
     tr_row_label: "{tier} tier", tr_in_model: "Shown in /model", tr_not_in_model: "Not in /model",
     tr_band: "Score {low} to {high}", tr_band_top: "Score {low} and up", tr_band_bottom: "Score below {high}", tr_band_ref: "reference {model} · {score}",
-    tr_policy: "Order", pol_free_first: "Free and plan first", pol_best_score: "Best score", pol_value: "Value for money",
-    pol_free_first_h: "Free, then included in a plan you have, then paid per token; best score first in each group.",
+    tr_policy: "Order", pol_best_score: "Best score", pol_value: "Value for money",
     pol_best_score_h: "Highest score at this effort, whatever it costs.",
-    pol_value_h: "Score divided by price, free models first, like the ranking page.",
+    pol_value_h: "Score divided by price; free and plan-covered models count as priceless.",
+    dir_desc: "Best first", dir_asc: "Worst first", tr_first: "First",
+    tr_first_h: "Kinds of access served first, in the order you click them. The others follow, mixed.",
+    grp_plan: "Subscriptions", grp_api: "API tokens", grp_free: "Free",
     tr_claude_native: "native, your claude.ai login", tr_claude_off: "Claude first is off",
     st_available: "available", st_paused_until: "paused until {t}", st_pinned: "in use",
     rs_quota_allowance: "quota spent", rs_quota_credits: "credits spent", rs_rate_limited: "rate limited", rs_overloaded: "overloaded",
@@ -64,10 +66,12 @@
     e_max: "Max", e_xhigh: "Très haut", e_high: "Haut", e_medium: "Moyen", e_low: "Bas", e_minimal: "Minimal", e_none: "Aucun",
     tr_row_label: "Tier {tier}", tr_in_model: "Visible dans /model", tr_not_in_model: "Absent de /model",
     tr_band: "Score de {low} à {high}", tr_band_top: "Score de {low} et plus", tr_band_bottom: "Score sous {high}", tr_band_ref: "référence {model} · {score}",
-    tr_policy: "Ordre", pol_free_first: "Gratuit et forfait d'abord", pol_best_score: "Meilleur score", pol_value: "Rapport qualité/prix",
-    pol_free_first_h: "Gratuit, puis inclus dans un forfait que tu as, puis payé au token ; le meilleur score d'abord dans chaque groupe.",
+    tr_policy: "Ordre", pol_best_score: "Meilleur score", pol_value: "Rapport qualité/prix",
     pol_best_score_h: "Le meilleur score à cet effort, quel qu'en soit le prix.",
-    pol_value_h: "Score divisé par le prix, le gratuit en tête, comme la page du classement.",
+    pol_value_h: "Score divisé par le prix ; le gratuit et l'inclus dans un abonnement comptent comme sans prix.",
+    dir_desc: "Meilleur d'abord", dir_asc: "Pire d'abord", tr_first: "En premier",
+    tr_first_h: "Les types d'accès servis en premier, dans l'ordre où tu cliques. Les autres suivent, mélangés.",
+    grp_plan: "Abonnements", grp_api: "Jetons API", grp_free: "Gratuits",
     tr_claude_native: "natif, ton login claude.ai", tr_claude_off: "Claude d'abord est désactivé",
     st_available: "disponible", st_paused_until: "en pause jusqu'à {t}", st_pinned: "en service",
     rs_quota_allowance: "quota épuisé", rs_quota_credits: "crédits épuisés", rs_rate_limited: "débit limité", rs_overloaded: "surchargé",
@@ -121,7 +125,33 @@ const TIER_ROWS = ["fable", "opus", "sonnet", "haiku"];
 const TIER_NAME = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const TIER_HUE = { fable: "#d4a017", opus: "#7055f0", sonnet: "#0d8c9c", haiku: "#11905e" };
 const EFFORTS = ["max", "xhigh", "high", "medium", "low", "minimal", "none"];
-const POLICIES = ["free_first", "best_score", "value"];
+const POLICIES = ["best_score", "value"];
+const GROUPS = ["plan", "api", "free"];
+
+/** The order controls of a tier: measure, direction, and the kinds of access served first. */
+function orderControls(t) {
+  const cfg = TS.cfg;
+  const policy = POLICIES.includes(cfg.policy[t]) ? cfg.policy[t] : "best_score";
+  const dir = cfg.dir?.[t] || "desc";
+  const prio = cfg.priority?.[t] || [];
+  const set = (key, value) => saveTierConfig({ [key]: { fable: null, opus: null, sonnet: null, haiku: null, ...cfg[key], [t]: value } });
+  const dirBtn = el("button", { class: "btn flat sm tr-dir", type: "button", onclick: () => set("dir", dir === "desc" ? "asc" : "desc") },
+    icon("down"), _tr("dir_" + dir));
+  if (dir === "asc") dirBtn.classList.add("asc");
+  return el("div", { class: "tr-order" },
+    el("div", { class: "tr-order-line" },
+      el("span", { class: "name", text: _tr("tr_policy") }),
+      segmented({ value: policy, options: POLICIES.map((p) => ({ value: p, label: _tr("pol_" + p) })), onChange: (v) => set("policy", v) }),
+      tipped(dirBtn, _tr("pol_" + policy + "_h"))),
+    el("div", { class: "tr-order-line" },
+      tipped(el("span", { class: "name", text: _tr("tr_first") }), _tr("tr_first_h")),
+      el("div", { class: "tr-groups" }, ...GROUPS.map((g) => {
+        const at = prio.indexOf(g);
+        return el("button", { class: "tr-group" + (at >= 0 ? " on" : ""), type: "button",
+          onclick: () => set("priority", at >= 0 ? prio.filter((x) => x !== g) : [...prio, g]) },
+          at >= 0 ? el("span", { class: "tr-group-n", text: String(at + 1) }) : null, _tr("grp_" + g));
+      }))));
+}
 
 const TS = { view: "rows", mode: "auto", effort: null, cfg: null, cands: {}, quota: null, ranking: null, loading: false, error: null };
 
@@ -207,7 +237,7 @@ function renderTierScreen() {
   const cfg = TS.cfg;
   const partial = partialPlanProviders();
   fill(root,
-    pageHead(_tr("tr_title"), _tr("tr_sub"), [headBtn("gift", _tr("tr_plans"), () => openPlans())]),
+    pageHead(_tr("tr_title"), _tr("tr_sub"), []),
     el("div", { class: "toolbar tr-toolbar" },
       el("div", { class: "pills tr-efforts", role: "radiogroup", "aria-label": _tr("tr_effort"), "data-tip": _tr("tr_effort_help") },
         ...EFFORTS.map((e) => el("button", {
@@ -272,13 +302,7 @@ function tierCard(t) {
         el("span", { class: "muted small", text: "Auto" }),
         tipped(toggle({ checked: !!cfg.auto[t], onChange: (v) => saveTierConfig({ auto: { ...cfg.auto, [t]: v } }) }), _tr(cfg.auto[t] ? "tr_in_model" : "tr_not_in_model")))),
     el("div", { class: "c-body" },
-      el("div", { class: "fact tr-policy" },
-        el("span", { class: "name", text: _tr("tr_policy") }),
-        select({
-          value: cfg.policy[t],
-          options: POLICIES.map((p) => ({ value: p, label: _tr("pol_" + p), help: _tr("pol_" + p + "_h") })),
-          onChange: (v) => saveTierConfig({ policy: { ...cfg.policy, [t]: v } }),
-        })),
+      orderControls(t),
       el("div", { class: "tr-list" }, claude, ...autoRows,
         list.length > 8 ? el("button", { class: "btn flat sm tr-moreall", type: "button", onclick: () => {
           TS.expanded ||= new Set(); if (expanded) TS.expanded.delete(t); else TS.expanded.add(t); renderPage();
@@ -380,38 +404,4 @@ async function openPicker(t) {
   });
 }
 
-async function openPlans() {
-  let p;
-  try { p = await call("plans.get"); } catch (e) { toast(String(e), "bad"); return; }
-  const owned = new Set(p.owned.map((x) => x.provider_key + "|" + x.plan));
-  const implied = new Set(p.implied.map((x) => x.provider_key + "|" + x.plan));
-  const byProv = {};
-  for (const pl of p.available) (byProv[pl.provider_key] ||= []).push(pl);
-  const en = typeof lang !== "undefined" && lang === "en";
-  const body = el("div", { class: "tr-plans" },
-    el("p", { class: "muted small", text: _tr("tr_plans_help") }),
-    ...Object.entries(byProv).sort(([a], [b]) => a.localeCompare(b)).map(([pk, pls]) => el("div", { class: "tr-plan-group" },
-      el("div", { class: "tr-plan-prov", text: pk }),
-      ...pls.map((pl) => {
-        const k = pk + "|" + pl.plan;
-        const isImplied = implied.has(k);
-        const cb = toggle({ checked: owned.has(k) || isImplied, disabled: isImplied, onChange: (v) => { if (v) owned.add(k); else owned.delete(k); } });
-        const warn = pl.cli_ok === "no" ? _tr("tr_plans_cli_no") : pl.cli_ok === "partial" ? _tr("tr_plans_cli_partial") : "";
-        return el("div", { class: "tr-plan" },
-          cb,
-          el("span", { class: "tr-name", text: en ? pl.plan_en || pl.plan : pl.plan }),
-          el("span", { class: "muted small", text: en ? pl.price_en || pl.price : pl.price }),
-          isImplied ? badge(_tr("tr_plans_implied"), "go") : warn ? badge(warn, pl.cli_ok === "no" ? "warn" : "caution") : null);
-      }))));
-  modal({
-    title: _tr("tr_plans_title"), wide: true, body,
-    actions: [
-      { label: _tr("tr_cancel") },
-      { label: _tr("tr_save"), primary: true, onClick: () => act(async () => {
-        await call("plans.set", { owned: [...owned].map((k) => { const [provider_key, plan] = k.split("|"); return { provider_key, plan }; }) });
-        await loadTierRows(); renderPage();
-      }, _tr("tr_saved")) },
-    ],
-  });
-}
 

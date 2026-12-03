@@ -172,6 +172,10 @@ pub struct Host {
     pub created_at: String,
     pub updated_at: String,
     pub last_sync: Option<String>,
+    /// The subscription this account has, as the ranking export names it
+    /// (`OpenCode Go`, `Copilot Pro`, …); none = free and paid per token.
+    #[serde(default)]
+    pub plan: Option<String>,
 }
 
 impl Default for Host {
@@ -189,6 +193,7 @@ impl Default for Host {
             created_at: String::new(),
             updated_at: String::new(),
             last_sync: None,
+            plan: None,
         }
     }
 }
@@ -237,7 +242,34 @@ impl Host {
             created_at: now.clone(),
             updated_at: now,
             last_sync: None,
+            plan: None,
         }
+    }
+
+    /// The ranking's provider key for this account (`oc`, `copilot`, …),
+    /// read from its kind or, for a preset, its address.
+    pub fn provider_key(&self) -> Option<&'static str> {
+        Some(match self.kind {
+            HostKind::OpenRouter => "or",
+            HostKind::OpenCode => "oc",
+            HostKind::Copilot => "copilot",
+            HostKind::Grok => "xai",
+            HostKind::OpenAI => "openai",
+            HostKind::Mistral => "mistral",
+            HostKind::Antigravity => "google",
+            HostKind::CodeBuddy => "tencent",
+            _ => {
+                let base = self.base_url.as_deref()?.trim_end_matches('/');
+                let preset = catalog::PRESETS
+                    .iter()
+                    .find(|p| p.base_url.is_some_and(|u| u.trim_end_matches('/') == base))?;
+                match preset.key {
+                    "alibaba-qwen" => "alibaba",
+                    "microsoft-foundry" => "microsoft",
+                    key => key,
+                }
+            }
+        })
     }
 
     pub fn base_url(&self) -> Result<String> {

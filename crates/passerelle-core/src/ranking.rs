@@ -98,6 +98,10 @@ pub struct Plan {
     pub plan: String,
     #[serde(default)]
     pub plan_en: String,
+    #[serde(default)]
+    pub price: String,
+    #[serde(default)]
+    pub price_en: String,
     /// `"all"` or a list of ranking row ids.
     #[serde(default)]
     pub covers: Covers,
@@ -745,10 +749,11 @@ pub fn candidates(
     ranking: &Ranking,
     tier: Tier,
     effort: &str,
-    policy: crate::config::TierPolicy,
+    order: impl Into<crate::config::TierOrder>,
     handpicked: &[String],
     ctx: &RowContext<'_>,
 ) -> (Option<Band>, Vec<Candidate>, Vec<Excluded>) {
+    let order = order.into();
     let band = ranking.band(tier, effort);
     // Every ranking row that reached a catalog model, with its score.
     let matches = ranking.matches(ctx.hosts, ctx.catalog);
@@ -898,18 +903,38 @@ pub fn candidates(
                 .then_with(|| confidence_rank(&a.6).cmp(&confidence_rank(&b.6)))
                 .then_with(|| a.0.key.cmp(&b.0.key))
         };
-        out.sort_by(|a, b| match policy {
-            crate::config::TierPolicy::BestScore => desc(a.1, b.1).then_with(|| tie(a, b)),
-            crate::config::TierPolicy::FreeFirst => {
-                a.2.cmp(&b.2)
-                    .then_with(|| desc(a.1, b.1))
-                    .then_with(|| tie(a, b))
+        use crate::config::{AccessGroup, SortDir, TierPolicy};
+        // The kinds of access asked first come first, in their order; the
+        // others share the last place.
+        let group = |access: Access| match access {
+            Access::Plan => AccessGroup::Plan,
+            Access::Paid => AccessGroup::Api,
+            Access::Free | Access::FreeQuota => AccessGroup::Free,
+        };
+        let rank = |access: Access| {
+            order
+                .priority
+                .iter()
+                .position(|g| *g == group(access))
+                .unwrap_or(order.priority.len())
+        };
+        let measure = |a: &Entry, b: &Entry| {
+            let best_first = match order.policy {
+                TierPolicy::BestScore => desc(a.1, b.1),
+                // Equal value means either two priceless models or none
+                // priced: the better score then decides.
+                TierPolicy::Value => desc(a.4, b.4).then_with(|| desc(a.1, b.1)),
+            };
+            match order.dir {
+                SortDir::Desc => best_first,
+                SortDir::Asc => best_first.reverse(),
             }
-            // Equal value means either two free models or none priced: the
-            // better score then decides.
-            crate::config::TierPolicy::Value => desc(a.4, b.4)
-                .then_with(|| desc(a.1, b.1))
-                .then_with(|| tie(a, b)),
+        };
+        out.sort_by(|a, b| {
+            rank(a.2)
+                .cmp(&rank(b.2))
+                .then_with(|| measure(a, b))
+                .then_with(|| tie(a, b))
         });
     } else {
         out.sort_by(|a, b| {
@@ -1291,14 +1316,7 @@ mod tests {
         let ranking = tiers_ranking();
         let (hosts, catalog) = world();
         let ctx = row_context(&hosts, &catalog);
-        let (band, list, _) = candidates(
-            &ranking,
-            Tier::Opus,
-            "high",
-            crate::config::TierPolicy::FreeFirst,
-            &[],
-            &ctx,
-        );
+        let (band, list, _) = candidates(&ranking, Tier::Opus, "high", free_first(), &[], &ctx);
         let band = band.unwrap();
         assert_eq!(band.low, 45.0);
         assert_eq!(band.high, 55.0);
@@ -1311,6 +1329,34 @@ mod tests {
         assert_eq!(list[1].access, Access::FreeQuota);
         assert_eq!(list[2].key, "openrouter-1/qwen/cheap");
         assert_eq!(list[2].access, Access::Paid);
+    }
+
+    #[test]
+    fn a_priority_puts_its_kind_of_access_first_and_asc_reverses() {
+        use crate::config::{AccessGroup, SortDir, TierOrder, TierPolicy};
+        let ranking = tiers_ranking();
+        let (hosts, catalog) = world();
+        let ctx = row_context(&hosts, &catalog);
+        let api_first = TierOrder {
+            priority: vec![AccessGroup::Api],
+            ..Default::default()
+        };
+        let (_, list, _) = candidates(&ranking, Tier::Opus, "high", api_first, &[], &ctx);
+        assert_eq!(list[0].access, Access::Paid);
+        let (_, best, _) = candidates(
+            &ranking,
+            Tier::Opus,
+            "high",
+            TierPolicy::BestScore,
+            &[],
+            &ctx,
+        );
+        let asc = TierOrder {
+            dir: SortDir::Asc,
+            ..Default::default()
+        };
+        let (_, worst, _) = candidates(&ranking, Tier::Opus, "high", asc, &[], &ctx);
+        assert_eq!(worst.first().unwrap().key, best.last().unwrap().key);
     }
 
     #[test]
@@ -1428,14 +1474,7 @@ mod tests {
             allow_partial_plans: false,
             disabled: &[],
         };
-        let (_, list, _) = candidates(
-            &ranking,
-            Tier::Opus,
-            "high",
-            crate::config::TierPolicy::FreeFirst,
-            &[],
-            &ctx,
-        );
+        let (_, list, _) = candidates(&ranking, Tier::Opus, "high", free_first(), &[], &ctx);
         let kimi = list.iter().find(|c| c.key == "opencode-1/kimi-k3").unwrap();
         assert_eq!(kimi.access, Access::Plan);
         assert_eq!(kimi.plan, Some(("oc".to_string(), "Zen".to_string())));
@@ -1622,10 +1661,10 @@ mod tests {
         );
         let ctx = row_context(&hosts, &catalog);
         for policy in [
-            crate::config::TierPolicy::BestScore,
-            crate::config::TierPolicy::FreeFirst,
+            crate::config::TierOrder::from(crate::config::TierPolicy::BestScore),
+            free_first(),
         ] {
-            let (_, list, _) = candidates(&ranking, Tier::Opus, "high", policy, &[], &ctx);
+            let (_, list, _) = candidates(&ranking, Tier::Opus, "high", policy.clone(), &[], &ctx);
             assert_eq!(list[0].key, "opencode-1/astra", "{policy:?}");
             assert_eq!(list[1].key, "opencode-1/astra-pro");
         }
@@ -1636,14 +1675,7 @@ mod tests {
         let ranking = tiers_ranking();
         let (hosts, catalog) = world();
         let ctx = row_context(&hosts, &catalog);
-        let (_, list, _) = candidates(
-            &ranking,
-            Tier::Opus,
-            "high",
-            crate::config::TierPolicy::FreeFirst,
-            &[],
-            &ctx,
-        );
+        let (_, list, _) = candidates(&ranking, Tier::Opus, "high", free_first(), &[], &ctx);
         let first = &list[0];
         // `label` is the ranking's name, `catalog_label` the provider-prefixed
         // one: the GUI can show either without trimming strings itself.
@@ -1652,6 +1684,15 @@ mod tests {
         assert_eq!(first.provider_key, "or");
         // A host always has a label in practice; the id is the fallback.
         assert_eq!(first.host_label, "OpenRouter");
+    }
+
+    /// Free first, then plans, then paid per token: what `free_first` was.
+    fn free_first() -> crate::config::TierOrder {
+        use crate::config::AccessGroup;
+        crate::config::TierOrder {
+            priority: vec![AccessGroup::Free, AccessGroup::Plan, AccessGroup::Api],
+            ..Default::default()
+        }
     }
 
     fn model_ref(host_id: &str, upstream_id: &str, label: &str) -> crate::catalog::ModelRef {

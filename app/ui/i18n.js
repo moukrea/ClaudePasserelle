@@ -149,7 +149,9 @@ const I18N = {
 
     // usage
     usage_sub_loading: "Request log.", usage_loading: "Loading the log…", today: "Today",
-    usage_sub: "Native + provider log. Prompts are never recorded.",
+    usage_sub: "Native and provider requests. Prompts are never recorded.",
+    usage_models: "Models that answered", usage_models_hidden: "{n} under 1 % not shown", usage_last: "Last 10 requests",
+    n_requests_one: "1 request", n_requests_other: "{n} requests",
     reload_log: "Reload the log", clear_log: "Clear the log",
     st_requests: "Requests", st_tokens: "Tokens", st_cache: "Cache", st_cost: "Cost",
     tokens_in_out: "{i} in · {o} out", cache_read_written: "{r} read · {w} written", per_catalog: "from the catalog",
@@ -347,7 +349,9 @@ const I18N = {
 
     // usage
     usage_sub_loading: "Journal des requêtes.", usage_loading: "Chargement du journal…", today: "Aujourd'hui",
-    usage_sub: "Journal natif + fournisseurs. Les prompts ne sont jamais enregistrés.",
+    usage_sub: "Requêtes natives et fournisseurs. Les prompts ne sont jamais enregistrés.",
+    usage_models: "Modèles qui ont répondu", usage_models_hidden: "{n} sous 1 % non affichés", usage_last: "10 dernières requêtes",
+    n_requests_one: "1 requête", n_requests_other: "{n} requêtes",
     reload_log: "Recharger le journal", clear_log: "Vider le journal",
     st_requests: "Requêtes", st_tokens: "Tokens", st_cache: "Cache", st_cost: "Coût",
     tokens_in_out: "{i} in · {o} out", cache_read_written: "{r} lus · {w} écrits", per_catalog: "selon le catalogue",

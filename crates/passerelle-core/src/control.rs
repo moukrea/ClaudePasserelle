@@ -553,6 +553,13 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
                     host.enabled = enabled;
                 }
+                if let Some(plan) = params.get("plan") {
+                    host.plan = plan
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string);
+                }
                 if let Some(base) = params.get("base_url").and_then(Value::as_str) {
                     host.base_url = if base.trim().is_empty() {
                         None
@@ -578,6 +585,15 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     st.vault.set(secret_key, key.trim().to_string());
                 }
                 save_vault(&mut st)?;
+            }
+            if params.get("plan").is_some() {
+                // A plan chosen on the account replaces one declared for the
+                // whole provider before plans moved onto accounts.
+                if let Some(key) = updated.provider_key() {
+                    st.config.plans.retain(|p| p.provider_key != key);
+                    let path = st.paths.config_file();
+                    st.config.save(&path)?;
+                }
             }
             save_hosts(&mut st)?;
             st.rebuild_aliases();
@@ -1759,15 +1775,15 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 .get(tier)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            let policy = st
-                .config
-                .tier_rows
-                .policy
-                .get(tier)
-                .copied()
-                .unwrap_or_default();
-            let (band, candidates, excluded) =
-                crate::ranking::candidates(&st.ranking, tier, &effort, policy, &handpicked, &ctx);
+            let order = st.config.tier_rows.order(tier);
+            let (band, candidates, excluded) = crate::ranking::candidates(
+                &st.ranking,
+                tier,
+                &effort,
+                order.clone(),
+                &handpicked,
+                &ctx,
+            );
             let now = crate::ranking::now_ms();
             let candidates: Vec<Value> = candidates
                 .into_iter()
@@ -1797,7 +1813,9 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 "tier": tier.as_str(),
                 "mode": mode.as_str(),
                 "effort": effort,
-                "policy": policy,
+                "policy": order.policy,
+                "dir": order.dir,
+                "priority": order.priority,
                 "band": band,
                 "claude": claude_entry(&st, tier),
                 "candidates": candidates,
@@ -1923,7 +1941,16 @@ pub fn owned_and_implied(
             plan: String::new(),
         });
     }
-    (st.config.plans.clone(), implied)
+    let mut owned = st.config.plans.clone();
+    for host in st.hosts.enabled() {
+        if let (Some(key), Some(plan)) = (host.provider_key(), host.plan.as_ref()) {
+            owned.push(OwnedPlan {
+                provider_key: key.into(),
+                plan: plan.clone(),
+            });
+        }
+    }
+    (owned, implied)
 }
 
 /// The native entry of a row: the Claude model of that tier, and whether it

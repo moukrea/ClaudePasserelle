@@ -232,7 +232,7 @@ fn row_window(
         } else {
             Vec::new()
         };
-        let policy = tier_rows.policy.get(tier).copied().unwrap_or_default();
+        let policy = tier_rows.order(tier);
         let ctx = crate::ranking::RowContext {
             hosts,
             catalog: cache,

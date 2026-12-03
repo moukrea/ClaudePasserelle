@@ -72,6 +72,7 @@ const ICON = {
   alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
   x: "M18 6 6 18M6 6l12 12",
   down: "M6 9l6 6 6-6",
+  right: "M9 6l6 6-6 6",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   search: "M21 21l-4.3-4.3M10.5 18a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z",
   globe: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10z",
@@ -214,7 +215,7 @@ function providerMeta(kind) {
     custom_anthropic: { icon: "globe", hue: "#0f766e" },
     anthropic_native: { icon: "spark", hue: "#e0532d" },
     open_code: { icon: "box", hue: "#3b82f6" },
-    copilot: { icon: "key", hue: "#24292f" },
+    copilot: { icon: "key", hue: "#8b949e" },
     grok: { icon: "spark", hue: "#1d9bf0" },
     codebuddy: { icon: "box", hue: "#00b96b" },
     antigravity: { icon: "globe", hue: "#4285f4" },
@@ -828,7 +829,9 @@ function renderUsage() {
       stat(tr("st_cache"), hit, tr("cache_read_written", { r: fmtNum(sum.cache_read_tokens), w: fmtNum(sum.cache_write_tokens) })),
       stat(tr("st_cost"), cost, tr("per_catalog")),
     ),
+    modelShare(sum.by_served || sum.by_model || {}),
     records.length ? el("div", { class: "panel" },
+      el("div", { class: "us-share-h us-last-h" }, el("span", { class: "us-share-t", text: tr("usage_last") })),
       el("div", { class: "prow use h" },
         el("span", { text: tr("col_time") }),
         el("span", { text: tr("col_model") }),
@@ -844,10 +847,29 @@ function renderUsage() {
     ),
   );
 }
+/** Which models answered, as a share of the requests; below 1 % they are left out. */
+function modelShare(counts) {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  const rows = Object.entries(counts).map(([id, n]) => ({ id, n, share: n / total })).sort((a, b) => b.n - a.n);
+  const shown = rows.filter((r) => r.share >= 0.01);
+  const hidden = rows.length - shown.length;
+  const top = shown[0]?.share || 1;
+  const name = (id) => /^claude-[a-z]+-\d/.test(id) ? claudeName(id) : displayModel(id).replace(/^[\w.-]+\//, "");
+  const pct = (x) => x >= 0.1 ? `${Math.round(x * 100)} %` : `${dec((x * 100).toFixed(1))} %`;
+  return el("div", { class: "panel us-share" },
+    el("div", { class: "us-share-h" },
+      el("span", { class: "us-share-t", text: tr("usage_models") }),
+      el("span", { class: "muted small", text: hidden ? tr("usage_models_hidden", { n: hidden }) : trn("n_requests", total) })),
+    ...shown.map((r) => el("div", { class: "us-bar", "data-tip": r.id, "data-tip-sub": `${trn("n_requests", r.n)} · ${pct(r.share)}` },
+      el("span", { class: "us-bar-name ellipsis", text: name(r.id) }),
+      el("span", { class: "us-bar-track" }, el("span", { class: "us-bar-fill", style: `width:${Math.max(0.6, (r.share / top) * 100)}%` })),
+      el("span", { class: "us-bar-val", text: pct(r.share) }))));
+}
 async function loadUsage() {
   S.usageLoading = true;
   try {
-    const [summary, records] = await Promise.all([call("usage.summary", { limit: 10000 }), call("usage.records", { limit: 200 })]);
+    const [summary, records] = await Promise.all([call("usage.summary", { limit: 10000 }), call("usage.records", { limit: 10 })]);
     S.usage = { summary, records: Array.isArray(records) ? records : [] };
   } catch (e) {
     S.usage = { summary: {}, records: [] };

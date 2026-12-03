@@ -267,12 +267,14 @@ async fn route(proxy: Arc<Proxy>, req: Request) -> Result<Response> {
             let decision = if model.starts_with(crate::settings::claude::ALIAS_PREFIX) {
                 match alias_route(&proxy.state, &model) {
                     Some(route) => RouteDecision::Route(route),
-                    None => return Ok(api_error(
-                        StatusCode::NOT_FOUND,
-                        format!(
+                    None => {
+                        return Ok(api_error(
+                            StatusCode::NOT_FOUND,
+                            format!(
                             "Claude Passerelle model {model:?} is not available; refresh /model"
                         ),
-                    )),
+                        ))
+                    }
                 }
             } else if class == crate::config::RequestClass::Main {
                 // Explicit native selection: untouched.
@@ -333,7 +335,7 @@ async fn forward_tier_row(
         } else {
             Vec::new()
         };
-        let policy = rows.policy.get(tier).copied().unwrap_or_default();
+        let policy = rows.order(tier);
         let ctx = crate::ranking::RowContext {
             hosts: &st.hosts,
             catalog: &st.catalog,

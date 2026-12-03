@@ -143,10 +143,34 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
     } else {
         ("ok", None, None, false, None)
     };
+    // The plans this account can have, free ones included, and the one it
+    // has (or the one declared for its provider before plans moved here).
+    let provider_key = host.provider_key();
+    let plans: Vec<Value> = st
+        .ranking
+        .snapshot
+        .plans
+        .iter()
+        .filter(|p| Some(p.provider_key.as_str()) == provider_key)
+        .map(|p| {
+            json!({ "plan": p.plan, "plan_en": p.plan_en, "price": p.price,
+                    "price_en": p.price_en, "cli_ok": p.cli_ok })
+        })
+        .collect();
+    let plan = host.plan.clone().or_else(|| {
+        st.config
+            .plans
+            .iter()
+            .find(|p| Some(p.provider_key.as_str()) == provider_key)
+            .map(|p| p.plan.clone())
+    });
     json!({
         "id": host.id,
         "kind": host.kind,
         "label": host.label,
+        "provider_key": provider_key,
+        "plan": plan,
+        "plans": plans,
         "enabled": host.enabled,
         "auth": host.auth,
         "base_url": host.base_url,
@@ -159,7 +183,7 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         "until": until,
         "reset_known": reset_known,
         "paused_models": pauses.len(),
-        "last_error": error,
+        "last_error": error.as_deref().map(readable_error),
         "credits": Value::Null,
     })
 }
@@ -258,7 +282,43 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
     }
     let mut out = result;
     out["model"] = json!(key);
+    if let Some(error) = out.get("error").filter(|e| !e.is_null()) {
+        out["error"] = json!(error_text(error));
+    }
     Ok(out)
+}
+
+/// `HTTP 429: {"error":{"message":"…"}}` → `HTTP 429 · …`.
+fn readable_error(raw: &str) -> String {
+    match raw.split_once(": ") {
+        Some((status, body)) if status.starts_with("HTTP ") => {
+            let words = error_text(&json!(body));
+            if words.is_empty() {
+                status.to_string()
+            } else {
+                format!("{status} · {words}")
+            }
+        }
+        _ => error_text(&json!(raw)),
+    }
+}
+
+/// The words of a provider's error, out of the JSON it is often wrapped in
+/// (`{"error":{"message":…}}`, `{"message":…,"type":…}`, a string of either).
+pub fn error_text(error: &Value) -> String {
+    match error {
+        Value::String(s) => match serde_json::from_str::<Value>(s.trim()) {
+            Ok(inner) if inner.is_object() => error_text(&inner),
+            _ => s.trim().to_string(),
+        },
+        Value::Object(map) => ["message", "error", "detail", "error_description"]
+            .iter()
+            .find_map(|k| map.get(*k).filter(|v| !v.is_null()))
+            .map(error_text)
+            .unwrap_or_else(|| error.to_string()),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
 }
 
 /// The Models screen: every model of the ranking, best first at `effort`,
@@ -387,4 +447,19 @@ pub fn ranked_models(st: &AppState, effort: &str) -> Value {
     unranked.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     ranked.extend(unranked);
     json!({ "effort": effort, "models": ranked })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_reads_as_its_message() {
+        let wrapped =
+            json!(r#"{"message":"Free usage limit reached.","type":"FreeUsageLimitError"}"#);
+        assert_eq!(error_text(&wrapped), "Free usage limit reached.");
+        let nested = json!({"error": {"message": "Invalid key", "code": 401}});
+        assert_eq!(error_text(&nested), "Invalid key");
+        assert_eq!(error_text(&json!("plain words")), "plain words");
+    }
 }

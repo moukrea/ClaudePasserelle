@@ -1,21 +1,100 @@
-#!/usr/bin/env bash
-# Source installer for Passerelle (Linux/macOS).
+#!/bin/sh
+# Passerelle installer for Linux. Installs or updates, for the current user only.
 #
-# Builds the daemon and the Tauri app, then lets the daemon install itself,
-# the app, the user service and the Claude Code integration. It backs up
-# ~/.claude/settings.json before touching it.
-set -euo pipefail
+#   curl -fsSL https://github.com/moukrea/passerelle/releases/latest/download/install.sh | sh
+#
+# The daemon then installs itself, the app, the user service and the Claude Code integration
+# (`passerelle install`), backing up ~/.claude/settings.json before touching it.
+#
+# Options (environment):
+#   PASSERELLE_VERSION=1.2.3     a given release instead of the latest
+#   PASSERELLE_ARCHIVE=path      install from a local archive (development)
+#   PASSERELLE_NO_LAUNCH=1       do not open the app at the end
+set -eu
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+REPO="moukrea/passerelle"
 
-if ! command -v cargo >/dev/null 2>&1; then
-  echo "cargo is required: https://rustup.rs" >&2
-  exit 1
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+warn() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
+die() { printf '\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+
+fetch() { # url dest
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+  else die "curl or wget is needed"; fi
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+os=$(uname -s)
+arch=$(uname -m)
+case "$os" in
+  Linux)
+    [ "$arch" = "x86_64" ] || die "Linux $arch is not supported yet (x86_64 only)."
+    asset="passerelle-linux-x86_64.tar.gz" ;;
+  *) die "$os is not supported by this script yet: build from source, see https://github.com/$REPO/blob/main/CONTRIBUTING.md" ;;
+esac
+
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+  die "Passerelle runs as a systemd user service, and no systemd user session was found."
 fi
 
-echo "Building passerelle and passerelle-app (release)…"
-cargo build --release -p passerelle -p passerelle-app
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
 
-echo "Installing the binary, the GUI, the user service and Claude Code settings…"
-exec "$ROOT/target/release/passerelle" install
+if [ -n "${PASSERELLE_ARCHIVE:-}" ]; then
+  cp "$PASSERELLE_ARCHIVE" "$tmp/$asset"
+else
+  if [ -n "${PASSERELLE_VERSION:-}" ]; then
+    base="https://github.com/$REPO/releases/download/v${PASSERELLE_VERSION#v}"
+  else
+    base="https://github.com/$REPO/releases/latest/download"
+  fi
+  say "Downloading Passerelle…"
+  fetch "$base/$asset" "$tmp/$asset"
+  fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+  want=$(grep " $asset\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)
+  [ -n "$want" ] && [ "$want" = "$(sha256 "$tmp/$asset")" ] || die "the download is corrupted (checksum mismatch)"
+fi
+mkdir "$tmp/x"
+tar -xzf "$tmp/$asset" -C "$tmp/x"
+
+command -v claude >/dev/null 2>&1 || warn "Claude Code (claude) was not found on this machine: install it first, Passerelle routes its requests."
+
+bin="$HOME/.local/bin"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+mkdir -p "$data/icons/hicolor/256x256/apps" "$data/icons/hicolor/scalable/apps"
+cp "$tmp/x/passerelle.png" "$data/icons/hicolor/256x256/apps/passerelle.png"
+cp "$tmp/x/passerelle.svg" "$data/icons/hicolor/scalable/apps/passerelle.svg"
+touch "$data/icons/hicolor" "$data/icons/hicolor/scalable/apps" "$data/icons/hicolor/256x256/apps"
+gtk-update-icon-cache -q -t -f "$data/icons/hicolor" >/dev/null 2>&1 || true
+
+# The daemon copies itself and the app to ~/.local/bin, writes the desktop entry and the
+# systemd user service, waits for the proxy to answer, then wires Claude Code.
+say "Installing Passerelle…"
+"$tmp/x/passerelle" install || die "passerelle install failed; run '$bin/passerelle doctor' for details"
+update-desktop-database "$data/applications" >/dev/null 2>&1 || true
+
+# The window needs WebKitGTK 4.1.
+if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4.1'; then
+  warn "The window needs WebKitGTK 4.1. Install it with your package manager, for example:"
+  warn "  Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0    Fedora: sudo dnf install webkit2gtk4.1    Arch: sudo pacman -S webkit2gtk-4.1"
+fi
+
+case ":$PATH:" in *":$bin:"*) ;; *) warn "Add $bin to your PATH to use the 'passerelle' command." ;; esac
+
+if [ -z "${PASSERELLE_NO_LAUNCH:-}" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+  pkill -x passerelle-app 2>/dev/null || true
+  sleep 1
+  if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --user --collect --quiet --unit "passerelle-app-$$" "$bin/passerelle-app" >/dev/null 2>&1 \
+      || (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
+  else
+    (nohup "$bin/passerelle-app" >/dev/null 2>&1 &)
+  fi
+fi
+
+say "Passerelle is installed. New Claude Code sessions go through it."

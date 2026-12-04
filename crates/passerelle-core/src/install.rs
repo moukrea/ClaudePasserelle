@@ -62,6 +62,28 @@ pub async fn install(paths: &Paths, config: &mut Settings, opts: &InstallOptions
         actions.push("service install skipped".into());
     }
 
+    // The running daemon writes `/model` itself: it holds the ranking, so the
+    // tier rows are kept. Built here, from the files alone, they would be
+    // lost at every install and update.
+    if crate::control::call(paths, "picker.apply", json!({}))
+        .await
+        .is_ok()
+    {
+        actions.push("model picker written by the service".into());
+        let status = claude::status(&paths.claude_settings_file(), &base_url)?;
+        if !crate::claude_mod::status(paths, config)?.installed {
+            actions.push(
+                "Claude Code mod available for third-party models: passerelle mod install".into(),
+            );
+        }
+        return Ok(json!({
+            "ok": true,
+            "base_url": base_url,
+            "settings": status,
+            "actions": actions,
+        }));
+    }
+
     let build = {
         let hosts = Hosts::load(&paths.hosts_file())?;
         let catalog = CatalogCache::load(&paths.models_cache())?;

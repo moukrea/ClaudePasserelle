@@ -104,6 +104,14 @@ fn apply_update() -> Result<(), String> {
                 cmd.arg(format!("--setenv={k}={v}"));
             }
         }
+        // The installer's output goes to update.log, as on the other systems.
+        let paths = Paths::from_env();
+        if std::fs::create_dir_all(&paths.state).is_ok() {
+            let log = paths.update_log();
+            let _ = std::fs::write(&log, b"");
+            cmd.arg(format!("--property=StandardOutput=file:{}", log.display()))
+                .arg(format!("--property=StandardError=file:{}", log.display()));
+        }
         cmd.arg(&program).args(&args);
         if cmd
             .stdin(Stdio::null())

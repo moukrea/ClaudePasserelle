@@ -357,18 +357,7 @@ function modal({ title, body, actions = [], wide = false, onClose = null }) {
   const box = el("div", { class: "modal" + (wide ? " wide" : "") + (actions.length ? "" : " no-foot"), role: "dialog", "aria-modal": "true" },
     el("div", { class: "m-head" }, el("h3", { text: title }), x),
     el("div", { class: "m-body" }, body),
-    el("div", { class: "m-foot" }, ...actions.map((a) =>
-      el("button", {
-        class: "btn" + (a.primary ? " ink" : "") + (a.danger ? " danger" : ""), type: "button", disabled: !!a.disabled,
-        onclick: async () => {
-          if (a.onClick) {
-            const keep = await a.onClick();
-            if (keep === false) return;
-          }
-          close();
-        },
-      }, a.icon ? icon(a.icon) : null, a.label)
-    )),
+    el("div", { class: "m-foot" }),
   );
   const scrim = el("div", { class: "scrim", onmousedown: (e) => { if (e.target === scrim) close(); } }, box);
   function close() {
@@ -400,6 +389,8 @@ function modal({ title, body, actions = [], wide = false, onClose = null }) {
     // An installing dialog cannot be closed: the installer closes the window.
     setClosable: (on) => { closable = on; x.hidden = !on; scrim.onmousedown = on ? (e) => { if (e.target === scrim) close(); } : null; },
   };
+  // Every action, first ones included, gets the dialog's api (showUpdate's install needs it).
+  fill(foot, ...actions.map(actionBtn));
   return api;
 }
 function field(label, input) { return el("label", { class: "field" }, el("span", { class: "flabel", text: label }), input); }

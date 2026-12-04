@@ -42,6 +42,8 @@
     tr_ranking_line: "{date} · {src} · {m} of {n} models reachable", tr_ranking_refresh: "Refresh the ranking", tr_ranking_ok: "Ranking refreshed",
     tr_plans: "My plans", tr_plans_title: "Plans you have", tr_plans_help: "A plan makes its models count as included. Plans proven by a connected account are ticked already.",
     tr_plans_implied: "connected account", tr_plans_cli_no: "forbids third-party CLIs", tr_plans_cli_partial: "third-party CLIs partly allowed",
+    tr_confirm: "Ask before", tr_confirm_h: "Before a tier moves to another model, the Claude Code mod asks you, once per session for each kind. Needs the mod.",
+    cf_equivalent: "an equivalent model", cf_below: "a lower tier", cf_out: "below every tier",
     tr_paid_api: "API credits", tr_paid_api_h: "Tiers may use models billed per token (OpenRouter, an API key…). Off: they keep to Claude Code, your plans and free models, and never spend credits.",
     tr_enable_rows: "Tier rows in /model", tr_enable_rows_h: "Turn off to keep /model to individual models only.",
     tr_claude_first: "Claude Code models", tr_claude_first_h: "Tier rows use the official Claude model of the tier, on your Claude Code subscription, while its quota lasts. Off: they go straight to the other models.",
@@ -97,6 +99,8 @@
     tr_ranking_line: "{date} · {src} · {m} modèles joignables sur {n}", tr_ranking_refresh: "Actualiser le classement", tr_ranking_ok: "Classement actualisé",
     tr_plans: "Mes forfaits", tr_plans_title: "Tes forfaits", tr_plans_help: "Un forfait fait compter ses modèles comme inclus. Ceux que prouve un compte connecté sont déjà cochés.",
     tr_plans_implied: "compte connecté", tr_plans_cli_no: "interdit aux CLI tierces", tr_plans_cli_partial: "CLI tierces en partie autorisées",
+    tr_confirm: "Demander avant", tr_confirm_h: "Avant qu'un tier passe à un autre modèle, le mod Claude Code te demande, une fois par session pour chaque cas. Nécessite le mod.",
+    cf_equivalent: "un modèle équivalent", cf_below: "un tier inférieur", cf_out: "sous tous les tiers",
     tr_paid_api: "Crédits API", tr_paid_api_h: "Les tiers peuvent utiliser des modèles facturés au token (OpenRouter, une clé API…). Coupé : ils s'en tiennent à Claude Code, tes forfaits et les modèles gratuits, et ne dépensent jamais de crédits.",
     tr_enable_rows: "Lignes tier dans /model", tr_enable_rows_h: "Désactive pour ne garder que des modèles individuels dans /model.",
     tr_claude_first: "Modèles Claude Code", tr_claude_first_h: "Les lignes tier utilisent le modèle Claude officiel du tier, sur ton abonnement Claude Code, tant que son quota tient. Coupé : elles passent directement aux autres modèles.",
@@ -251,11 +255,23 @@ function renderTierScreen() {
         }, _tr("e_" + e)))),
       tipped(toggle({ checked: cfg.paid_api !== false, label: _tr("tr_paid_api"), onChange: (v) => saveTierConfig({ paid_api: v }) }), _tr("tr_paid_api_h")),
       tipped(toggle({ checked: cfg.enabled, label: _tr("tr_enable_rows"), onChange: (v) => saveTierConfig({ enabled: v }) }), _tr("tr_enable_rows_h"))),
+    confirmRow(cfg),
     partial.length ? el("div", { class: "hint" },
       icon("alert"),
       el("span", { text: _tr("tr_partial_hint", { list: partial.join(", ") }) }),
       el("button", { class: "btn", type: "button", onclick: () => saveTierConfig({ allow_partial_plans: true }) }, _tr("tr_partial_allow"))) : null,
     el("div", { class: "cards tiers tr-cards" }, ...TIER_ROWS.map(tierCard)));
+}
+
+/** Which fallbacks wait for the person's OK, asked by the mod. */
+function confirmRow(cfg) {
+  const cf = { equivalent: false, below: false, out: false, ...(cfg.confirm || {}) };
+  return el("div", { class: "tr-confirm" },
+    tipped(el("span", { class: "muted small", text: _tr("tr_confirm") }), _tr("tr_confirm_h")),
+    el("div", { class: "pills" }, ...["equivalent", "below", "out"].map((k) => el("button", {
+      type: "button", class: cf[k] ? "sel" : "", "aria-pressed": String(!!cf[k]),
+      onclick: () => saveTierConfig({ confirm: { ...cf, [k]: !cf[k] } }),
+    }, _tr("cf_" + k)))));
 }
 
 function tierCard(t) {

@@ -289,6 +289,29 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
     if let Some(error) = out.get("error").filter(|e| !e.is_null()) {
         out["error"] = json!(error_text(error));
     }
+    // A refusal on a limit is the provider still at its limit, not a broken
+    // provider: say until when, from the pauses its models already carry.
+    if out.get("ok").and_then(Value::as_bool) != Some(true) {
+        let status = out.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
+        let detail = out.get("error").and_then(Value::as_str).unwrap_or("").to_string();
+        let limit = matches!(
+            crate::tiers::Refusal::classify(status, None, &detail),
+            crate::tiers::Refusal::Quota(_) | crate::tiers::Refusal::RateLimit
+        );
+        if limit {
+            let st = state.read().expect("state lock");
+            let now = crate::ranking::now_ms();
+            let until = st
+                .tiers
+                .pauses()
+                .into_iter()
+                .filter(|p| p.host_id == id && p.until > now && p.reset_known)
+                .map(|p| p.until)
+                .max();
+            out["limited"] = json!(true);
+            out["until"] = json!(until);
+        }
+    }
     Ok(out)
 }
 

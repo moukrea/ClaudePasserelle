@@ -37,6 +37,7 @@ const FILES: &[(&str, &str)] = bundled![
     "passerelle/hooks/catalog.ts",
     "passerelle/hooks/coach.ts",
     "passerelle/hooks/manual.ts",
+    "passerelle/hooks/confirm.ts",
     "passerelle/skills/claude-code-handbook/SKILL.md",
     "passerelle/skills/claude-code-handbook/references/cli-and-headless.md",
     "passerelle/skills/claude-code-handbook/references/hooks.md",

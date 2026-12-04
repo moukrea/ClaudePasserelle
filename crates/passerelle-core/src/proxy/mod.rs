@@ -37,9 +37,11 @@ const HOP_BY_HOP: &[&str] = &[
 ];
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {
-    HOP_BY_HOP
-        .iter()
-        .any(|h| name.as_str().eq_ignore_ascii_case(h))
+    // The mod's own headers (`x-passerelle-*`) are for Claude Passerelle only.
+    name.as_str().starts_with("x-passerelle-")
+        || HOP_BY_HOP
+            .iter()
+            .any(|h| name.as_str().eq_ignore_ascii_case(h))
 }
 
 #[derive(Clone)]
@@ -325,8 +327,23 @@ async fn forward_tier_row(
         crate::tiers::requested_effort(&body, &st.config.tier_rows.default_effort)
     };
 
+    // Fallbacks the person wants to OK first, asked by the mod, which says
+    // it is there and which kinds the person already allowed this session.
+    let mut gate = ConfirmGate::from_headers(&parts.headers);
+    // Only an agent loop's step waits (the mod asks from there): a title or a
+    // compaction has no one to answer for it, and carries no tools.
+    let agent_step = matches!(
+        request_class(&parts.headers),
+        crate::config::RequestClass::Main
+            | crate::config::RequestClass::Subagent
+            | crate::config::RequestClass::Workflow
+    ) && body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|t| !t.is_empty());
+    gate.present &= agent_step;
     // The list, minus what is paused or pinned-broken.
-    let (native_model, candidates, ttl_ms) = {
+    let (native_model, candidates, ttl_ms, confirm, language) = {
         let st = proxy.state.read().expect("state lock");
         let rows = &st.config.tier_rows;
         let (owned, implied) = crate::control::owned_and_implied(&st);
@@ -363,7 +380,13 @@ async fn forward_tier_row(
         } else {
             None
         };
-        (native, candidates, ttl_ms)
+        (
+            native,
+            candidates,
+            ttl_ms,
+            rows.confirm,
+            st.config.app.language.clone(),
+        )
     };
 
     // Which candidate refused just before the one that answers.
@@ -408,6 +431,7 @@ async fn forward_tier_row(
                     let mut st = proxy.state.write().expect("state lock");
                     if !session.is_empty() {
                         st.tiers.pin(&session, &row, "anthropic", &effort);
+                        st.tiers.pin_level(&session, &row, Some(tier));
                         st.tiers.touch_pin(&session, &row);
                         st.save_pins();
                     }
@@ -496,6 +520,31 @@ async fn forward_tier_row(
         let Some((host_id, upstream_id)) = candidate.key.split_once('/') else {
             continue;
         };
+        let level = {
+            let st = proxy.state.read().expect("state lock");
+            candidate.score.and_then(|s| st.ranking.level(s, &effort))
+        };
+        let fit = crate::config::Fit::of(tier, level);
+        if gate.present && confirm.asks(fit) && !gate.allows(fit) {
+            let blocked = {
+                let st = proxy.state.read().expect("state lock");
+                st.tiers.quota.blocked_until()
+            };
+            let ask = ConfirmAsk {
+                tier,
+                row: &row,
+                fit,
+                level,
+                label: &candidate.label,
+                host: &candidate.host_label,
+                key: &key,
+                resets_at: blocked,
+                after: previous.as_deref(),
+                language: &language,
+            };
+            tracing::info!(row = %row, candidate = %key, fit = fit.as_str(), declined = gate.declined, "tier fallback waits for the person's OK");
+            return Ok(confirm_response(&body, &ask, gate.declined));
+        }
         let route = Route {
             host_id: host_id.to_string(),
             upstream_id: upstream_id.to_string(),
@@ -511,6 +560,7 @@ async fn forward_tier_row(
             st.tiers.answered(&key);
             if !session.is_empty() {
                 st.tiers.pin(&session, &row, &key, &effort);
+                st.tiers.pin_level(&session, &row, level);
                 st.save_pins();
             }
             drop(st);
@@ -538,6 +588,134 @@ async fn forward_tier_row(
             format!("Claude Passerelle: no model left for {row}; every candidate refused"),
         )
     }))
+}
+
+/// What the mod says on a model request: that it is there to ask the person,
+/// which kinds of fallback the person allowed this session, and whether the
+/// person just said no.
+struct ConfirmGate {
+    present: bool,
+    allowed: Vec<String>,
+    declined: bool,
+}
+
+impl ConfirmGate {
+    fn from_headers(headers: &HeaderMap) -> ConfirmGate {
+        let text = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string()
+        };
+        ConfirmGate {
+            present: !text("x-passerelle-mod").is_empty(),
+            allowed: text("x-passerelle-allow")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            declined: !text("x-passerelle-decline").is_empty(),
+        }
+    }
+
+    fn allows(&self, fit: crate::config::Fit) -> bool {
+        self.allowed.iter().any(|a| a == fit.as_str() || a == "all")
+    }
+}
+
+/// The fallback a tier row waits on, for the mod's question.
+struct ConfirmAsk<'a> {
+    tier: crate::config::Tier,
+    row: &'a str,
+    fit: crate::config::Fit,
+    level: Option<crate::config::Tier>,
+    label: &'a str,
+    host: &'a str,
+    key: &'a str,
+    resets_at: Option<u64>,
+    after: Option<&'a str>,
+    language: &'a str,
+}
+
+/// The marker the mod looks for at the start of an answer.
+const CONFIRM_MARK: &str = "\u{27e6}passerelle:confirm\u{27e7}";
+const CONFIRM_END: &str = "\u{27e6}/passerelle\u{27e7}";
+
+/// An answer that holds the fallback back: the mod reads the marker, asks the
+/// person and sends the request again; without it, the sentence explains.
+/// After a no, the sentence alone: the turn ends there.
+fn confirm_response(body: &Value, ask: &ConfirmAsk<'_>, declined: bool) -> Response {
+    let french = ask.language.starts_with("fr");
+    let level = ask.level.map(|t| t.label()).unwrap_or("");
+    let what = match (ask.fit, french) {
+        (crate::config::Fit::Equivalent, false) => format!("{} ({}), a third-party model of the same level", ask.label, ask.host),
+        (crate::config::Fit::Equivalent, true) => format!("{} ({}), un modèle tiers du même niveau", ask.label, ask.host),
+        (crate::config::Fit::Below, false) => format!("{} ({}), at {} level, below the tier", ask.label, ask.host, level),
+        (crate::config::Fit::Below, true) => format!("{} ({}), niveau {}, en dessous du tier", ask.label, ask.host, level),
+        (crate::config::Fit::Out, false) => format!("{} ({}), below every tier", ask.label, ask.host),
+        (crate::config::Fit::Out, true) => format!("{} ({}), en dessous de tous les tiers", ask.label, ask.host),
+    };
+    let sentence = match (declined, french) {
+        (false, false) => format!("Claude Passerelle: the {} tier would go on with {}. It waits for your OK (Claude Passerelle mod).", ask.tier.label(), what),
+        (false, true) => format!("Claude Passerelle : le tier {} continuerait avec {}. Il attend ton accord (mod Claude Passerelle).", ask.tier.label(), what),
+        (true, false) => format!("Claude Passerelle: stopped, as you asked, instead of going on with {}. Pick another model in /model, or try again later.", what),
+        (true, true) => format!("Claude Passerelle : arrêté comme demandé, au lieu de continuer avec {}. Choisis un autre modèle dans /model, ou réessaie plus tard.", what),
+    };
+    let text = if declined {
+        sentence
+    } else {
+        let data = serde_json::json!({
+            "tier": ask.tier.as_str(),
+            "row": ask.row,
+            "fit": ask.fit.as_str(),
+            "level": ask.level.map(|t| t.as_str()).unwrap_or("none"),
+            "label": ask.label,
+            "host": ask.host,
+            "key": ask.key,
+            "resets_at": ask.resets_at,
+            "after": ask.after,
+            "language": if french { "fr" } else { "en" },
+        });
+        format!("{CONFIRM_MARK}{data}{CONFIRM_END}\n\n{sentence}")
+    };
+    synthetic_message(body, ask.row, &text)
+}
+
+/// A complete assistant answer made here, streamed when the request streams.
+fn synthetic_message(body: &Value, model: &str, text: &str) -> Response {
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let id = format!("msg_passerelle_{}", crate::ranking::now_ms());
+    if !stream {
+        let message = serde_json::json!({
+            "id": id, "type": "message", "role": "assistant", "model": model,
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn", "stop_sequence": null,
+            "usage": {"input_tokens": 0, "output_tokens": 1},
+        });
+        return (StatusCode::OK, axum::Json(message)).into_response();
+    }
+    let events = [
+        ("message_start", serde_json::json!({"type": "message_start", "message": {
+            "id": id, "type": "message", "role": "assistant", "model": model, "content": [],
+            "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0}}})),
+        ("content_block_start", serde_json::json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+        ("content_block_delta", serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})),
+        ("content_block_stop", serde_json::json!({"type": "content_block_stop", "index": 0})),
+        ("message_delta", serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}})),
+        ("message_stop", serde_json::json!({"type": "message_stop"})),
+    ];
+    let sse: String = events
+        .iter()
+        .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
+        .collect();
+    let mut response = (StatusCode::OK, sse).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
 }
 
 /// The effort a forwarded request carries, for the usage record. Cheap to
@@ -2027,6 +2205,45 @@ mod tests {
         );
 
         handle.stop().await;
+    }
+
+    #[test]
+    fn the_mods_headers_are_read_and_never_forwarded() {
+        use crate::config::Fit;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-passerelle-mod", HeaderValue::from_static("0.6.0"));
+        headers.insert("x-passerelle-allow", HeaderValue::from_static("equivalent, out"));
+        let gate = ConfirmGate::from_headers(&headers);
+        assert!(gate.present && !gate.declined);
+        assert!(gate.allows(Fit::Equivalent) && gate.allows(Fit::Out) && !gate.allows(Fit::Below));
+        assert!(forwardable_headers(&headers).is_empty());
+        assert!(!ConfirmGate::from_headers(&HeaderMap::new()).present);
+    }
+
+    #[tokio::test]
+    async fn a_held_fallback_answers_with_the_marker_then_the_sentence() {
+        use crate::config::{Fit, Tier};
+        let ask = ConfirmAsk {
+            tier: Tier::Fable,
+            row: "passerelle/tier/fable-auto",
+            fit: Fit::Below,
+            level: Some(Tier::Opus),
+            label: "GPT-6.2 Astra",
+            host: "OpenRouter",
+            key: "openrouter-1/openai/gpt-6.2-astra",
+            resets_at: Some(1),
+            after: Some("anthropic"),
+            language: "fr",
+        };
+        let streamed = confirm_response(&json!({"stream": true}), &ask, false);
+        assert_eq!(streamed.headers()["content-type"], "text/event-stream");
+        let text = String::from_utf8(to_bytes(streamed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        assert!(text.contains("passerelle:confirm") && text.contains("\\\"fit\\\":\\\"below\\\""), "{text}");
+        assert!(text.contains("niveau Opus") && text.contains("message_stop"), "{text}");
+        let declined = confirm_response(&json!({}), &ask, true);
+        let value: Value = serde_json::from_slice(&to_bytes(declined.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let said = value["content"][0]["text"].as_str().unwrap();
+        assert!(said.starts_with("Claude Passerelle : arrêté") && !said.contains("passerelle:confirm"), "{said}");
     }
 
     #[tokio::test]

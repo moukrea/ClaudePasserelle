@@ -35,6 +35,8 @@ import {
   stripLinePrefixes,
 } from './coach'
 import { manual, MANUAL_ID, TOOL_NOTES } from './manual'
+import { MARK, parseHeld, ask as askHeld, setDeclining, headers as confirmHeaders, isLocal } from './confirm'
+import type { TurnStepChunk, TurnStepInput, TurnStepResult, StreamNext } from 'claude-code'
 
 /** A model id the engine still writes its full prompt for. */
 const FULL_FROM = 'claude-sonnet-4-5'
@@ -116,7 +118,61 @@ async function version($: EngineInterface): Promise<string> {
   }
 }
 
+/**
+ * One step, minus a held fallback: the chunks pass through as they come,
+ * except an answer that opens with Claude Passerelle's marker, which is kept
+ * back while the person is asked; the step then goes again, allowed or not.
+ */
+async function* step(
+  $: EngineInterface,
+  e: TurnStepInput,
+  next: StreamNext<'turn.step'>,
+): AsyncGenerator<TurnStepChunk, TurnStepResult> {
+  for (let round = 0; ; round++) {
+    const stream = next(e)
+    const kept: TurnStepChunk[] = []
+    let text = ''
+    let mode: 'wait' | 'pass' | 'held' = round < 3 ? 'wait' : 'pass'
+    try {
+      for await (const c of stream) {
+        if (mode === 'pass') {
+          yield c
+          continue
+        }
+        kept.push(c)
+        if (c.kind === 'engine') continue
+        if (c.kind === 'text' && c.index === 0) {
+          text += c.text
+          if (text.startsWith(MARK)) mode = 'held'
+          if (mode === 'held' || MARK.startsWith(text)) continue
+        }
+        if (mode === 'held') continue
+        mode = 'pass'
+        for (const k of kept.splice(0)) yield k
+      }
+    } finally {
+      setDeclining(false)
+    }
+    const result = await stream.result
+    const held = mode === 'held' ? parseHeld(text) : null
+    if (!held) {
+      for (const k of kept) yield k
+      return result
+    }
+    const yes = await askHeld($, held)
+    // A no sends the step once more, for Claude Passerelle's sentence alone.
+    if (!yes) setDeclining(true)
+  }
+}
+
 export const register: Register = (on) => {
+  // Requests to Claude Passerelle say the mod is there, and what the person
+  // allowed: only then does it hold a fallback back to ask.
+  on('http.fetch', ($, e, next) => {
+    if (next.origin.plugin !== 'engine' || !isLocal(e.url)) return next(e)
+    return next({ ...e, init: { ...e.init, headers: { ...(e.init?.headers ?? {}), ...confirmHeaders() } } })
+  }).catch(($, e, next) => next(e))
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'passerelle',
@@ -175,7 +231,7 @@ export const register: Register = (on) => {
       if (switched) $.ui.invalidate('tool.describe')
       describedForeign = isForeign
     }
-    const result = yield* next(e)
+    const result = yield* step($, e, next)
     // The answer is in: Claude Passerelle has pinned the model that really served it.
     if (!e.agentId && tierOf(e.model)) {
       const shown = await servedLabel($, e.model).catch(() => undefined)

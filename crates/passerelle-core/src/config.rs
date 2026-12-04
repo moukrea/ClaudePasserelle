@@ -521,6 +521,58 @@ impl Default for TierSet<Vec<AccessGroup>> {
     }
 }
 
+/// Which fallbacks wait for the person's OK, asked by the Claude Code mod
+/// (without the mod nothing waits). Each is how the model that would answer
+/// compares with the tier asked for.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ConfirmSettings {
+    /// A third-party model at the tier's level or above.
+    pub equivalent: bool,
+    /// A model of a lower tier.
+    pub below: bool,
+    /// A model under every tier.
+    pub out: bool,
+}
+
+/// How the model that answers compares with the tier asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    Equivalent,
+    Below,
+    Out,
+}
+
+impl Fit {
+    /// `level` is the tier the model's score falls in, `None` under them all.
+    pub fn of(row: Tier, level: Option<Tier>) -> Fit {
+        match level {
+            None => Fit::Out,
+            Some(level) if level >= row => Fit::Equivalent,
+            Some(_) => Fit::Below,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Fit::Equivalent => "equivalent",
+            Fit::Below => "below",
+            Fit::Out => "out",
+        }
+    }
+}
+
+impl ConfirmSettings {
+    pub fn asks(&self, fit: Fit) -> bool {
+        match fit {
+            Fit::Equivalent => self.equivalent,
+            Fit::Below => self.below,
+            Fit::Out => self.out,
+        }
+    }
+}
+
 /// The tier rows of `/model`: eight lines at most, replacing the per-model
 /// projection unless the person keeps individual rows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -546,6 +598,8 @@ pub struct TierRowsSettings {
     /// Tiers may use models billed per token (API credits); off, they keep to
     /// Claude, plans and free models.
     pub paid_api: bool,
+    /// Fallbacks that wait for the person's OK (through the mod).
+    pub confirm: ConfirmSettings,
     /// The effort assumed when a request names none.
     pub default_effort: String,
 }
@@ -563,6 +617,7 @@ impl Default for TierRowsSettings {
             disabled: TierSet::default(),
             allow_partial_plans: false,
             paid_api: true,
+            confirm: ConfirmSettings::default(),
             default_effort: "high".into(),
         }
     }

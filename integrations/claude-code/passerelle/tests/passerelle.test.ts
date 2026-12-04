@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, PromptComposeSection } from 'claude-code'
-import { aliasFor } from '../hooks/catalog'
+import { aliasFor, levelNote } from '../hooks/catalog'
+import { isLocal, MARK, parseHeld, question } from '../hooks/confirm'
 
 // What the engine renders, trimmed: the short prompt recent model ids get,
 // and the full prompt it still writes for older Claude models.
@@ -419,4 +420,22 @@ test('the ids from before 0.2 still work: hashed alias and claude-tier row', asy
 test('a readable alias resolves to its model', async ($, on) => {
   await engine(on, 'passerelle/mistral-1/deepseek-v4.1-flash')
   expect(await served($)).toBe('DeepSeek V4.1 Flash · Mistral')
+})
+
+test('a held fallback is read from its marker and asked in the app language', async () => {
+  const held = parseHeld(
+    `${MARK}{"tier":"fable","row":"passerelle/tier/fable-auto","fit":"below","level":"opus","label":"GPT-6.2 Astra","host":"OpenRouter","key":"or/x","resets_at":null,"language":"fr"}⟦/passerelle⟧\n\nClaude Passerelle : …`,
+  )
+  expect(held?.fit).toBe('below')
+  expect(question(held!).text).toBe('Le tier Fable continuerait avec GPT-6.2 Astra (OpenRouter), niveau Opus, en dessous du tier. Continuer ?')
+  expect(parseHeld('Hello')).toBe(null)
+  expect(isLocal('http://127.0.0.1:8790/v1/messages?beta=true')).toBe(true)
+  expect(isLocal('https://api.anthropic.com/v1/messages')).toBe(false)
+})
+
+test('the status line says where a model stands when it is off the tier', async () => {
+  expect(levelNote('fable', 'opus')).toBe(' (Opus level)')
+  expect(levelNote('haiku', 'none')).toBe(' (below every tier)')
+  expect(levelNote('opus', 'opus')).toBe('')
+  expect(levelNote('opus', undefined)).toBe('')
 })

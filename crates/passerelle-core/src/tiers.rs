@@ -280,6 +280,10 @@ pub struct Pin {
     pub effort: String,
     pub since: u64,
     pub last_used: u64,
+    /// The tier the pinned model's score falls in (`none` under them all),
+    /// for the mod's status line; empty when unknown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub level: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -288,6 +292,7 @@ struct PinState {
     effort: String,
     since: u64,
     last_used: u64,
+    level: String,
 }
 
 /// The router's memory, shared by the proxy and the control socket.
@@ -377,7 +382,15 @@ impl TierState {
                 effort: effort.to_string(),
                 since: now,
                 last_used: now,
+                level: String::new(),
             });
+    }
+
+    /// Where the pinned model stands among the tiers (`none` under them all).
+    pub fn pin_level(&mut self, session: &str, row: &str, level: Option<crate::config::Tier>) {
+        if let Some(state) = self.pins.get_mut(&(session.to_string(), row.to_string())) {
+            state.level = level.map(|t| t.as_str()).unwrap_or("none").to_string();
+        }
     }
 
     /// The pinned candidate of a session, when it is still meaningful: the
@@ -420,6 +433,7 @@ impl TierState {
                     effort: state.effort.clone(),
                     since: state.since,
                     last_used: state.last_used,
+                    level: state.level.clone(),
                 }
             })
             .collect()

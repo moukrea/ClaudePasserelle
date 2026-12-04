@@ -872,16 +872,31 @@ async function syncAllHosts() {
     await loadModels();
   });
 }
+/** A provider row shows its change at once and stays busy until the daemon has it. */
+function hostBusy(id, on) {
+  if (on) PV.busy.add(id); else PV.busy.delete(id);
+  if (page === "hosts") renderPage();
+}
+/** After a provider changed: its list first (what the person looks at), then /model and the models. */
+async function afterHostChange() {
+  if (typeof TS !== "undefined") { TS.cfg = null; TS.cands = {}; }
+  if (typeof MS !== "undefined") MS.data = null;
+  await loadProviders(true);
+  await refresh();
+  call("picker.apply").catch((e) => toast(String(e), "bad")).then(() => loadModels());
+}
 async function toggleHost(h) {
   // A host turned off leaves /model and the tier rows at once; turned on, it comes back.
-  await act(async () => {
-    await call("hosts.update", { id: h.id, enabled: !h.enabled });
-    await call("picker.apply");
-    if (typeof TS !== "undefined") { TS.cfg = null; TS.cands = {}; }
-    if (typeof PV !== "undefined") PV.at = 0;
-    if (typeof MS !== "undefined") MS.data = null;
-    await refresh(); await loadModels();
-  }, h.enabled ? tr("host_off_done", { host: h.label }) : tr("host_on_done", { host: h.label }));
+  const on = !h.enabled;
+  const row = PV.list?.find((p) => p.id === h.id);
+  if (row) row.enabled = on;
+  hostBusy(h.id, true);
+  const done = await act(async () => {
+    await call("hosts.update", { id: h.id, enabled: on });
+    return true;
+  }, on ? tr("host_on_done", { host: h.label }) : tr("host_off_done", { host: h.label }));
+  if (!done && row) row.enabled = !on;
+  try { await afterHostChange(); } finally { hostBusy(h.id, false); }
 }
 async function removeHost(h) {
   const m = modal({
@@ -889,7 +904,16 @@ async function removeHost(h) {
     body: el("div", { class: "p-modal-note", text: tr("remove_host_body", { h: h.label }) }),
     actions: [
       { label: tr("cancel") },
-      { label: tr("delete"), primary: true, onClick: async () => { await act(async () => { await call("hosts.remove", { id: h.id }); await call("picker.apply"); await refresh(); await loadModels(); }); return true; } },
+      { label: tr("delete"), primary: true, onClick: () => {
+        // The dialog closes at once; the row stays, busy, until the daemon has removed it.
+        hostBusy(h.id, true);
+        (async () => {
+          const done = await act(async () => { await call("hosts.remove", { id: h.id }); return true; }, tr("host_removed", { host: h.label }));
+          if (done && PV.list) PV.list = PV.list.filter((p) => p.id !== h.id);
+          try { await afterHostChange(); } finally { hostBusy(h.id, false); }
+        })();
+        return true;
+      } },
     ],
   });
   m.box._modal = true;

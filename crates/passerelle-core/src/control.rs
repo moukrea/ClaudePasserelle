@@ -1487,12 +1487,35 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 };
                 (model, host, key)
             };
-            // Only ChatGPT OAuth lacks a standard probe; other OAuth hosts
-            // (Grok, Copilot) answer on their normal endpoint.
+            // ChatGPT OAuth has no standard endpoint: the probe goes through
+            // Claude Passerelle's own proxy, which speaks the Codex path the
+            // real requests take. Other OAuth hosts (Grok, Copilot) answer on
+            // their normal endpoint.
             if host.auth == "oauth" && host.kind == HostKind::OpenAI {
+                let listen = state.read().expect("state lock").config.proxy.listen.clone();
+                let alias = crate::projection::alias_for(&model.key);
+                let started = std::time::Instant::now();
+                let resp = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(60))
+                    .build()?
+                    .post(format!("http://{listen}/v1/messages"))
+                    // A subagent's class: the probe is never taken for the
+                    // model a session picked.
+                    .header("x-claude-code-agent-id", "passerelle-probe")
+                    .json(&json!({
+                        "model": alias,
+                        "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "Reply OK."}],
+                    }))
+                    .send()
+                    .await?;
+                let status = resp.status();
+                let value: Value = resp.json().await.unwrap_or_else(|_| json!({}));
                 return Ok(json!({
-                    "ok": false,
-                    "error": "ChatGPT OAuth models are not probeable through the standard API; use the Codex path."
+                    "ok": status.is_success(),
+                    "status": status.as_u16(),
+                    "latency_ms": started.elapsed().as_millis() as u64,
+                    "error": if status.is_success() { Value::Null } else { probe_error(&value) }
                 }));
             }
             let client = reqwest::Client::builder()
@@ -1538,7 +1561,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     "status": status.as_u16(),
                     "tool": tool,
                     "latency_ms": started.elapsed().as_millis() as u64,
-                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                    "error": if status.is_success() { Value::Null } else { probe_error(&value) }
                 })
             } else if host.kind.is_openai_compatible() {
                 // Grok serves the Responses API, which names the field
@@ -1610,7 +1633,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     "status": status.as_u16(),
                     "tool": tool,
                     "latency_ms": started.elapsed().as_millis() as u64,
-                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                    "error": if status.is_success() { Value::Null } else { probe_error(&value) }
                 })
             } else if host.kind == HostKind::Antigravity {
                 // The cloudcode endpoint is POST-only and speaks generateContent.
@@ -1673,7 +1696,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     "status": status.as_u16(),
                     "tool": tool,
                     "latency_ms": started.elapsed().as_millis() as u64,
-                    "error": if status.is_success() { Value::Null } else { value.get("error").cloned().unwrap_or(Value::Null) }
+                    "error": if status.is_success() { Value::Null } else { probe_error(&value) }
                 })
             } else {
                 json!({"ok": false, "error": "probe is not supported for this host"})
@@ -2076,6 +2099,16 @@ pub fn cleanup_socket(path: &Path) {
 /// A tiny helper for tests: always serialize a response.
 pub fn response_ok(id: Value, result: Value) -> Value {
     json!({"id": id, "ok": true, "result": result})
+}
+
+/// A refused probe's error: under `error` for most providers, at the top for
+/// some (Mistral answers `{"message": …, "type": …}`).
+fn probe_error(value: &Value) -> Value {
+    match value.get("error") {
+        Some(error) if !error.is_null() => error.clone(),
+        _ if value.get("message").is_some() || value.get("detail").is_some() => value.clone(),
+        _ => Value::Null,
+    }
 }
 
 #[cfg(test)]

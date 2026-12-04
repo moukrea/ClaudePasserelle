@@ -8,7 +8,7 @@
 (() => {
   Object.assign(I18N.en, {
     ad_custom: "Other (OpenAI compatible)",
-    pv_plan: "Subscription", pv_no_plan: "None", pv_no_plan_h: "Free models and API tokens only",
+    pv_plan: "Access", pv_no_plan: "None", pv_acc_key: "API key · per token", pv_acc_key_h: "No plan: the provider bills each token", pv_acc_oauth: "Connected account", pv_acc_oauth_h: "No plan: what the account allows", pv_acc_free: "No key · free models", pv_acc_free_h: "No plan: the free models only", pv_no_plan_h: "Free models and API tokens only",
     pv_plan_saved: "{p}: subscription saved",
     pv_search: "Search a provider", pv_none: "No provider matches.", ad_search: "Search a provider or a plan", ad_none_found: "No provider matches.",
     pv_free_n_one: "1 free model", pv_free_n_other: "{n} free models",
@@ -59,7 +59,7 @@
   });
   Object.assign(I18N.fr, {
     ad_custom: "Autre (compatible OpenAI)",
-    pv_plan: "Abonnement", pv_no_plan: "Aucun", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
+    pv_plan: "Accès", pv_no_plan: "Aucun", pv_acc_key: "Clé API · au token", pv_acc_key_h: "Pas de forfait : le fournisseur facture chaque token", pv_acc_oauth: "Compte connecté", pv_acc_oauth_h: "Pas de forfait : ce que le compte permet", pv_acc_free: "Sans clé · modèles gratuits", pv_acc_free_h: "Pas de forfait : les modèles gratuits seulement", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
     pv_plan_saved: "{p} : abonnement enregistré",
     pv_search: "Chercher un fournisseur", pv_none: "Aucun fournisseur ne correspond.", ad_search: "Chercher un fournisseur ou un abonnement", ad_none_found: "Aucun fournisseur ne correspond.",
     pv_free_n_one: "1 modèle gratuit", pv_free_n_other: "{n} modèles gratuits",
@@ -113,7 +113,7 @@
 const openUrl = (url) => invoke("open_url", { url }).catch((e) => toast(String(e), "bad"));
 
 // ---------- Providers ----------
-const PV = { list: null, at: 0, loading: false, query: "" };
+const PV = { list: null, at: 0, loading: false, query: "", busy: new Set() };
 
 async function loadProviders(force = false) {
   if (PV.loading || (!force && PV.list && Date.now() - PV.at < 10000)) return false;
@@ -208,22 +208,27 @@ function providerRow(p) {
   // Every plan of the provider is listed; those that forbid third-party CLIs
   // stay visible, greyed, with the reason, rather than missing.
   const plans = p.plans || [];
+  const acc = p.auth === "oauth" ? "pv_acc_oauth" : p.auth === "none" || !p.has_key ? "pv_acc_free" : "pv_acc_key";
   const plan = plans.length ? select({
     value: p.plan || "",
-    options: [{ value: "", label: tr("pv_no_plan"), help: tr("pv_no_plan_h") },
+    // Either the account is reached as it is (an API key billed per token, a
+    // connected account, no key) or through one plan: never both.
+    options: [{ value: "", label: tr(acc), help: tr(acc + "_h") },
       ...plans.map((pl) => ({
         value: pl.plan, label: planName(pl) + (pl.free ? ` · ${tr("ad_free")}` : ""),
         help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl), disabled: pl.cli_ok === "no",
       }))],
     onChange: (v) => setHostPlan(p, v),
-  }) : el("span", { class: "muted small", text: tr("pv_no_plan") });
-  return el("article", { class: "pv-row" + (p.enabled ? "" : " off") },
+  }) : el("span", { class: "muted small", text: tr(acc) });
+  const busy = PV.busy.has(p.id);
+  return el("article", { class: "pv-row" + (p.enabled ? "" : " off") + (busy ? " busy" : ""), "aria-busy": String(busy) },
     providerAvatar(p.kind, p.provider_key),
     el("div", { class: "pv-id" },
       el("div", { class: "pv-name ellipsis", text: p.label, "data-tip": p.label, "data-tip-sub": p.base_url || null }),
       el("div", { class: "pv-state" }, providerState(p), freeBadge(p.free_models), el("span", { class: "muted small ellipsis", text: facts.join(" · ") }))),
     el("div", { class: "pv-plan" }, el("span", { class: "muted small", text: tr("pv_plan") }), plan),
     el("div", { class: "pv-actions" },
+      busy ? el("span", { class: "spinner", "aria-label": tr("pv_working") }) : null,
       fix,
       p.enabled && p.models ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
       tipped(toggle({ checked: p.enabled, onChange: () => toggleHost(p) }), p.enabled ? tr("disable") : tr("enable")),
@@ -251,6 +256,9 @@ async function probeProvider(p) {
     const out = await call("providers.probe", { id: p.id });
     if (out.cleared) toast(tr("pv_cleared"));
     else if (out.ok) toast(tr("pv_test_ok", { p: p.label, ms: out.latency_ms ?? "?" }));
+    // Still at its limit: a state, not an error; its models stay in the tiers, paused.
+    else if (out.limited) toast(out.until ? tr("pv_test_limited_until", { p: p.label, t: fmtAt(out.until) })
+      : out.error ? tr("pv_test_limited_why", { p: p.label, e: shortError(out.error) }) : tr("pv_test_limited", { p: p.label }));
     else toast(tr("pv_test_bad", { p: p.label, e: shortError(out.error || (out.status ? `HTTP ${out.status}` : "?")) }), "bad");
     await loadProviders(true);
     TS.cands = {}; TS.cfg = null;

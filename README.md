@@ -105,6 +105,11 @@ A tier is one entry of `/model` (`passerelle/tier/opus-auto`, shown as
 - **Limits remembered**: a provider that refuses on quota or rate limit is set aside until the
   time it gives. When it gives none, Claude Passerelle tries again later, and waits longer each time it is
   refused again. **Test** on the Providers screen tries it at once.
+- **API credits**: turn **API credits** off on the **Tiers** screen and the tiers never use a model
+  billed per token (OpenRouter, an API key…): they keep to Claude Code, your plans and free models.
+- **Ask before**: with the mod, a tier can wait for your OK before it moves to a third-party
+  model of the same level, a model of a lower tier, or one below every tier (each on or off on the
+  **Tiers** screen). Claude Code asks you once per session for each.
 - **Plans you have**: pick each account's plan on its row of the Providers screen, so its models
   count as included; plans proven by a connected account are set already. Plans whose terms
   forbid third-party CLIs stay out.
@@ -143,7 +148,9 @@ off, or check now, in **Settings → About**. If an update does not finish, its 
 Claude Passerelle can install a mod (a Claude Code plugin) that helps non-Claude models: it gives them
 the harness instructions and reflexes Claude learned in training, that is the full system
 prompt, a field manual and corrections when errors happen. It changes nothing when you use a
-Claude model.
+Claude model. Under the prompt it names the model that really answers a tier, and its level when
+it is not the tier's (`Fable tier → GPT-6.2 Astra · OpenRouter (Opus level)`, or `below every
+tier`).
 
 Nothing is installed without your asking: the app offers it at launch, or use
 **Settings → Claude Code mod**, or `passerelle mod install`. Claude Code picks it up at its next

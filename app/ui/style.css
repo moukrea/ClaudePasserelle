@@ -647,6 +647,7 @@ svg.brand { fill: currentColor; stroke: none; }
 .tr-viewbar { margin-bottom: 12px; }
 .tr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0; }
 .tr-toolbar .tr-efforts { margin-left: auto; }
+.tr-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
 .tr-status { margin: 0 0 4px; }
 .tr-rankline { display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--soft-2); }
 .tr-rankline svg { width: 15px; height: 15px; }
@@ -743,6 +744,8 @@ svg.brand { fill: currentColor; stroke: none; }
 .pv-list { display: grid; gap: 10px; padding-block: 8px; }
 .pv-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(220px, 300px) auto; align-items: center; gap: 16px; padding: 14px 16px 14px 14px; background: var(--card); border-radius: 18px; box-shadow: var(--lift); }
 .pv-row.off .avatar, .pv-row.off .pv-id { opacity: .55; }
+.pv-row.busy { pointer-events: none; }
+.pv-row.busy > :not(.pv-actions) { opacity: .6; }
 .pv-row.off .avatar { filter: saturate(.4); }
 .pv-row .avatar { grid-row: auto; align-self: center; width: 44px; height: 44px; }
 .pv-id { display: grid; gap: 6px; min-width: 0; }

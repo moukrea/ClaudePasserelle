@@ -575,6 +575,28 @@ impl Ranking {
         })
     }
 
+    /// The tier a score falls in at an effort: the highest whose band starts
+    /// below it. Under Haiku's band, `None`: Haiku's band has no floor of its
+    /// own, so it gets the half gap to Sonnet mirrored under Haiku.
+    pub fn level(&self, score: f64, effort: &str) -> Option<Tier> {
+        for tier in [Tier::Fable, Tier::Opus, Tier::Sonnet] {
+            if let Some(band) = self.band(tier, effort) {
+                if score > band.low {
+                    return Some(tier);
+                }
+            }
+        }
+        let haiku = self.band(Tier::Haiku, effort)?;
+        let floor = if haiku.low.is_finite() {
+            haiku.low
+        } else if haiku.high.is_finite() {
+            haiku.ref_score - (haiku.high - haiku.ref_score)
+        } else {
+            f64::NEG_INFINITY
+        };
+        (score > floor).then_some(Tier::Haiku)
+    }
+
     /// The cache rules for a provider and model, most specific first.
     pub fn cache_for(&self, provider_key: &str, upstream_id: &str) -> Option<&CacheRow> {
         self.snapshot
@@ -1336,6 +1358,23 @@ mod tests {
         assert_eq!(list[1].access, Access::FreeQuota);
         assert_eq!(list[2].key, "openrouter-1/qwen/cheap");
         assert_eq!(list[2].access, Access::Paid);
+    }
+
+    #[test]
+    fn a_score_has_the_level_of_the_band_it_falls_in_and_none_under_haiku() {
+        use crate::config::Fit;
+        let ranking = tiers_ranking();
+        // References 60, 50, 40, 30: bands start at 55, 45, 35; Haiku's floor
+        // mirrors its half gap to Sonnet, at 25.
+        assert_eq!(ranking.level(58.0, "high"), Some(Tier::Fable));
+        assert_eq!(ranking.level(50.0, "high"), Some(Tier::Opus));
+        assert_eq!(ranking.level(44.0, "high"), Some(Tier::Sonnet));
+        assert_eq!(ranking.level(26.0, "high"), Some(Tier::Haiku));
+        assert_eq!(ranking.level(24.0, "high"), None);
+        assert_eq!(Fit::of(Tier::Opus, Some(Tier::Fable)), Fit::Equivalent);
+        assert_eq!(Fit::of(Tier::Opus, Some(Tier::Opus)), Fit::Equivalent);
+        assert_eq!(Fit::of(Tier::Fable, Some(Tier::Opus)), Fit::Below);
+        assert_eq!(Fit::of(Tier::Haiku, None), Fit::Out);
     }
 
     #[test]

@@ -204,7 +204,7 @@ const rowId = (model: string | undefined): string | null => {
 }
 
 type Quota = { status?: string; resets_at?: number | null }
-type Pin = { session?: string; row?: string; key?: string }
+type Pin = { session?: string; row?: string; key?: string; level?: string }
 
 /** `[tier_rows] claude_first` from config.toml; true when absent. */
 const claudeFirst = (toml: string | null): boolean => {
@@ -212,8 +212,8 @@ const claudeFirst = (toml: string | null): boolean => {
   return !/^\s*claude_first\s*=\s*false\b/m.test(section)
 }
 
-/** The catalog key this session's pin on a row names, if any. */
-async function pinnedKey($: EngineInterface, row: string): Promise<string | undefined> {
+/** This session's pin on a row, if any: the catalog key and its tier level. */
+async function pinOf($: EngineInterface, row: string): Promise<Pin | undefined> {
   const states = await stateDirs($)
   const text = await readFirst($, states.map((d) => `${d}/pins.json`))
   try {
@@ -221,10 +221,20 @@ async function pinnedKey($: EngineInterface, row: string): Promise<string | unde
     const pins = (Array.isArray(parsed) ? parsed : Object.values(parsed)) as Pin[]
     const session = await $.session.id()
     const id = rowId(row)
-    return pins.find((p) => p.session === session && rowId(p.row) === id)?.key
+    return pins.find((p) => p.session === session && rowId(p.row) === id)
   } catch {
     return undefined
   }
+}
+
+/**
+ * Where the model stands when it is not at the tier's level: "Opus level",
+ * "below every tier"; nothing at the tier's own level or when unknown.
+ */
+export const levelNote = (tier: string, level: string | undefined): string => {
+  if (!level || level === tier) return ''
+  if (level === 'none') return ' (below every tier)'
+  return ` (${level.charAt(0).toUpperCase()}${level.slice(1)} level)`
 }
 
 const isNativeKey = (key: string | undefined): boolean => key === 'anthropic' || key === 'native'
@@ -261,7 +271,7 @@ export async function tierModel($: EngineInterface, row: string): Promise<Model 
   } catch {}
   if (claudeFirst(toml) && !rejected && !paused) return null
   const name = `${tier[0].toUpperCase()}${tier.slice(1)} tier`
-  const key = await pinnedKey($, row)
+  const key = (await pinOf($, row))?.key
   if (key && !isNativeKey(key)) {
     const m = await byCatalogKey($, key)
     if (m && m.upstream && isAnthropic(m.upstream)) return null
@@ -281,11 +291,12 @@ export async function servedLabel($: EngineInterface, model: string): Promise<st
   const tier = tierOf(model)
   if (!tier) return spoken(await lookup($, model))
   const row = `${tier[0].toUpperCase()}${tier.slice(1)} tier${model.endsWith('-handpicked') ? ' (handpicked)' : ''}`
-  const key = await pinnedKey($, model)
+  const pin = await pinOf($, model)
+  const key = pin?.key
   if (isNativeKey(key)) return `${row} → ${await nativeName($, tier)}`
   if (key) {
     const m = await byCatalogKey($, key)
-    return `${row} → ${m ? spoken(m) : key}`
+    return `${row} → ${m ? spoken(m) : key}${levelNote(tier, pin?.level)}`
   }
   const next = await tierModel($, model)
   return `${row} → ${next ? next.label.replace(/^Passerelle .*/, 'next in the list') : await nativeName($, tier)}`

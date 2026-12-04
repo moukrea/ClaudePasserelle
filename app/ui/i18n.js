@@ -5,7 +5,7 @@
 const LANG_NAMES = { en: "English", fr: "Français" };
 const I18N = {
   en: {
-    host_off_done: "{host} turned off: gone from /model and the tier rows", host_on_done: "{host} turned on",
+    host_off_done: "{host} turned off: gone from /model and the tier rows", host_on_done: "{host} turned on", host_removed: "{host} removed", pv_test_limited: "{p} is still at its limit; its models wait in the tiers", pv_test_limited_why: "{p} is at a limit: {e}", pv_test_limited_until: "{p} is still at its limit until {t}; its models wait in the tiers", pv_working: "Working…",
     usage_effort: "effort {e}", usage_fallback: "fallback from {from}",
     // tabs
     tab_overview: "Overview", tab_hosts: "Providers", tab_models: "Models", tab_tiers: "Tiers", tab_usage: "Usage",
@@ -214,7 +214,7 @@ const I18N = {
     start_now: "Start now", retry: "Try again",
   },
   fr: {
-    host_off_done: "{host} désactivé : retiré de /model et des lignes tier", host_on_done: "{host} activé",
+    host_off_done: "{host} désactivé : retiré de /model et des lignes tier", host_on_done: "{host} activé", host_removed: "{host} supprimé", pv_test_limited: "{p} est toujours en limite ; ses modèles attendent dans les tiers", pv_test_limited_why: "{p} est en limite : {e}", pv_test_limited_until: "{p} est en limite jusqu'à {t} ; ses modèles attendent dans les tiers", pv_working: "En cours…",
     usage_effort: "effort {e}", usage_fallback: "repli depuis {from}",
     // tabs
     tab_overview: "Aperçu", tab_hosts: "Fournisseurs", tab_models: "Modèles", tab_tiers: "Tiers", tab_usage: "Usage",

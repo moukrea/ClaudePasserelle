@@ -437,6 +437,8 @@ pub struct TierOrder {
     pub policy: TierPolicy,
     pub dir: SortDir,
     pub priority: Vec<AccessGroup>,
+    /// Leave out every model billed per token (API credits).
+    pub skip_paid: bool,
 }
 
 impl From<TierPolicy> for TierOrder {
@@ -541,6 +543,9 @@ pub struct TierRowsSettings {
     pub disabled: TierSet<Vec<String>>,
     /// Let `cli_ok = partial` plans into the auto lists.
     pub allow_partial_plans: bool,
+    /// Tiers may use models billed per token (API credits); off, they keep to
+    /// Claude, plans and free models.
+    pub paid_api: bool,
     /// The effort assumed when a request names none.
     pub default_effort: String,
 }
@@ -557,6 +562,7 @@ impl Default for TierRowsSettings {
             handpicked: TierSet::default(),
             disabled: TierSet::default(),
             allow_partial_plans: false,
+            paid_api: true,
             default_effort: "high".into(),
         }
     }
@@ -569,6 +575,7 @@ impl TierRowsSettings {
             policy: self.policy.get(tier).copied().unwrap_or_default(),
             dir: self.dir.get(tier).copied().unwrap_or_default(),
             priority: self.priority.get(tier).cloned().unwrap_or_default(),
+            skip_paid: !self.paid_api,
         }
     }
 

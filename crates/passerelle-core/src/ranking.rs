@@ -611,6 +611,8 @@ pub enum Exclusion {
     HostBlocked,
     /// Switched off by the person in this tier's list.
     Disabled,
+    /// Billed per token while the person keeps tiers off API credits.
+    PaidApi,
 }
 
 impl Exclusion {
@@ -626,6 +628,7 @@ impl Exclusion {
             Exclusion::HostDisabled => "host_disabled",
             Exclusion::HostBlocked => "host_blocked",
             Exclusion::Disabled => "disabled",
+            Exclusion::PaidApi => "paid_api",
         }
     }
 }
@@ -815,6 +818,10 @@ pub fn candidates(
         if matches!(kind, HostKind::AnthropicNative) {
             // The native Claude models are served by the Claude entry of a
             // row, never as a foreign candidate.
+            continue;
+        }
+        if order.skip_paid && Access::from_row(row, plan.is_some()) == Access::Paid {
+            excluded.push(Excluded::new(&matched, row, Exclusion::PaidApi));
             continue;
         }
         pool.push((
@@ -1329,6 +1336,24 @@ mod tests {
         assert_eq!(list[1].access, Access::FreeQuota);
         assert_eq!(list[2].key, "openrouter-1/qwen/cheap");
         assert_eq!(list[2].access, Access::Paid);
+    }
+
+    #[test]
+    fn without_api_credits_paid_models_are_excluded_with_their_reason() {
+        use crate::config::TierOrder;
+        let ranking = tiers_ranking();
+        let (hosts, catalog) = world();
+        let ctx = row_context(&hosts, &catalog);
+        let no_paid = TierOrder {
+            skip_paid: true,
+            ..Default::default()
+        };
+        let (_, list, excluded) = candidates(&ranking, Tier::Opus, "high", no_paid, &[], &ctx);
+        assert!(!list.is_empty());
+        assert!(list.iter().all(|c| c.access != Access::Paid));
+        assert!(excluded
+            .iter()
+            .any(|x| x.reason == Exclusion::PaidApi && x.key.as_deref() == Some("openrouter-1/qwen/cheap")));
     }
 
     #[test]

@@ -424,6 +424,15 @@ async fn forward_tier_row(
                     "the native Claude attempt failed; falling back to the list"
                 );
                 record_attempt(proxy, &row, "anthropic", &effort, status, &detail);
+                // The request itself is wrong (400, 404, 413, 422): no other
+                // model would take it either, and Claude is not to blame.
+                // Claude Code gets the error as it came; nothing is paused.
+                if matches!(
+                    crate::tiers::Refusal::classify(status, None, &detail),
+                    crate::tiers::Refusal::Request
+                ) {
+                    return Ok(response);
+                }
                 // A quota rejection pauses Claude until the quota says it is
                 // back. A refusal with no quota header pauses it for a short
                 // while, so the next turn does not pay the same round trip.
@@ -701,11 +710,52 @@ async fn forward_native_as(
 ) -> Result<Response> {
     let mut body: Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
+    drop_unfit_advisor(&mut body, &model);
     if let Some(object) = body.as_object_mut() {
         object.insert("model".into(), Value::String(model));
     }
     let bytes = Bytes::from(serde_json::to_vec(&body)?);
     forward_native(proxy, parts, bytes, row).await
+}
+
+/// Claude's strength order, for the advisor rule.
+fn claude_rank(model: &str) -> Option<u8> {
+    let m = model.to_ascii_lowercase();
+    [
+        ("haiku", 1),
+        ("sonnet", 2),
+        ("opus", 3),
+        ("fable", 4),
+        ("mythos", 5),
+    ]
+    .iter()
+    .find(|(name, _)| m.contains(name))
+    .map(|(_, rank)| *rank)
+}
+
+/// Claude Code does not know which Claude model a tier row will be, so it
+/// may attach its advisor tool with a model the API refuses as an advisor
+/// for the one the row picked (Opus advising Fable: HTTP 400). Claude Code
+/// itself sends no advisor then: drop it the same way.
+fn drop_unfit_advisor(body: &mut Value, model: &str) {
+    let Some(executor) = claude_rank(model) else {
+        return;
+    };
+    let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else {
+        return;
+    };
+    tools.retain(|tool| {
+        let is_advisor = tool
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.starts_with("advisor"))
+            || tool.get("name").and_then(Value::as_str) == Some("advisor");
+        let advisor = tool
+            .get("model")
+            .and_then(Value::as_str)
+            .and_then(claude_rank);
+        !(is_advisor && advisor.is_some_and(|a| a <= executor))
+    });
 }
 
 fn request_model(bytes: &[u8]) -> Option<String> {
@@ -1638,6 +1688,25 @@ pub fn parse_listen(listen: &str) -> Result<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_advisor_weaker_than_the_tier_model_is_dropped() {
+        let mut body = serde_json::json!({"tools": [
+            {"name": "Bash"},
+            {"type": "advisor_20260301", "name": "advisor", "model": "claude-opus-5-5"}
+        ]});
+        drop_unfit_advisor(&mut body, "claude-fable-5-2");
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        let mut body = serde_json::json!({"tools": [
+            {"type": "advisor_20260301", "name": "advisor", "model": "claude-opus-5-5"}
+        ]});
+        drop_unfit_advisor(&mut body, "claude-sonnet-5-5");
+        assert_eq!(
+            body["tools"].as_array().unwrap().len(),
+            1,
+            "Opus may advise Sonnet"
+        );
+    }
     use crate::state::AppState;
     use axum::body::to_bytes;
     use axum::http::HeaderValue;

@@ -210,27 +210,82 @@ fn public_host(st: &AppState, host: &Host) -> Value {
     })
 }
 
-/// The Codex backend does not expose a stable public model-list endpoint for
-/// third-party clients. Keep a small curated list; the user can pick another
-/// ID later if OpenAI adds one.
+/// The Codex client version the model list is asked for: the backend only
+/// lists the models a client of that version can run.
+const CODEX_CLIENT_VERSION: &str = "1.9.0";
+
+/// The models a ChatGPT account may use through Codex, as the backend lists
+/// them for that account (`visibility: list`); the curated list when the
+/// backend cannot be read.
+async fn chatgpt_catalog(host_id: &str, token_json: &str) -> catalog::HostCatalog {
+    let listed = async {
+        let tokens: Value = serde_json::from_str(token_json).ok()?;
+        let access = tokens.get("access_token")?.as_str()?;
+        let mut req = reqwest::Client::new()
+            .get(format!(
+                "https://chatgpt.com/backend-api/codex/models?client_version={CODEX_CLIENT_VERSION}"
+            ))
+            .bearer_auth(access)
+            .header("originator", "codex_cli_rs")
+            .timeout(std::time::Duration::from_secs(30));
+        if let Some(account) = tokens.get("account_id").and_then(Value::as_str) {
+            req = req.header("chatgpt-account-id", account);
+        }
+        let resp = req.send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: Value = resp.json().await.ok()?;
+        let models: Vec<(String, String, u64, bool)> = body
+            .get("models")?
+            .as_array()?
+            .iter()
+            .filter(|m| m.get("visibility").and_then(Value::as_str) == Some("list"))
+            .filter_map(|m| {
+                let slug = m.get("slug")?.as_str()?.to_string();
+                let name = m.get("display_name").and_then(Value::as_str).unwrap_or(&slug).to_string();
+                let context = m.get("context_window").and_then(Value::as_u64).unwrap_or(272_000);
+                let vision = m
+                    .get("input_modalities")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|x| x == "image"));
+                Some((slug, format!("{name} (ChatGPT)"), context, vision))
+            })
+            .collect();
+        (!models.is_empty()).then_some(models)
+    }
+    .await;
+    match listed {
+        Some(models) => build_chatgpt_catalog(host_id, &models),
+        None => oauth_openai_catalog(host_id),
+    }
+}
+
+/// The curated list, for when the backend's own list cannot be read.
 fn oauth_openai_catalog(host_id: &str) -> catalog::HostCatalog {
+    let known: Vec<(String, String, u64, bool)> = [
+        ("gpt-6-luna", "GPT-6-Luna (ChatGPT)"),
+        ("gpt-5.6-luna", "GPT-5.6-Luna (ChatGPT)"),
+    ]
+    .iter()
+    .map(|(id, label)| (id.to_string(), label.to_string(), 272_000, true))
+    .collect();
+    build_chatgpt_catalog(host_id, &known)
+}
+
+fn build_chatgpt_catalog(host_id: &str, known: &[(String, String, u64, bool)]) -> catalog::HostCatalog {
     let now = crate::store::now_rfc3339();
-    let known = [
-        ("gpt-5.2", "GPT-5.2 (ChatGPT)"),
-        ("gpt-5.2-codex", "GPT-5.2 Codex (ChatGPT)"),
-        ("gpt-5.1-codex-mini", "GPT-5.1 Codex Mini (ChatGPT)"),
-    ];
     let models = known
         .iter()
-        .map(|(id, label)| catalog::ModelRef {
+        .map(|(id, label, context, vision)| catalog::ModelRef {
             key: format!("{host_id}/{id}"),
             host_id: host_id.to_string(),
-            upstream_id: (*id).to_string(),
-            label: (*label).to_string(),
-            context: 400_000,
+            upstream_id: id.clone(),
+            label: label.clone(),
+            context: u32::try_from(*context).unwrap_or(u32::MAX),
             max_output: 128_000,
             tools: true,
-            vision: true,
+            vision: *vision,
             pdf: true,
             reasoning: true,
             structured_outputs: true,
@@ -239,7 +294,7 @@ fn oauth_openai_catalog(host_id: &str) -> catalog::HostCatalog {
             pricing: catalog::Pricing::default(),
             capabilities_source: "chatgpt-oauth".into(),
             last_seen: now.clone(),
-            family: id.to_string(),
+            family: id.clone(),
             latest: true,
             efforts: Vec::new(),
             canonical_id: String::new(),
@@ -953,12 +1008,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     "models": models,
                 }))
             } else {
+                let oauth_catalog = chatgpt_catalog(host_id, &token_json).await;
                 let mut st = state.write().expect("state lock");
                 st.vault.set(token_key, token_json);
                 if let Some(h) = st.hosts.get_mut(host_id) {
                     h.auth = "oauth".into();
                 }
-                let oauth_catalog = oauth_openai_catalog(host_id);
                 let count = oauth_catalog.models.len();
                 st.catalog.put(host_id.to_string(), oauth_catalog);
                 save_vault(&mut st)?;
@@ -996,13 +1051,24 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 // curated catalog. Other OAuth hosts (Grok) do expose one and
                 // must be synced with their access token.
                 if host.auth == "oauth" && host.kind == HostKind::OpenAI {
-                    let count = state
-                        .read()
-                        .expect("state lock")
-                        .catalog
-                        .get(&host.id)
-                        .map(|c| c.models.len())
-                        .unwrap_or(0);
+                    // The account's own list, read again at each sync.
+                    let token = vault.get(&format!("host:{}:oauth", host.id)).map(str::to_string);
+                    let count = match token {
+                        Some(token) => {
+                            let fresh = chatgpt_catalog(&host.id, &token).await;
+                            let count = fresh.models.len();
+                            let mut st = state.write().expect("state lock");
+                            st.catalog.put(host.id.clone(), fresh);
+                            if let Some(h) = st.hosts.get_mut(&host.id) {
+                                h.touch_sync();
+                            }
+                            let _ = save_catalog(&mut st);
+                            let _ = save_hosts(&mut st);
+                            st.rebuild_aliases();
+                            count
+                        }
+                        None => 0,
+                    };
                     results.push(json!({
                         "host_id": host.id,
                         "ok": true,
@@ -1506,16 +1572,27 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         "model": alias,
                         "max_tokens": 16,
                         "messages": [{"role": "user", "content": "Reply OK."}],
+                        // The Codex path streams, and only streams.
+                        "stream": true,
                     }))
                     .send()
                     .await?;
                 let status = resp.status();
-                let value: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+                let text = resp.text().await.unwrap_or_default();
+                let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
+                // A stream can still fail inside: an `error` event.
+                let streamed = text.contains("message_stop") && !text.contains("event: error");
                 return Ok(json!({
-                    "ok": status.is_success(),
+                    "ok": status.is_success() && streamed,
                     "status": status.as_u16(),
                     "latency_ms": started.elapsed().as_millis() as u64,
-                    "error": if status.is_success() { Value::Null } else { probe_error(&value) }
+                    "error": if status.is_success() && streamed {
+                        Value::Null
+                    } else if status.is_success() {
+                        json!(text.lines().find(|l| l.starts_with("data:") && l.contains("error")).map(|l| l.trim_start_matches("data:").trim()).unwrap_or("the stream ended early"))
+                    } else {
+                        probe_error(&value)
+                    }
                 }));
             }
             let client = reqwest::Client::builder()

@@ -227,8 +227,8 @@ impl Refusal {
     }
 }
 
-/// `retry-after` in seconds, from the header or from a Google `RetryInfo`
-/// detail in the body.
+/// `retry-after` in seconds, from the header, from a Google `RetryInfo`
+/// detail, or from the prose some providers use ("Resets in 67h53m28s").
 pub fn retry_after(headers: &axum::http::HeaderMap, body: &str) -> Option<u64> {
     if let Some(value) = headers
         .get("retry-after")
@@ -237,13 +237,78 @@ pub fn retry_after(headers: &axum::http::HeaderMap, body: &str) -> Option<u64> {
     {
         return Some(value);
     }
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    let details = value.pointer("/error/details")?.as_array()?;
-    let delay = details
-        .iter()
-        .find_map(|d| d.get("retryDelay").and_then(|v| v.as_str()))?;
-    let secs: f64 = delay.strip_suffix('s')?.parse().ok()?;
-    Some(secs.ceil().max(1.0) as u64)
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+        let delay = value
+            .pointer("/error/details")
+            .and_then(|d| d.as_array())
+            .and_then(|details| {
+                details.iter().find_map(|d| {
+                    d.get("retryDelay")
+                        .and_then(|v| v.as_str())
+                        .and_then(|delay| delay.strip_suffix('s'))
+                        .and_then(|secs| secs.parse::<f64>().ok())
+                })
+            });
+        if let Some(secs) = delay {
+            return Some(secs.ceil().max(1.0) as u64);
+        }
+    }
+    resets_in(body)
+}
+
+/// The wait a provider spells out in its refusal, as in Antigravity's
+/// `"Resets in 67h53m28s."`. Reads the compact `d`/`h`/`m`/`s` form and the
+/// spelled-out units; an unknown unit (months) stops the parse rather than
+/// guessing.
+fn resets_in(body: &str) -> Option<u64> {
+    let lower = body.to_ascii_lowercase();
+    let at = lower
+        .find("resets in ")
+        .map(|i| i + "resets in ".len())
+        .or_else(|| lower.find("reset in ").map(|i| i + "reset in ".len()))?;
+    let chars: Vec<char> = lower[at..].chars().collect();
+    let mut secs = 0u64;
+    let mut found = false;
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && !chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == chars.len() {
+            break;
+        }
+        let mut number = 0u64;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            number = number
+                .saturating_mul(10)
+                .saturating_add(chars[i] as u64 - '0' as u64);
+            i += 1;
+        }
+        while i < chars.len() && chars[i] == ' ' {
+            i += 1;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        let unit: String = chars[start..i].iter().collect();
+        let factor = match unit.as_str() {
+            "d" | "day" | "days" => 86_400,
+            "h" | "hour" | "hours" => 3_600,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            _ => break,
+        };
+        secs = secs.saturating_add(number.saturating_mul(factor));
+        found = true;
+        while i < chars.len() && (chars[i] == ' ' || chars[i] == ',') {
+            i += 1;
+        }
+        if i == chars.len() || !chars[i].is_ascii_digit() {
+            break;
+        }
+    }
+    (found && secs > 0).then_some(secs)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,6 +623,24 @@ mod tests {
         let body = r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"3.2s"}]}}"#;
         assert_eq!(retry_after(&HeaderMap::new(), body), Some(4));
         assert_eq!(retry_after(&HeaderMap::new(), "{}"), None);
+    }
+
+    #[test]
+    fn retry_after_reads_a_reset_spelled_out_in_prose() {
+        // Antigravity's weekly Code Assist quota, as it comes back on a 429.
+        let body = r#"{"error":{"message":"Individual quota reached. Resets in 67h53m28s."}}"#;
+        assert_eq!(
+            retry_after(&HeaderMap::new(), body),
+            Some(67 * 3600 + 53 * 60 + 28)
+        );
+        // Spelled-out units work too; an unknown unit is not guessed.
+        assert_eq!(
+            retry_after(&HeaderMap::new(), "Resets in 2 days"),
+            Some(2 * 86_400)
+        );
+        assert_eq!(retry_after(&HeaderMap::new(), "Resets in 2 months"), None);
+        assert_eq!(retry_after(&HeaderMap::new(), "Reset in 5m"), Some(300));
+        assert_eq!(retry_after(&HeaderMap::new(), "Resets soon"), None);
     }
 
     #[test]

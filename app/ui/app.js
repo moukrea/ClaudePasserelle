@@ -799,8 +799,9 @@ const OAUTH_KINDS = {
   copilot: { short: "GitHub", start: "auth.copilot.start", finish: "auth.copilot.finish", label: "GitHub Copilot" },
   grok: { short: "x.ai", start: "auth.grok.start", finish: "auth.grok.finish", label: "x.ai (Grok)" },
   codebuddy: { short: "CodeBuddy", start: "auth.codebuddy.start", finish: "auth.codebuddy.finish", label: "CodeBuddy" },
-  // Antigravity signs in through its own CLI; the host adopts that session.
+  // These sign in through their own CLI; the host adopts that session.
   antigravity: { short: "Google", start: "auth.antigravity.import", finish: null, label: "Google (Antigravity)" },
+  gemini_cli: { short: "Google", start: "auth.gemini.import", finish: null, label: "Google (Gemini CLI)" },
 };
 function oauthKind(kind) { return OAUTH_KINDS[kind] || null; }
 const CACHE_LABEL = { none: "off", automatic: "auto", explicit: "breakpoints", unknown: "?" };
@@ -814,7 +815,7 @@ function editHostModal(h) {
   let name = h.label;
   let base = h.base_url || "";
   let key = "";
-  const canKey = h.auth !== "oauth" && h.kind !== "ollama";
+  const canKey = h.auth !== "oauth" && h.kind !== "ollama" && h.kind !== "antigravity" && h.kind !== "gemini_cli";
   const body = el("div", { class: "p-modal-form" },
     field(tr("name"), el("input", { class: "p-input", type: "text", value: name, oninput: (e) => { name = e.target.value; } })),
     field(tr("base_url"), el("input", { class: "p-input", type: "text", value: base, placeholder: tr("provider_default"), oninput: (e) => { base = e.target.value; } })),
@@ -922,7 +923,12 @@ async function removeHost(h) {
 async function oauthHost(h) {
   const kind = oauthKind(h.kind);
   if (!kind) return;
-  if (!kind.start) {
+  // A way in may name its own method (adopt a CLI's session instead of the
+  // browser login the kind defaults to). `method` is a control method, not
+  // the host's auth mode.
+  const start = h.method || kind.start;
+  const imported = !!start && start.endsWith(".import");
+  if (!start) {
     return act(async () => {
       toast(tr("oauth_cli", { p: kind.label }));
       await call("catalog.sync", { id: h.id });
@@ -930,10 +936,17 @@ async function oauthHost(h) {
     });
   }
   await act(async () => {
-    toast(tr("oauth_browser", { p: kind.label }));
-    const out = await call(kind.start, { host_id: h.id });
+    toast(tr(imported ? "oauth_import" : "oauth_browser", { p: kind.label }));
+    const out = await call(start, { host_id: h.id });
+    if (out && out.ok === false) {
+      toast(out.error || tr("connect_failed"), "bad");
+      await refresh();
+      return;
+    }
     // Two-step device flow: show the code, wait for the browser, then finish.
-    if (kind.finish) {
+    // Only when the browser flow itself started; an imported CLI session is
+    // complete as soon as it returns.
+    if (kind.finish && !imported) {
       const url = out.verification_url || "";
       const code = out.user_code || "";
       if (url || code) {

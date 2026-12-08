@@ -42,19 +42,42 @@ pub fn cli_auth_path() -> std::path::PathBuf {
 
 /// Read the CLI's session so a host can adopt it.
 pub fn from_cli_auth() -> Option<GrokTokens> {
-    let text = std::fs::read_to_string(cli_auth_path()).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    parse_cli_auth(&std::fs::read_to_string(cli_auth_path()).ok()?)
+}
+
+/// Parse the CLI's `auth.json`. Exposed for tests: the shape varies between
+/// builds (RFC 3339 or epoch `expires_at`), so both are covered.
+fn parse_cli_auth(text: &str) -> Option<GrokTokens> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let entry = match value.get(AUTH_KEY) {
         Some(entry) => entry,
+        // A flat object is the entry itself; otherwise the first account wins.
+        None if value.get("key").is_some() => &value,
         None => value.as_object().and_then(|map| map.values().next())?,
     };
+    let access_token = entry.get("key")?.as_str()?.to_string();
+    // The CLI writes `expires_at` as an RFC 3339 string; older builds wrote a
+    // number. Accept both, then trust the token's own `exp` claim.
+    let expires_at = entry
+        .get("expires_at")
+        .and_then(|value| match value {
+            Value::String(text) => chrono::DateTime::parse_from_rfc3339(text)
+                .ok()
+                .map(|date| date.timestamp())
+                .or_else(|| text.parse::<i64>().ok()),
+            Value::Number(number) => number
+                .as_i64()
+                .or_else(|| number.as_f64().map(|secs| secs as i64)),
+            _ => None,
+        })
+        .or_else(|| jwt_exp(&access_token));
     Some(GrokTokens {
-        access_token: entry.get("key")?.as_str()?.to_string(),
+        access_token,
         refresh_token: entry
             .get("refresh_token")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
-        expires_at: entry.get("expires_at").and_then(serde_json::Value::as_i64),
+        expires_at,
     })
 }
 
@@ -165,5 +188,27 @@ mod tests {
     fn client_version_is_never_empty() {
         // The proxy returns 426 without it, so it must not be blank.
         assert!(!CLIENT_VERSION.trim().is_empty());
+    }
+
+    #[test]
+    fn parses_the_cli_rfc3339_expiry() {
+        let text = r#"{
+            "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+                "key": "not-a-jwt",
+                "refresh_token": "refresh",
+                "expires_at": "2026-12-01T16:53:59.658719374Z"
+            }
+        }"#;
+        let tokens = parse_cli_auth(text).expect("parse");
+        assert_eq!(tokens.access_token, "not-a-jwt");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("refresh"));
+        assert_eq!(tokens.expires_at, Some(1_796_144_039));
+    }
+
+    #[test]
+    fn parses_a_numeric_expiry() {
+        let text = r#"{"key": "token", "expires_at": 1796144039}"#;
+        let tokens = parse_cli_auth(text).expect("parse");
+        assert_eq!(tokens.expires_at, Some(1_796_144_039));
     }
 }

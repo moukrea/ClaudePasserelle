@@ -75,6 +75,10 @@ pub async fn start(client: &reqwest::Client, config: &DeviceConfig) -> Result<De
         .post(&config.device_url)
         .form(&form)
         .header("accept", "application/json")
+        .header(
+            "user-agent",
+            concat!("passerelle/", env!("CARGO_PKG_VERSION")),
+        )
         .timeout(Duration::from_secs(30))
         .send()
         .await
@@ -117,6 +121,10 @@ pub async fn poll(
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ])
             .header("accept", "application/json")
+            .header(
+                "user-agent",
+                concat!("passerelle/", env!("CARGO_PKG_VERSION")),
+            )
             .timeout(Duration::from_secs(30))
             .send()
             .await

@@ -30,6 +30,9 @@ pub struct CopilotTokens {
     pub copilot_token: String,
     /// Unix seconds.
     pub expires_at: Option<i64>,
+    /// Account-specific Copilot API base URL returned by `copilot_internal/v2/token`.
+    #[serde(default)]
+    pub api_base: Option<String>,
 }
 
 fn config() -> DeviceConfig {
@@ -60,10 +63,18 @@ pub async fn finish(client: &reqwest::Client, start: &DeviceStart) -> Result<Cop
 }
 
 #[derive(Debug, Deserialize)]
+struct CopilotEndpoints {
+    #[serde(default)]
+    api: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct CopilotTokenResponse {
     token: String,
     #[serde(default)]
     expires_at: Option<i64>,
+    #[serde(default)]
+    endpoints: Option<CopilotEndpoints>,
 }
 
 /// Swap a GitHub access token for a short-lived Copilot token.
@@ -75,6 +86,10 @@ pub async fn exchange(
         .get(copilot_token_url())
         .header("authorization", format!("token {github_access_token}"))
         .header("accept", "application/json")
+        .header("user-agent", "GitHubCopilotChat/0.26.7")
+        .header("editor-version", "vscode/1.96.0")
+        .header("editor-plugin-version", "copilot-chat/0.26.7")
+        .header("copilot-integration-id", INTEGRATION_ID)
         .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
@@ -86,10 +101,16 @@ pub async fn exchange(
     }
     let parsed: CopilotTokenResponse =
         serde_json::from_str(&text).context("parse Copilot token response")?;
+    let api_base = parsed
+        .endpoints
+        .and_then(|e| e.api)
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty());
     Ok(CopilotTokens {
         github_access_token: github_access_token.to_string(),
         copilot_token: parsed.token,
         expires_at: parsed.expires_at,
+        api_base,
     })
 }
 

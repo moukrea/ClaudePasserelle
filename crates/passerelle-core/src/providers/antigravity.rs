@@ -1,24 +1,29 @@
-//! Google Antigravity adapter (Anthropic Messages → `generateContent`).
+//! Google Code Assist adapter (Anthropic Messages → `generateContent`).
 //!
-//! Antigravity's CLI talks to `daily-cloudcode-pa.googleapis.com` with the
-//! public Gemini `generateContent` shape, not the OpenAI one, so it needs its
-//! own translation. The free plan serves Gemini 4 Hydrogen with a weekly agent
-//! quota that is separate from the daily AI Studio limits.
+//! Both the Antigravity CLI (`daily-cloudcode-pa.googleapis.com`) and the
+//! Gemini CLI (`cloudcode-pa.googleapis.com`) talk to Google's Code Assist
+//! service with the public Gemini `generateContent` shape, not the OpenAI one,
+//! so they need their own translation. Antigravity's free plan serves Gemini 4
+//! Hydrogen with a weekly agent quota that is separate from the daily AI Studio
+//! limits.
 //!
-//! Credentials: the CLI keeps its OAuth token in the OS keyring, which a daemon
-//! cannot read, so Passerelle takes the token from `ANTIGRAVITY_TOKEN` (or
-//! `ANTIGRAVITY_TOKEN_FILE`), and falls back to `GEMINI_API_KEY`.
+//! Credentials: Antigravity keeps its OAuth bundle in the OS keyring; the
+//! Gemini CLI keeps its in `~/.gemini/oauth_creds.json`. Passerelle adopts that
+//! session, refreshes it with the CLI's public installed-app client, and stores
+//! the bundle in its vault. `ANTIGRAVITY_TOKEN`, `ANTIGRAVITY_TOKEN_FILE` and
+//! `GEMINI_OAUTH_FILE` remain fallbacks for an exported copy.
 
 use crate::providers::openai::{sse, take_event};
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use axum::body::Body;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
 /// Gemini 3 and later sign each function call (`thoughtSignature`) and refuse
@@ -55,86 +60,502 @@ fn payload(value: &Value) -> &Value {
     value.get("response").unwrap_or(value)
 }
 
-/// The CLI's OAuth client, used to refresh an expired access token. The
-/// credentials are not committed: set them in the environment (or in the
-/// systemd unit) so the repository stays free of client secrets.
+/// Google's OAuth token endpoint, shared by both CLIs.
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
-fn client_credentials() -> Result<(String, String)> {
-    let id = std::env::var("ANTIGRAVITY_CLIENT_ID").context("ANTIGRAVITY_CLIENT_ID is not set")?;
-    let secret = std::env::var("ANTIGRAVITY_CLIENT_SECRET")
-        .context("ANTIGRAVITY_CLIENT_SECRET is not set")?;
-    Ok((id, secret))
+/// The OAuth client a CLI refreshes its Google session with is the CLI's own,
+/// the same for everyone who installs it. It is never kept in this repository:
+/// it is read from the CLI installed on the machine (or the environment, for a
+/// fork), the first time a session needs a refresh.
+type ClientPairs = HashMap<GoogleClient, Vec<(String, String)>>;
+static CLIENTS: LazyLock<Mutex<ClientPairs>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Which CLI's Google login this is. Both speak the same Code Assist envelope;
+/// they differ in where the session lives and in the OAuth client that can
+/// refresh it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoogleClient {
+    Antigravity,
+    GeminiCli,
 }
 
-/// The keyring bundle stores an absolute `expiry`; treat a token within a
-/// minute of it as expired.
-fn expired(expiry: Option<&str>) -> bool {
-    let Some(expiry) = expiry else { return false };
-    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(expiry) else {
-        return false;
+/// The Google login a host uses. Every Code Assist host is one of the two
+/// CLIs; the kind is what selects the session and the OAuth client.
+pub fn client_for(kind: crate::hosts::HostKind) -> GoogleClient {
+    match kind {
+        crate::hosts::HostKind::GeminiCli => GoogleClient::GeminiCli,
+        _ => GoogleClient::Antigravity,
+    }
+}
+
+impl GoogleClient {
+    pub fn base_url(self) -> &'static str {
+        match self {
+            Self::Antigravity => "https://daily-cloudcode-pa.googleapis.com",
+            Self::GeminiCli => "https://cloudcode-pa.googleapis.com",
+        }
+    }
+
+    /// The OAuth clients to refresh with, the one that worked last first:
+    /// the environment's pair, else the pairs found in the installed CLI.
+    fn credentials(self) -> Vec<(String, String)> {
+        let (id_key, secret_key) = match self {
+            Self::Antigravity => ("ANTIGRAVITY_CLIENT_ID", "ANTIGRAVITY_CLIENT_SECRET"),
+            Self::GeminiCli => ("GEMINI_CLIENT_ID", "GEMINI_CLIENT_SECRET"),
+        };
+        if let (Ok(id), Ok(secret)) = (std::env::var(id_key), std::env::var(secret_key)) {
+            return vec![(id, secret)];
+        }
+        let mut cache = CLIENTS.lock().expect("clients lock");
+        cache
+            .entry(self)
+            .or_insert_with(|| {
+                let mut pairs = Vec::new();
+                for file in self.cli_files() {
+                    if let Ok(bytes) = std::fs::read(&file) {
+                        for pair in oauth_clients(&bytes) {
+                            if !pairs.contains(&pair) {
+                                pairs.push(pair);
+                            }
+                        }
+                    }
+                }
+                pairs
+            })
+            .clone()
+    }
+
+    /// Puts the pair that refreshed a session first, for the next refresh.
+    fn remember(self, pair: &(String, String)) {
+        let mut cache = CLIENTS.lock().expect("clients lock");
+        if let Some(pairs) = cache.get_mut(&self) {
+            if let Some(at) = pairs.iter().position(|p| p == pair) {
+                let found = pairs.remove(at);
+                pairs.insert(0, found);
+            }
+        }
+    }
+
+    /// The installed CLI's files that carry its OAuth client: the Antigravity
+    /// binary, or the Gemini CLI's JavaScript packages.
+    fn cli_files(self) -> Vec<PathBuf> {
+        let (env, names): (&str, &[&str]) = match self {
+            Self::Antigravity => ("ANTIGRAVITY_CLI", &["agy", "antigravity"]),
+            Self::GeminiCli => ("GEMINI_CLI", &["gemini"]),
+        };
+        let found = std::env::var(env).ok().map(PathBuf::from).or_else(|| {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+                .find(|candidate| candidate.is_file())
+        });
+        let Some(found) = found.and_then(|path| std::fs::canonicalize(path).ok()) else {
+            return Vec::new();
+        };
+        match self {
+            Self::Antigravity => vec![found],
+            // `gemini` resolves into node_modules/@google/gemini-cli; the
+            // client lives in a sibling package's compiled JavaScript.
+            Self::GeminiCli => {
+                let Some(scope) = found
+                    .ancestors()
+                    .find(|dir| dir.file_name().is_some_and(|name| name == "@google"))
+                else {
+                    return vec![found];
+                };
+                let mut files = Vec::new();
+                let mut stack = vec![scope.to_path_buf()];
+                while let Some(dir) = stack.pop() {
+                    let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            if files.len() < 5000 {
+                                stack.push(path);
+                            }
+                        } else if path.extension().is_some_and(|ext| ext == "js") {
+                            files.push(path);
+                        }
+                    }
+                }
+                files
+            }
+        }
+    }
+
+    fn default_project(self) -> String {
+        let key = match self {
+            Self::Antigravity => "ANTIGRAVITY_PROJECT_ID",
+            Self::GeminiCli => "GEMINI_PROJECT_ID",
+        };
+        std::env::var(key).unwrap_or_else(|_| "aicode-consumers".into())
+    }
+
+    /// The file the CLI writes when the keyring is unavailable.
+    pub fn session_path(self) -> PathBuf {
+        match self {
+            Self::Antigravity => std::env::var("ANTIGRAVITY_TOKEN_FILE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home().join(".config/passerelle/antigravity.token")),
+            Self::GeminiCli => std::env::var("GEMINI_OAUTH_FILE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home().join(".gemini/oauth_creds.json")),
+        }
+    }
+
+    fn read_session(self) -> Result<String> {
+        match self {
+            Self::Antigravity => {
+                if let Ok(token) = std::env::var("ANTIGRAVITY_TOKEN") {
+                    let token = token.trim();
+                    if !token.is_empty() {
+                        return Ok(json!({"client": self, "access_token": token}).to_string());
+                    }
+                }
+                if let Some(secret) = crate::os_keyring::get("gemini", "antigravity") {
+                    return Ok(secret);
+                }
+                let path = self.session_path();
+                std::fs::read_to_string(&path).with_context(|| {
+                    format!(
+                        "no Antigravity session: sign in with the Antigravity CLI (its keyring entry was not readable) or export it to {}",
+                        path.display()
+                    )
+                })
+            }
+            Self::GeminiCli => {
+                let path = self.session_path();
+                std::fs::read_to_string(&path).with_context(|| {
+                    format!(
+                        "no Gemini CLI session at {}; run `gemini` and sign in first",
+                        path.display()
+                    )
+                })
+            }
+        }
+    }
+}
+
+/// The OAuth clients (id and secret) written in a CLI's files, each id with
+/// the secrets nearest to it first.
+fn oauth_clients(bytes: &[u8]) -> Vec<(String, String)> {
+    const ID_END: &[u8] = b".apps.googleusercontent.com";
+    const SECRET_START: &[u8] = b"GOCSPX-";
+    let mut ids: Vec<(usize, String)> = Vec::new();
+    // Google's formats are fixed: `<project number>-<32 chars>` and
+    // `GOCSPX-<28 chars>`. A binary packs its strings with no separator, so
+    // the lengths, not the neighbours, say where each ends.
+    for at in memchr::memmem::find_iter(bytes, ID_END) {
+        let Some(hash_at) = at.checked_sub(32) else { continue };
+        let hash = &bytes[hash_at..at];
+        if !hash.iter().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()) {
+            continue;
+        }
+        let Some(dash) = hash_at.checked_sub(1).filter(|i| bytes[*i] == b'-') else {
+            continue;
+        };
+        let digits = bytes[..dash]
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if digits < 6 {
+            continue;
+        }
+        let id = String::from_utf8_lossy(&bytes[dash - digits..at + ID_END.len()]).into_owned();
+        if !ids.iter().any(|(_, known)| *known == id) {
+            ids.push((at, id));
+        }
+    }
+    let mut secrets: Vec<(usize, String)> = Vec::new();
+    for at in memchr::memmem::find_iter(bytes, SECRET_START) {
+        let tail = &bytes[at + SECRET_START.len()..];
+        let Some(body) = tail.get(..28) else { continue };
+        if body
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        {
+            let secret = format!("GOCSPX-{}", String::from_utf8_lossy(body));
+            if !secrets.iter().any(|(_, known)| *known == secret) {
+                secrets.push((at, secret));
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    for (id_at, id) in &ids {
+        let mut near: Vec<&(usize, String)> = secrets.iter().collect();
+        near.sort_by_key(|(at, _)| at.abs_diff(*id_at));
+        pairs.extend(near.into_iter().map(|(_, secret)| (id.clone(), secret.clone())));
+    }
+    pairs.sort_by_key(|(id, secret)| {
+        let id_at = ids.iter().find(|(_, i)| i == id).map_or(0, |(at, _)| *at);
+        let secret_at = secrets.iter().find(|(_, s)| s == secret).map_or(0, |(at, _)| *at);
+        id_at.abs_diff(secret_at)
+    });
+    pairs
+}
+
+fn home() -> PathBuf {
+    std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn rfc3339_secs(text: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|date| date.timestamp())
+}
+
+/// A Google OAuth session, normalized so the vault, the Antigravity bundle and
+/// the Gemini CLI's `oauth_creds.json` all read the same way.
+#[derive(Debug, Clone)]
+struct Session {
+    client: GoogleClient,
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_at: Option<i64>,
+    project: Option<String>,
+}
+
+impl Session {
+    fn from_text(text: &str, default_client: GoogleClient) -> Result<Self> {
+        let text = text.trim();
+        if !text.starts_with('{') {
+            return Ok(Self {
+                client: default_client,
+                access_token: text.to_string(),
+                refresh_token: None,
+                expires_at: None,
+                project: None,
+            });
+        }
+        let value: Value = serde_json::from_str(text).context("parse Google OAuth session")?;
+        let client = value
+            .get("client")
+            .and_then(Value::as_str)
+            .and_then(|client| match client {
+                "antigravity" => Some(GoogleClient::Antigravity),
+                "gemini_cli" => Some(GoogleClient::GeminiCli),
+                _ => None,
+            })
+            .unwrap_or(default_client);
+        // Antigravity wraps the token in `token`; Gemini CLI keeps it flat.
+        let token = value.get("token").unwrap_or(&value);
+        let access_token = token
+            .get("access_token")
+            .and_then(Value::as_str)
+            .context("Google OAuth session has no access_token")?
+            .to_string();
+        let refresh_token = token
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let expires_at = token
+            .get("expires_at")
+            .and_then(Value::as_i64)
+            .or_else(|| {
+                token
+                    .get("expiry_date")
+                    .and_then(Value::as_i64)
+                    .map(|millis| millis / 1000)
+            })
+            .or_else(|| {
+                token
+                    .get("expiry")
+                    .and_then(Value::as_str)
+                    .and_then(rfc3339_secs)
+            });
+        let project = value
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Ok(Self {
+            client,
+            access_token,
+            refresh_token,
+            expires_at,
+            project,
+        })
+    }
+
+    fn expired(&self) -> bool {
+        self.expires_at
+            .map(|at| at <= now_secs() + 60)
+            .unwrap_or(false)
+    }
+
+    fn to_bundle(&self) -> String {
+        json!({
+            "client": self.client,
+            "access_token": self.access_token,
+            "refresh_token": self.refresh_token,
+            "expires_at": self.expires_at,
+            "project": self.project,
+        })
+        .to_string()
+    }
+}
+
+#[derive(Deserialize)]
+struct Refreshed {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<i64>,
+}
+
+async fn refresh(client: &reqwest::Client, session: &Session) -> Result<Session> {
+    let refresh_token = session
+        .refresh_token
+        .as_deref()
+        .filter(|token| !token.is_empty())
+        .context("Google OAuth session has no refresh token; sign in with the CLI again")?;
+    let pairs = session.client.credentials();
+    if pairs.is_empty() {
+        bail!(
+            "the {} CLI's OAuth client was not found on this machine; install the CLI, or set its client id and secret in the environment",
+            match session.client {
+                GoogleClient::Antigravity => "Antigravity",
+                GoogleClient::GeminiCli => "Gemini",
+            }
+        );
+    }
+    let mut failure = String::new();
+    let mut refreshed = None;
+    for pair in &pairs {
+        let response = client
+            .post(TOKEN_URL)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", pair.0.as_str()),
+                ("client_secret", pair.1.as_str()),
+                ("refresh_token", refresh_token),
+            ])
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+            .await
+            .context("Google token refresh")?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if status.is_success() {
+            session.client.remember(pair);
+            refreshed = Some(text);
+            break;
+        }
+        failure = format!(
+            "Google token refresh HTTP {status}: {}",
+            text.trim().chars().take(300).collect::<String>()
+        );
+        // Another client only helps when Google refused this one.
+        if !(text.contains("invalid_client") || text.contains("unauthorized_client")) {
+            break;
+        }
+    }
+    let Some(text) = refreshed else {
+        bail!("{failure}");
     };
-    parsed.timestamp() <= chrono::Utc::now().timestamp() + 60
+    let parsed: Refreshed =
+        serde_json::from_str(&text).context("parse Google token refresh response")?;
+    Ok(Session {
+        client: session.client,
+        access_token: parsed.access_token,
+        refresh_token: parsed
+            .refresh_token
+            .or_else(|| session.refresh_token.clone()),
+        expires_at: parsed.expires_in.map(|secs| now_secs() + secs),
+        project: session.project.clone(),
+    })
 }
 
-/// Exchange the bundle's refresh token for a fresh access token.
-async fn refresh(client: &reqwest::Client, bundle: &Value) -> Result<String> {
-    let token = bundle.get("token").unwrap_or(bundle);
-    let refresh_token = token
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .context("Antigravity token bundle has no refresh_token")?;
-    let (client_id, client_secret) = client_credentials()?;
+/// A resolved credential: the access token to send, the normalized bundle to
+/// persist, and the Cloud project the Code Assist envelope needs.
+pub struct Resolved {
+    pub access_token: String,
+    pub bundle: String,
+    pub project: String,
+}
+
+/// Resolve a usable Google credential. `stored` is the bundle kept in the
+/// vault for this host; without one, the CLI's own session is adopted.
+pub async fn credential(
+    client: &reqwest::Client,
+    source: GoogleClient,
+    stored: Option<&str>,
+) -> Result<Resolved> {
+    let mut session = match stored {
+        Some(text) => Session::from_text(text, source)?,
+        None => Session::from_text(&source.read_session()?, source)?,
+    };
+    if session.expired() {
+        session = refresh(client, &session).await?;
+    }
+    if session.client == GoogleClient::GeminiCli && session.project.is_none() {
+        session.project = discover_project(client, &session.access_token).await;
+    }
+    let project = session
+        .project
+        .clone()
+        .unwrap_or_else(|| session.client.default_project());
+    Ok(Resolved {
+        access_token: session.access_token.clone(),
+        bundle: session.to_bundle(),
+        project,
+    })
+}
+
+/// Ask Code Assist which managed project this Gemini login belongs to.
+async fn discover_project(client: &reqwest::Client, access_token: &str) -> Option<String> {
     let response = client
-        .post(TOKEN_URL)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("refresh_token", refresh_token),
-        ])
-        .timeout(std::time::Duration::from_secs(30))
+        .post(format!(
+            "{}/v1internal:loadCodeAssist",
+            GoogleClient::GeminiCli.base_url()
+        ))
+        .bearer_auth(access_token)
+        .json(&json!({
+            "cloudaicompanionProject": null,
+            "metadata": {
+                "ideType": "IDE_UNSPECIFIED",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI",
+            }
+        }))
+        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
-        .context("Antigravity token refresh")?;
-    let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    if !status.is_success() {
-        anyhow::bail!("Antigravity refresh HTTP {status}: {}", text.trim());
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
     }
-    #[derive(Deserialize)]
-    struct Refreshed {
-        access_token: String,
-    }
-    Ok(serde_json::from_str::<Refreshed>(&text)
-        .context("parse Antigravity refresh response")?
-        .access_token)
+    let value: Value = response.json().await.ok()?;
+    value.get("cloudaicompanionProject").and_then(|project| {
+        project.as_str().map(str::to_string).or_else(|| {
+            project
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+    })
 }
 
-/// Headers the official CLI sends, which the endpoint's license gate expects.
-fn host_headers() -> Vec<(&'static str, String)> {
-    vec![
-        // Version 1.5.21 is what the installed CLI reports.
-        (
-            "user-agent",
-            "antigravity/cli/1.5.21 (aidev_client; os_type=linux)".to_string(),
-        ),
-    ]
-}
-
-pub fn base_url() -> String {
-    std::env::var("ANTIGRAVITY_BASE_URL")
-        .unwrap_or_else(|_| "https://daily-cloudcode-pa.googleapis.com".into())
-        .trim_end_matches('/')
-        .to_string()
-}
-
+#[allow(clippy::too_many_arguments)]
 pub async fn forward(
     client: &reqwest::Client,
     bytes: Bytes,
     upstream_id: &str,
     virtual_model: &str,
     thinking_levels: &[String],
+    base_url: &str,
+    access_token: &str,
+    project: &str,
+    headers: &[(String, String)],
 ) -> Result<Response> {
     let mut original: Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
@@ -146,8 +567,7 @@ pub async fn forward(
         .and_then(Value::as_bool)
         // The Messages API answers in one piece unless asked to stream.
         .unwrap_or(false);
-    let body = translate_request(&original, upstream_id)?;
-    let token = credential(client).await?;
+    let body = translate_request(&original, upstream_id, project)?;
     let method = if stream {
         ":streamGenerateContent"
     } else {
@@ -157,7 +577,7 @@ pub async fn forward(
     // streaming, or the one-piece answer cannot be parsed as JSON.
     let url = format!(
         "{}/v1internal{method}{}",
-        base_url(),
+        base_url.trim_end_matches('/'),
         if stream { "?alt=sse" } else { "" }
     );
 
@@ -173,20 +593,21 @@ pub async fn forward(
             },
         )
         .header("accept-encoding", "identity")
-        .bearer_auth(token)
+        .bearer_auth(access_token)
         .json(&body);
-    // The CLI identifies itself on every call; the license gate reads it.
-    for (name, value) in host_headers() {
+    // The host's headers identify the client the license gate expects; apply
+    // them last so a per-host override wins.
+    for (name, value) in headers {
         request = request.header(name, value);
     }
-    let upstream = request.send().await.context("send Antigravity request")?;
+    let upstream = request.send().await.context("send Code Assist request")?;
     let status = upstream.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         let text = upstream.text().await.unwrap_or_default();
         return Ok(api_error(
             StatusCode::BAD_GATEWAY,
             format!(
-                "Antigravity rejected the credential: {}",
+                "Code Assist rejected the credential: {}",
                 text.trim().chars().take(300).collect::<String>()
             ),
         ));
@@ -197,7 +618,7 @@ pub async fn forward(
         let mut response = api_error(
             error_status(status, &text),
             format!(
-                "Antigravity HTTP {status}: {}",
+                "Code Assist HTTP {status}: {}",
                 text.trim().chars().take(500).collect::<String>()
             ),
         );
@@ -215,7 +636,7 @@ pub async fn forward(
         let value: Value = upstream
             .json()
             .await
-            .context("parse Antigravity response")?;
+            .context("parse Code Assist response")?;
         let anthropic = translate_response(&value, virtual_model)?;
         let mut out = axum::Json(anthropic).into_response();
         *out.status_mut() = StatusCode::OK;
@@ -253,60 +674,6 @@ pub(crate) fn variant_for(base: &str, levels: &[String], requested: Option<&str>
     }
     let level = crate::providers::openai::negotiate_effort(requested.unwrap_or("high"), levels);
     format!("{base}-{level}")
-}
-
-/// Resolve a usable access token, refreshing the bundle when it expired.
-pub async fn credential(client: &reqwest::Client) -> Result<String> {
-    if let Ok(token) = std::env::var("ANTIGRAVITY_TOKEN") {
-        if !token.trim().is_empty() {
-            return Ok(token.trim().to_string());
-        }
-    }
-    if let Ok(path) = std::env::var("ANTIGRAVITY_TOKEN_FILE") {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if !text.trim().is_empty() {
-                // The CLI's keyring entry is a JSON bundle, not a bare token:
-                // {"token": {"access_token": …, "refresh_token": …, "expiry": …}}
-                if let Ok(value) = serde_json::from_str::<Value>(text.trim()) {
-                    let token = value.get("token").unwrap_or(&value);
-                    if expired(token.get("expiry").and_then(Value::as_str)) {
-                        let fresh = refresh(client, &value).await?;
-                        // Persist the new access token, or every later call
-                        // would refresh again and the CLI's own session would
-                        // keep using the stale keyring copy.
-                        if let Ok(mut updated) = serde_json::from_str::<Value>(&text) {
-                            let write_back = match updated.get_mut("token") {
-                                Some(slot) => slot,
-                                None => &mut updated,
-                            };
-                            if let Some(object) = write_back.as_object_mut() {
-                                object.insert("access_token".into(), json!(fresh));
-                                if let Ok(saved) = serde_json::to_string(&updated) {
-                                    let _ = std::fs::write(&path, saved);
-                                }
-                            }
-                        }
-                        return Ok(fresh);
-                    }
-                    let access = token
-                        .get("access_token")
-                        .or_else(|| value.get("access_token"))
-                        .and_then(Value::as_str)
-                        .context("Antigravity token bundle has no access_token")?;
-                    return Ok(access.to_string());
-                }
-                return Ok(text.trim().to_string());
-            }
-        }
-    }
-    if let Ok(key) = std::env::var("GEMINI_API_KEY") {
-        if !key.trim().is_empty() {
-            return Ok(key.trim().to_string());
-        }
-    }
-    anyhow::bail!(
-        "no Antigravity credential: set ANTIGRAVITY_TOKEN, ANTIGRAVITY_TOKEN_FILE or GEMINI_API_KEY"
-    )
 }
 
 /// The status Claude Code should see for an upstream failure: an exhausted
@@ -389,7 +756,7 @@ fn without_claude_markers(text: &str) -> String {
         .replace("Claude Agent", "Antigravity agent")
 }
 
-fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
+fn translate_request(original: &Value, upstream_id: &str, project: &str) -> Result<Value> {
     let mut body = Map::new();
     let mut contents: Vec<Value> = Vec::new();
 
@@ -485,14 +852,9 @@ fn translate_request(original: &Value, upstream_id: &str) -> Result<Value> {
     // request fields live under `request`, alongside the model resource name.
     // `project_id` is required by the Code Assist envelope; without it the
     // endpoint answers 403 "no valid license of this product" even though the
-    // account has a plan. Override it with ANTIGRAVITY_PROJECT_ID.
-    // `loadCodeAssist` reports `cloudaicompanionProject`; for consumer plans
-    // that is always `aicode-consumers`. Any other value answers 403
-    // "no valid license of this product".
-    let project =
-        std::env::var("ANTIGRAVITY_PROJECT_ID").unwrap_or_else(|_| "aicode-consumers".into());
-    // The proto field is `ide_type` (json name `ideType`) and the CLI always
-    // sends ANTIGRAVITY; the license gate reads it.
+    // account has a plan. The caller resolves it (`aicode-consumers` for
+    // Antigravity, `loadCodeAssist` for Gemini CLI) and can override it with
+    // ANTIGRAVITY_PROJECT_ID or GEMINI_PROJECT_ID.
     Ok(json!({
         // The cloudcode endpoint wants the bare id: `models/…` is a 404.
         "model": upstream_id,
@@ -982,7 +1344,9 @@ mod tests {
             {"role": "assistant", "content": [call.clone()]},
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "x"}]}
         ]});
-        let request = super::translate_request(&replay, "gemini-4-hydrogen-high").unwrap();
+        let request =
+            super::translate_request(&replay, "gemini-4-hydrogen-high", "aicode-consumers")
+                .unwrap();
         assert_eq!(
             request["request"]["contents"][1]["parts"][0]["thoughtSignature"],
             "SIG1"
@@ -1124,8 +1488,9 @@ mod tests {
             "tools": [{"name": "Read", "description": "read", "input_schema": {"type": "object"}}],
             "tool_choice": {"type": "any"}
         });
-        let out = translate_request(&original, "gemini-4-hydrogen").unwrap();
+        let out = translate_request(&original, "gemini-4-hydrogen", "aicode-consumers").unwrap();
         assert_eq!(out["model"], "gemini-4-hydrogen");
+        assert_eq!(out["project"], "aicode-consumers");
         let request = &out["request"];
         // The marker Google throttles on is rewritten on the way out.
         assert_eq!(
@@ -1175,35 +1540,80 @@ mod tests {
 }
 
 #[cfg(test)]
-mod expiry_tests {
+mod session_tests {
     use super::*;
 
     #[test]
-    fn client_credentials_come_from_the_environment() {
-        // The client secret must never be committed; the refresh path reads it
-        // from the environment instead.
-        std::env::set_var("ANTIGRAVITY_CLIENT_ID", "test-id");
-        std::env::set_var("ANTIGRAVITY_CLIENT_SECRET", "test-secret");
-        assert_eq!(
-            client_credentials().unwrap(),
-            ("test-id".to_string(), "test-secret".to_string())
-        );
-        std::env::remove_var("ANTIGRAVITY_CLIENT_ID");
-        std::env::remove_var("ANTIGRAVITY_CLIENT_SECRET");
-        assert!(client_credentials().is_err());
+    fn parses_the_antigravity_bundle() {
+        // The CLI's keyring entry wraps the OAuth token and writes the expiry
+        // with nanoseconds: a parse failure would treat an expired token as
+        // valid and 401 on every call.
+        let text = r#"{"token":{"access_token":"a","refresh_token":"r","expiry":"2026-12-01T17:53:23.476486346+01:00","expires_in":3599},"auth_method":"consumer"}"#;
+        let session = Session::from_text(text, GoogleClient::Antigravity).unwrap();
+        assert_eq!(session.access_token, "a");
+        assert_eq!(session.refresh_token.as_deref(), Some("r"));
+        assert_eq!(session.expires_at, Some(1_796_144_003));
+        assert_eq!(session.client, GoogleClient::Antigravity);
     }
 
     #[test]
-    fn parses_the_cli_expiry_timestamp() {
-        // The CLI writes nanosecond precision; a parse failure would silently
-        // treat an expired token as valid and 401 on every call.
-        let expiry = "2026-12-01T17:53:23.476486346+01:00";
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(expiry).is_ok(),
-            "chrono rejected the CLI timestamp"
+    fn parses_the_gemini_cli_flat_bundle() {
+        // Gemini CLI keeps a flat oauth_creds.json with milliseconds.
+        let text = r#"{"access_token":"a","refresh_token":"r","scope":"s","token_type":"Bearer","expiry_date":1796144003000}"#;
+        let session = Session::from_text(text, GoogleClient::GeminiCli).unwrap();
+        assert_eq!(session.access_token, "a");
+        assert_eq!(session.expires_at, Some(1_796_144_003));
+        assert_eq!(session.client, GoogleClient::GeminiCli);
+        assert!(session.project.is_none());
+    }
+
+    #[test]
+    fn a_bare_token_needs_no_refresh() {
+        let session = Session::from_text("ya29.token", GoogleClient::Antigravity).unwrap();
+        assert_eq!(session.access_token, "ya29.token");
+        assert!(session.refresh_token.is_none());
+        assert!(session.expires_at.is_none());
+    }
+
+    #[test]
+    fn the_oauth_client_is_read_from_the_cli_nearest_pair_first() {
+        let secret = |tag: &str| format!("{}-{tag}{}", "GOCSPX", "x".repeat(25));
+        let id = |n: &str, c: &str| format!("{n}-{}.apps.googleusercontent.com", c.repeat(32));
+        // Packed like a binary's strings: the secret runs into the next one.
+        let file = format!(
+            "x={};y={}tail;pad{};z=\"{}\";w=\"{}\"",
+            id("111111111111", "a"),
+            secret("one"),
+            "_".repeat(200),
+            id("222222222222", "b"),
+            secret("two"),
         );
-        assert!(expired(Some(expiry)));
-        assert!(!expired(Some("2099-01-01T00:00:00Z")));
-        assert!(!expired(None));
+        let pairs = oauth_clients(file.as_bytes());
+        assert_eq!(pairs.len(), 4);
+        assert_eq!(pairs[0].0, id("111111111111", "a"));
+        assert_eq!(pairs[0].1, secret("one"));
+        assert_eq!(pairs[1].0, id("222222222222", "b"));
+        assert_eq!(pairs[1].1, secret("two"));
+        assert!(oauth_clients(b"nothing here").is_empty());
+    }
+
+    #[test]
+    fn each_client_has_its_own_endpoint_and_oauth_client() {
+        assert_eq!(
+            GoogleClient::Antigravity.base_url(),
+            "https://daily-cloudcode-pa.googleapis.com"
+        );
+        assert_eq!(
+            GoogleClient::GeminiCli.base_url(),
+            "https://cloudcode-pa.googleapis.com"
+        );
+        assert_eq!(
+            client_for(crate::hosts::HostKind::GeminiCli),
+            GoogleClient::GeminiCli
+        );
+        assert_eq!(
+            client_for(crate::hosts::HostKind::Antigravity),
+            GoogleClient::Antigravity
+        );
     }
 }

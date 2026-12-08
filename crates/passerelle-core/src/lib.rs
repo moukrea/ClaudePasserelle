@@ -13,6 +13,7 @@ pub mod hosts;
 pub mod install;
 pub mod integrations;
 pub mod oauth;
+pub mod os_keyring;
 pub mod paths;
 pub mod projection;
 pub mod providers;

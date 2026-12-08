@@ -30,8 +30,9 @@ the best model you can reach.
 - **Your providers in one place**: an Anthropic API key, OpenRouter, OpenCode (Zen and Go),
   Mistral, OpenAI or ChatGPT, GitHub Copilot, Grok Build, Antigravity, CodeBuddy Code, the coding
   plans of Z.ai, Kimi, MiniMax, Alibaba, StepFun, Xiaomi MiMo and others, Ollama and any
-  OpenAI-compatible service. One row per account, each with its name, its plan, its switch, its
-  credits and its limits; add the same provider twice for two accounts.
+  OpenAI-compatible service. The Codex, Grok Build, Antigravity and Gemini CLIs can also hand
+  over the sign-in they already hold. One row per account, each with its name, its plan, its
+  switch, its credits and its limits; add the same provider twice for two accounts.
 - **Native only in one click**: the switch in the top bar sets every provider aside (out of
   `/model` and the tiers) and brings them back, settings kept.
 - **Claude Bascule, if you use it**: when your Claude quota runs out, Claude Passerelle sees it first and
@@ -83,9 +84,10 @@ rights), starts with your session and points Claude Code at it (`ANTHROPIC_BASE_
 2. Click **Add a provider** and pick one, then how you reach it: free, an API key, or one of
    its plans (plans whose terms forbid third-party CLIs are shown greyed). The right sign-in
    follows: OpenCode Zen needs no key, OpenRouter and the Anthropic API need an API key, GitHub
-   Copilot and Grok Build sign in through your browser. A plan with its own address (Z.ai GLM
-   Coding Plan, Kimi, OpenCode Go…) is reached there by itself. Providers with free models say
-   how many, before you add them.
+   Copilot and Grok Build sign in through your browser, and the Codex CLI, Grok Build,
+   Antigravity and Gemini CLI can lend the session they already hold. A plan with its own
+   address (Z.ai GLM Coding Plan, Kimi, OpenCode Go…) is reached there by itself. Providers
+   with free models say how many, before you add them.
 3. In a new Claude Code session, open `/model`: the tiers are there. To add a single model,
    switch it on in the **Models** screen, which ranks every model best first.
 

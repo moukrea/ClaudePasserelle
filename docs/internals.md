@@ -33,8 +33,11 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
 | Programs | `~/.local/bin` | `~/Applications/Claude Passerelle.app` (command linked from `~/.local/bin`) | `%LOCALAPPDATA%\Programs\ClaudePasserelle` |
 | Service | systemd user unit `claude-passerelle.service` | LaunchAgent `io.github.moukrea.claudepasserelle` | `Run` entry starting `passerelle-app --service` |
 
-- The API keys of foreign providers are stored in `vault.json` (0600). OS keyring integration is
-  planned.
+- The API keys of foreign providers are stored in `vault.json` (0600). A CLI's own OAuth session
+  stays where that CLI keeps it: Passerelle reads it (the platform store for Antigravity, a file
+  for Codex, Grok and the Gemini CLI) when you ask it to adopt the sign-in, then refreshes and
+  stores the resulting bundle in the vault. Reading the platform store is best-effort: a headless
+  daemon may have no session bus, hence the token-file fallback.
 - `CLAUDE_CONFIG_DIR` (or `PASSERELLE_CLAUDE_DIR`) selects the Claude Code settings directory;
   `PASSERELLE_CONFIG` and `PASSERELLE_STATE` move the two folders above.
 - The proxy listens on `127.0.0.1:8790` by default. Do not expose it on a public interface.
@@ -75,14 +78,17 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
   main models keep the native fallback;
 - safety toggle keeping the auto-mode classifier and permission checks on native Anthropic;
 - OpenAI-compatible translation adapter (Chat Completions: OpenAI API key, Mistral, Ollama, custom);
-- experimental OpenAI ChatGPT OAuth (Codex PKCE) with the Codex Responses adapter;
+- OpenAI ChatGPT OAuth (Codex PKCE and the `codex login` session in `~/.codex/auth.json`) with
+  the Codex Responses adapter, streaming included;
 - model compatibility probes (small tool call) from the Models page;
 - usage journal (native + foreign, metadata only) and Usage dashboard;
 - Tauri 2 shell with a static UI (hosts, models, tiers, `/model`, usage, settings, doctor);
 - CLI daemon/control socket, installer and `install`/`doctor` path;
 - free CLI tiers as hosts: OpenCode Zen (`open_code`, public catalog, per-IP daily free quota),
   Grok Build (`grok`, device login or `auth grok-import` to adopt `~/.grok/auth.json`),
-  GitHub Copilot and CodeBuddy Code (`copilot`, `codebuddy`) behind the same host shape;
+  Antigravity and the Gemini CLI (`antigravity`, `gemini_cli`, sharing the Google Code Assist
+  adapter and adopting the CLI's own Google session), GitHub Copilot and CodeBuddy Code
+  (`copilot`, `codebuddy`) behind the same host shape;
 - per-host credential header (`auth_header`), so a provider that wants a raw key in `X-Api-Key`
   (CodeBuddy) works alongside bearer hosts;
 - generic OAuth device-code flow (`oauth/device.rs`) shared by Copilot and Grok, with per-host
@@ -119,19 +125,41 @@ Verified end to end against the live providers:
 - **OpenCode Zen** — catalog syncs without credentials; the free models are usable until the
   per-IP daily quota is reached (`429 FreeUsageLimitError`, `retry-after` ~15 h). The quota is
   shared with the OpenCode CLI on the same machine.
-- **Grok Build** — device login and `auth grok-import` both work; the Responses adapter is
-  verified with a real tool call (`200`). The official CLI sends
+- **Grok Build** — the device login works, and `auth grok-import` adopts the CLI's session: the
+  import reads `~/.grok/auth.json` (its `expires_at` is RFC 3339 or a Unix timestamp), refreshes
+  the access token, persists the rotated refresh token, and syncs the catalog. The Responses
+  adapter is verified with a real tool call (`200`). The official CLI sends
   `x-grok-client-version`, `x-grok-client-identifier`, `x-grok-client-mode` and
-  `x-grok-model-override`; all four are required by the subscription proxy.
+  `x-grok-model-override`; all four are required by the subscription proxy. The test machine's
+  CLI session had expired and its refresh token was rejected (`invalid_grant`), so the import
+  now fails with that answer instead of pretending to work; a fresh `grok login` is needed to
+  re-check it.
+- **Codex CLI** — `auth openai-import` (or the GUI's "Codex CLI session") adopts the ChatGPT
+  session in `~/.codex/auth.json` when it can refresh it, and the PKCE login works too; the
+  Responses adapter is verified end to end (2026-12-05), streaming included.
 - **Antigravity** — verified end to end (HTTP 200 with a real tool call). The endpoint is
   POST-only and wraps the public generateContent shape in the Code Assist envelope
   `{"model": <bare id>, "project": "aicode-consumers", "request": {…}}`, with `toolConfig` instead
   of `tool_choice`; `models/…` is a 404 and any project other than `aicode-consumers` is a 403
   "no valid license". The license gate also reads the `user-agent`, so the CLI's is sent verbatim.
-  The OAuth token comes from the CLI's keyring bundle (`ANTIGRAVITY_TOKEN_FILE`) and is refreshed
-  with the CLI's public OAuth client when it expires; that client is configured through
-  `ANTIGRAVITY_CLIENT_ID` / `ANTIGRAVITY_CLIENT_SECRET` and is never committed. Capacity is
-  best-effort: a 503 "No capacity" is transient and a retry succeeds.
+  The sign-in is adopted from the CLI's keyring entry (service `gemini`, user `antigravity`), with
+  `ANTIGRAVITY_TOKEN_FILE` (default `~/.config/passerelle/antigravity.token`) as the fallback when
+  the store is not readable, as on a headless daemon without a session bus. The bundle is
+  refreshed with the CLI's public OAuth client when it expires. That client is a public
+  installed-app credential (RFC 8252) shipped by Google in the CLI, embedded so a fresh install
+  can refresh without setup, and overridable with `ANTIGRAVITY_CLIENT_ID` /
+  `ANTIGRAVITY_CLIENT_SECRET`; no user token is committed. Capacity is
+  best-effort: a 503 "No capacity" is transient and a retry succeeds. A quota refusal spells out
+  its reset (`Resets in 67h53m28s`); the Test button reads that date, so the row shows the real
+  end of the allowance. Import (`auth antigravity`, or the GUI's "Antigravity" way), refresh and
+  both streaming and non-streaming `/v1/messages` were verified on 2026-12-05.
+- **Gemini CLI** — the same Code Assist adapter on `cloudcode-pa.googleapis.com`
+  (`HostKind::GeminiCli`). `auth gemini` (or the GUI's "Gemini CLI" way) reads the flat
+  `~/.gemini/oauth_creds.json` bundle (`expiry_date` in milliseconds), refreshes it with the
+  Gemini CLI's installed-app client (`GEMINI_CLIENT_ID` / `GEMINI_CLIENT_SECRET` override it),
+  discovers the Code Assist project through `loadCodeAssist`, and stores the result. Not verified
+  against a live account on 2026-12-05: the test machine has no Gemini CLI session. The
+  missing-session path is verified, and reports the file it looked for.
 
 Partly verified:
 
@@ -148,7 +176,7 @@ Partly verified:
 
 ## Still to come
 
-- an updater tied to GitHub releases;
 - the Antigravity free-tier quota (weekly, capacity permitting);
 - finishing the Copilot and CodeBuddy logins against real accounts;
-- more end-to-end tests and a real OpenAI OAuth validation.
+- a live Gemini CLI session check and a fresh `grok login` import;
+- more end-to-end tests.

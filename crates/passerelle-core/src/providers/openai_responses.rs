@@ -38,6 +38,8 @@ pub async fn forward(
     bytes: Bytes,
     upstream_id: &str,
     virtual_model: &str,
+    supported_efforts: &[String],
+    is_codex: bool,
 ) -> Result<Response> {
     let mut original: Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("invalid Anthropic JSON request: {e}"))?;
@@ -47,13 +49,7 @@ pub async fn forward(
         .and_then(Value::as_bool)
         // The Messages API answers in one piece unless asked to stream.
         .unwrap_or(false);
-    if !stream {
-        return Ok(api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "Claude Passerelle: non-streaming requests on ChatGPT OAuth are not implemented yet",
-        ));
-    }
-    let request = translate_request(&original, upstream_id, headers)?;
+    let request = translate_request(&original, upstream_id, headers, supported_efforts, is_codex)?;
     let url = format!("{}/responses", base.trim_end_matches('/'));
     let mut builder = client
         .post(&url)
@@ -113,6 +109,10 @@ pub async fn forward(
     }
 
     let estimated = (bytes.len() as u64 / 4).max(1);
+    if !stream {
+        return collect_non_streaming(upstream, virtual_model, estimated).await;
+    }
+
     let sse = translate_stream(upstream, virtual_model.to_string(), estimated);
     let mut out = Response::new(Body::from_stream(sse));
     *out.status_mut() = StatusCode::OK;
@@ -142,7 +142,13 @@ fn truncate(text: &str, max: usize) -> String {
     out
 }
 
-fn translate_request(original: &Value, upstream_id: &str, headers: &HeaderMap) -> Result<Value> {
+fn translate_request(
+    original: &Value,
+    upstream_id: &str,
+    headers: &HeaderMap,
+    supported_efforts: &[String],
+    is_codex: bool,
+) -> Result<Value> {
     let instructions = openai::collect_system(original.get("system"));
     let mut items = Vec::new();
     if let Some(messages) = original.get("messages").and_then(Value::as_array) {
@@ -154,7 +160,15 @@ fn translate_request(original: &Value, upstream_id: &str, headers: &HeaderMap) -
 
     let mut request = Map::new();
     request.insert("model".into(), json!(upstream_id));
-    if !instructions.is_empty() {
+    if is_codex {
+        // The ChatGPT Codex backend requires a non-empty `instructions` string.
+        let text = if instructions.trim().is_empty() {
+            "You are a helpful coding assistant."
+        } else {
+            instructions.as_str()
+        };
+        request.insert("instructions".into(), json!(text));
+    } else if !instructions.is_empty() {
         request.insert("instructions".into(), json!(instructions));
     }
     request.insert("input".into(), json!(items));
@@ -162,19 +176,27 @@ fn translate_request(original: &Value, upstream_id: &str, headers: &HeaderMap) -
     request.insert("store".into(), json!(false));
     request.insert("parallel_tool_calls".into(), json!(true));
 
-    if let Some(max) = original.get("max_tokens").and_then(Value::as_u64) {
-        request.insert("max_output_tokens".into(), json!(max));
+    // The ChatGPT Codex backend rejects `max_output_tokens`, while Grok's
+    // Responses proxy accepts it.
+    if !is_codex {
+        if let Some(max) = original.get("max_tokens").and_then(Value::as_u64) {
+            request.insert("max_output_tokens".into(), json!(max));
+        }
     }
     if let Some(effort) = original
         .get("output_config")
         .and_then(|v| v.get("effort"))
         .and_then(Value::as_str)
     {
-        let effort = match effort {
-            "low" => "low",
-            "medium" => "medium",
-            "high" | "xhigh" | "max" => "high",
-            _ => "medium",
+        let effort = if !supported_efforts.is_empty() {
+            openai::negotiate_effort(effort, supported_efforts)
+        } else {
+            match effort {
+                "low" => "low",
+                "medium" => "medium",
+                "high" | "xhigh" | "max" => "high",
+                _ => "medium",
+            }
         };
         request.insert("reasoning".into(), json!({"effort": effort}));
     }
@@ -452,6 +474,176 @@ fn response_usage(usage: &Value, estimated: u64) -> (u64, u64, u64) {
     (input.saturating_sub(cached), output, cached)
 }
 
+/// Collect the upstream Responses SSE stream into a single Anthropic Message JSON
+/// response when the caller asked for `stream: false`.
+async fn collect_non_streaming(
+    upstream: reqwest::Response,
+    virtual_model: &str,
+    estimated: u64,
+) -> Result<Response> {
+    let mut stream = upstream.bytes_stream();
+    let mut buf = BytesMut::new();
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut current_text = String::new();
+    let mut tools: Vec<(String, String, String)> = Vec::new();
+    let mut tool_lookup: BTreeMap<String, usize> = BTreeMap::new();
+    let mut usage = Value::Null;
+    let mut finish: Option<String> = None;
+
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.context("read Responses upstream stream")?;
+        buf.extend_from_slice(&bytes);
+        while let Some(event) = openai::take_event(&mut buf) {
+            let Ok(raw) = std::str::from_utf8(&event) else {
+                continue;
+            };
+            for line in raw.lines() {
+                let Some(data) = line.trim_start().strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+                match kind {
+                    "response.output_item.added" => {
+                        let item = value.get("item").cloned().unwrap_or_else(|| json!({}));
+                        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                            if !current_text.is_empty() {
+                                text_parts.push(std::mem::take(&mut current_text));
+                            }
+                            let id = item
+                                .get("call_id")
+                                .or_else(|| item.get("id"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("toolu_unknown")
+                                .to_string();
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("tool")
+                                .to_string();
+                            let idx = tools.len();
+                            tools.push((id.clone(), name, String::new()));
+                            if let Some(item_id) = item.get("id").and_then(Value::as_str) {
+                                tool_lookup.insert(item_id.to_string(), idx);
+                            }
+                            tool_lookup.insert(id, idx);
+                        }
+                    }
+                    "response.output_text.delta" => {
+                        if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                            current_text.push_str(delta);
+                        }
+                    }
+                    "response.function_call_arguments.delta" => {
+                        if let Some(idx) = value
+                            .get("item_id")
+                            .and_then(Value::as_str)
+                            .and_then(|k| tool_lookup.get(k).copied())
+                        {
+                            if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                                tools[idx].2.push_str(delta);
+                            }
+                        }
+                    }
+                    "response.output_item.done" => {
+                        let item = value.get("item").cloned().unwrap_or_else(|| json!({}));
+                        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                            let key = item
+                                .get("id")
+                                .or_else(|| item.get("call_id"))
+                                .and_then(Value::as_str);
+                            if let Some(idx) = key.and_then(|k| tool_lookup.get(k).copied()) {
+                                if tools[idx].2.is_empty() {
+                                    if let Some(args) =
+                                        item.get("arguments").and_then(Value::as_str)
+                                    {
+                                        tools[idx].2.push_str(args);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "response.completed" | "response.incomplete" => {
+                        if let Some(u) = value.get("response").and_then(|r| r.get("usage")) {
+                            usage = u.clone();
+                        }
+                        if let Some(reason) = value
+                            .get("response")
+                            .and_then(|r| r.get("incomplete_details"))
+                            .and_then(|d| d.get("reason"))
+                            .and_then(Value::as_str)
+                        {
+                            finish = Some(reason.to_string());
+                        }
+                    }
+                    "response.failed" => {
+                        let message = value
+                            .get("response")
+                            .and_then(|r| r.get("error"))
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("ChatGPT response failed");
+                        return Ok(api_error(StatusCode::BAD_GATEWAY, message));
+                    }
+                    "error" => {
+                        let message = value
+                            .get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("ChatGPT stream error");
+                        return Ok(api_error(StatusCode::BAD_GATEWAY, message));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if !current_text.is_empty() {
+        text_parts.push(current_text);
+    }
+
+    let mut content = Vec::new();
+    for text in text_parts {
+        if !text.is_empty() {
+            content.push(json!({"type": "text", "text": text}));
+        }
+    }
+    let saw_tool = !tools.is_empty();
+    for (id, name, args) in tools {
+        let input: Value = if args.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&args).unwrap_or_else(|_| json!({}))
+        };
+        content.push(json!({"type": "tool_use", "id": id, "name": name, "input": input}));
+    }
+    let (input, output, cached) = response_usage(&usage, estimated);
+    let body = json!({
+        "id": format!("msg_{}", uuid::Uuid::new_v4().simple()),
+        "type": "message",
+        "role": "assistant",
+        "model": virtual_model,
+        "content": content,
+        "stop_reason": map_stop(finish.as_deref(), saw_tool),
+        "stop_sequence": Value::Null,
+        "usage": {
+            "input_tokens": input,
+            "output_tokens": output,
+            "cache_read_input_tokens": cached,
+            "cache_creation_input_tokens": 0
+        }
+    });
+    let mut out = axum::Json(body).into_response();
+    *out.status_mut() = StatusCode::OK;
+    Ok(out)
+}
+
 fn translate_stream(
     upstream: reqwest::Response,
     virtual_model: String,
@@ -462,8 +654,8 @@ fn translate_stream(
         let mut buf = BytesMut::new();
         let mut text_open = false;
         let mut text_index = 0u32;
-        let mut next_index = 1u32;
-        let mut tools: BTreeMap<String, (u32, bool)> = BTreeMap::new();
+        let mut next_index = 0u32;
+        let mut tools: BTreeMap<String, (u32, bool, bool)> = BTreeMap::new();
         let mut usage = Value::Null;
         let mut finish: Option<String> = None;
         let mut saw_tool = false;
@@ -536,10 +728,10 @@ fn translate_stream(
                                     "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}}
                                 })));
                                 if let Some(item_id) = item.get("id").and_then(Value::as_str) {
-                                    tools.insert(item_id.to_string(), (index, true));
+                                    tools.insert(item_id.to_string(), (index, true, false));
                                 }
                                 if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
-                                    tools.insert(call_id.to_string(), (index, true));
+                                    tools.insert(call_id.to_string(), (index, true, false));
                                 }
                                 saw_tool = true;
                             }
@@ -548,7 +740,8 @@ fn translate_stream(
                             if let Some(delta) = value.get("delta").and_then(Value::as_str) {
                                 if !delta.is_empty() {
                                     if !text_open {
-                                        text_index = 0;
+                                        text_index = next_index;
+                                        next_index += 1;
                                         yield Ok(openai::sse("content_block_start", json!({
                                             "type": "content_block_start",
                                             "index": text_index,
@@ -566,31 +759,54 @@ fn translate_stream(
                         }
                         "response.function_call_arguments.delta" => {
                             let Some(item_id) = value.get("item_id").and_then(Value::as_str) else { continue };
-                            let Some((index, _)) = tools.get(item_id).copied() else { continue };
-                            if let Some(delta) = value.get("delta").and_then(Value::as_str) {
-                                if !delta.is_empty() {
-                                    yield Ok(openai::sse("content_block_delta", json!({
-                                        "type": "content_block_delta",
-                                        "index": index,
-                                        "delta": {"type": "input_json_delta", "partial_json": delta}
-                                    })));
+                            let Some((index, open, saw_args)) = tools.get_mut(item_id) else { continue };
+                            let index = *index;
+                            let is_open = *open;
+                            if is_open {
+                                if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                                    if !delta.is_empty() {
+                                        *saw_args = true;
+                                        yield Ok(openai::sse("content_block_delta", json!({
+                                            "type": "content_block_delta",
+                                            "index": index,
+                                            "delta": {"type": "input_json_delta", "partial_json": delta}
+                                        })));
+                                    }
                                 }
                             }
                         }
                         "response.output_item.done" => {
                             let item = value.get("item").cloned().unwrap_or_else(|| json!({}));
                             if item.get("type").and_then(Value::as_str) == Some("function_call") {
-                                let key = item
-                                    .get("id")
-                                    .or_else(|| item.get("call_id"))
-                                    .and_then(Value::as_str);
-                                if let Some((index, open)) = key.and_then(|k| tools.get_mut(k)) {
-                                    if *open {
+                                let id_key = item.get("id").and_then(Value::as_str).map(str::to_string);
+                                let call_key = item.get("call_id").and_then(Value::as_str).map(str::to_string);
+                                let found = id_key
+                                    .as_deref()
+                                    .and_then(|k| tools.get(k).copied())
+                                    .or_else(|| call_key.as_deref().and_then(|k| tools.get(k).copied()));
+                                if let Some((index, open, saw_args)) = found {
+                                    if open {
+                                        if !saw_args {
+                                            if let Some(args) = item.get("arguments").and_then(Value::as_str) {
+                                                if !args.is_empty() {
+                                                    yield Ok(openai::sse("content_block_delta", json!({
+                                                        "type": "content_block_delta",
+                                                        "index": index,
+                                                        "delta": {"type": "input_json_delta", "partial_json": args}
+                                                    })));
+                                                }
+                                            }
+                                        }
                                         yield Ok(openai::sse("content_block_stop", json!({
                                             "type": "content_block_stop",
-                                            "index": *index
+                                            "index": index
                                         })));
-                                        *open = false;
+                                        for k in [id_key, call_key].into_iter().flatten() {
+                                            if let Some(entry) = tools.get_mut(&k) {
+                                                entry.1 = false;
+                                                entry.2 = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -645,8 +861,9 @@ fn translate_stream(
                 "index": text_index
             })));
         }
-        for (index, open) in tools.values() {
-            if *open {
+        let mut closed_indices = std::collections::BTreeSet::new();
+        for (index, open, _) in tools.values() {
+            if *open && closed_indices.insert(*index) {
                 yield Ok(openai::sse("content_block_stop", json!({
                     "type": "content_block_stop",
                     "index": *index
@@ -721,6 +938,8 @@ mod tests {
             Bytes::from(body.to_string()),
             "gpt-5.2",
             "passerelle/claude-x",
+            &[],
+            false,
         )
         .await
         .unwrap();
@@ -742,6 +961,87 @@ mod tests {
         assert_eq!(request["model"], "gpt-5.2");
         assert_eq!(request["instructions"], "sys");
         assert_eq!(request["prompt_cache_key"], "sess-1");
+        assert_eq!(request["max_output_tokens"], 100);
+    }
+
+    #[tokio::test]
+    async fn codex_non_streaming_collects_sse_and_omits_max_output_tokens() {
+        use axum::routing::post;
+        use axum::Router;
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(Value::Null));
+        let captured = seen.clone();
+        let mock = Router::new().route(
+            "/responses",
+            post(move |body: Bytes| async move {
+                *captured.lock().unwrap() = serde_json::from_slice(&body).unwrap();
+                let sse = concat!(
+                    "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"call_id\":\"call_1\",\"type\":\"function_call\",\"name\":\"probe_ping\"}}\n\n",
+                    "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\\\"ok\\\":true}\"}\n\n",
+                    "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_1\",\"call_id\":\"call_1\",\"type\":\"function_call\"}}\n\n",
+                    "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_2\",\"usage\":{\"input_tokens\":10,\"output_tokens\":4}}}\n\n"
+                );
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+        let headers = HeaderMap::new();
+        let body = json!({
+            "model": "claude-haiku-4-5",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 64,
+            "output_config": {"effort": "max"},
+            "stream": false
+        });
+        let efforts = vec![
+            "low".to_string(),
+            "medium".to_string(),
+            "high".to_string(),
+            "xhigh".to_string(),
+        ];
+        let response = forward(
+            &reqwest::Client::new(),
+            &format!("http://{addr}"),
+            "Mock ChatGPT",
+            "access-token",
+            Some("acct_1"),
+            &headers,
+            &[],
+            Bytes::from(body.to_string()),
+            "gpt-6-luna",
+            "passerelle/openai/gpt-6-luna",
+            &efforts,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let msg: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(msg["type"], "message");
+        assert_eq!(msg["model"], "passerelle/openai/gpt-6-luna");
+        assert_eq!(msg["stop_reason"], "tool_use");
+        assert_eq!(msg["content"][0]["type"], "tool_use");
+        assert_eq!(msg["content"][0]["name"], "probe_ping");
+        assert_eq!(msg["content"][0]["input"]["ok"], true);
+
+        let request = seen.lock().unwrap().clone();
+        assert!(request
+            .get("instructions")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty()));
+        assert!(request.get("max_output_tokens").is_none());
+        assert_eq!(request["reasoning"]["effort"], "xhigh");
     }
 
     #[test]
@@ -761,7 +1061,7 @@ mod tests {
             "tools": [{"name": "Read", "description": "read", "input_schema": {"type": "object", "properties": {"file_path": {"type": "string"}}}}]
         });
         let headers = HeaderMap::new();
-        let out = translate_request(&original, "gpt-5.2", &headers).unwrap();
+        let out = translate_request(&original, "gpt-5.2", &headers, &[], true).unwrap();
         assert_eq!(out["model"], "gpt-5.2");
         assert_eq!(out["instructions"], "sys");
         assert!(out["input"]

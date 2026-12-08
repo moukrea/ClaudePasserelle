@@ -477,7 +477,9 @@ pub async fn sync_host(
         | HostKind::Copilot
         | HostKind::CodeBuddy => sync_openai_models(client, host, api_key).await,
         HostKind::Grok => sync_openai_models(client, host, api_key).await,
-        HostKind::Antigravity => sync_antigravity_models(client, host).await,
+        HostKind::Antigravity | HostKind::GeminiCli => {
+            sync_antigravity_models(client, host, api_key).await
+        }
         // Anthropic's `/v1/models` has the same `data[].id` shape.
         HostKind::CustomAnthropic => sync_openai_models(client, host, api_key).await,
         HostKind::AnthropicNative => bail!("the native Anthropic host has no catalog"),
@@ -857,6 +859,9 @@ async fn sync_openai_models(
         /// OpenCode: `chat` for chat models; anything else is not a chat model.
         #[serde(default)]
         r#type: Option<String>,
+        /// GitHub Copilot: `{is_premium: false, multiplier: 0}` on 0x models.
+        #[serde(default)]
+        billing: Option<serde_json::Value>,
     }
 
     /// Read a nested boolean, tolerating both `{"supported": true}` and `true`.
@@ -938,11 +943,20 @@ async fn sync_openai_models(
     let mut models: Vec<ModelRef> = list
         .data
         .into_iter()
-        // OpenCode marks non-chat rows with `type`. Mistral now sends `type`
-        // too, but as `base` on every model, so only OpenCode's is a filter.
+        // OpenCode marks non-chat rows with `type`; Copilot marks them with
+        // `capabilities.type`. Mistral sends `type: base`, so check per kind.
         .filter(|m| {
             host.kind != HostKind::OpenCode
                 || m.r#type.as_deref().map(|t| t == "chat").unwrap_or(true)
+        })
+        .filter(|m| {
+            host.kind != HostKind::Copilot
+                || m.capabilities
+                    .as_ref()
+                    .and_then(|c| c.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(|t| t == "chat")
+                    .unwrap_or(true)
         })
         .filter(|m| !is_non_chat_model(&m.id))
         .filter(|m| !is_product_alias(m))
@@ -972,6 +986,11 @@ async fn sync_openai_models(
             let input_price = nested_f64(m.cost.as_ref(), &["text", "input", "price"]);
             let output_price = nested_f64(m.cost.as_ref(), &["text", "output", "price"]);
             let priced_free = matches!((input_price, output_price), (Some(0.0), Some(0.0)));
+            let copilot_zero_x = host.kind == HostKind::Copilot
+                && m.billing.as_ref().is_some_and(|b| {
+                    b.get("is_premium").and_then(serde_json::Value::as_bool) == Some(false)
+                        || b.get("multiplier").and_then(serde_json::Value::as_f64) == Some(0.0)
+                });
             let image_input = m
                 .modalities
                 .as_ref()
@@ -983,7 +1002,12 @@ async fn sync_openai_models(
                             || m.to_ascii_lowercase().starts_with("image/")
                     })
                 })
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || caps
+                    .and_then(|c| c.get("supports"))
+                    .and_then(|s| s.get("vision"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
 
             let (context, max_output, vision, reasoning) = match host.kind {
                 HostKind::OpenAI => {
@@ -1038,20 +1062,28 @@ async fn sync_openai_models(
                         .unwrap_or(false),
                 ),
             };
-            let free = priced_free || lower.ends_with(":free") || lower.ends_with("-free");
-            // Copilot: `capabilities.supports.tools`; Mistral:
+            let free = priced_free
+                || copilot_zero_x
+                || lower.ends_with(":free")
+                || lower.ends_with("-free");
+            // Copilot: `capabilities.supports.tool_calls` / `tools`; Mistral:
             // `function_calling`; OpenCode: `tools.supported`.
             let tools = cap_flag(caps, "tools")
                 .or_else(|| cap_flag(caps, "function_calling"))
                 .or_else(|| {
                     caps.and_then(|c| c.get("supports"))
-                        .and_then(|s| s.get("tools"))
+                        .and_then(|s| s.get("tool_calls").or_else(|| s.get("tools")))
                         .and_then(serde_json::Value::as_bool)
                 })
                 .unwrap_or(true);
             let structured = caps
                 .and_then(|value| value.get("structured_output"))
                 .and_then(serde_json::Value::as_bool)
+                .or_else(|| {
+                    caps.and_then(|c| c.get("supports"))
+                        .and_then(|s| s.get("structured_outputs"))
+                        .and_then(serde_json::Value::as_bool)
+                })
                 .unwrap_or(false);
             let efforts = cap_efforts(caps);
             // `mistral-medium-latest` names the model; the moving alias suffix
@@ -1303,40 +1335,57 @@ fn readable(id: &str) -> String {
         .join(" ")
 }
 
-/// Antigravity publishes its catalog on the same cloudcode endpoint.
+/// The Code Assist catalog, shared by Antigravity and the Gemini CLI.
 /// The payload is Gemini-shaped (`models` with `name`/`displayName`), and the
 /// free plan only serves a subset, so keep whatever the account is offered.
-async fn sync_antigravity_models(client: &reqwest::Client, host: &Host) -> Result<HostCatalog> {
+async fn sync_antigravity_models(
+    client: &reqwest::Client,
+    host: &Host,
+    api_key: Option<&str>,
+) -> Result<HostCatalog> {
     let url = host.model_list_url()?;
-    let token = crate::providers::antigravity::credential(client).await?;
+    // The caller passes the access token it resolved from the vault; without
+    // one, adopt the CLI's own session (first add, or a file/env fallback).
+    let token = match api_key.map(str::trim).filter(|token| !token.is_empty()) {
+        Some(token) => token.to_string(),
+        None => {
+            crate::providers::antigravity::credential(
+                client,
+                crate::providers::antigravity::client_for(host.kind),
+                None,
+            )
+            .await?
+            .access_token
+        }
+    };
     // The cloudcode endpoint is POST-only: a GET answers 404, which is what
     // made this look like a wrong path rather than a wrong method.
-    let resp = client
+    let mut request = client
         .post(&url)
-        .bearer_auth(token.trim())
+        .bearer_auth(&token)
         .header("content-type", "application/json")
         .header("accept", "application/json")
-        .header(
-            "user-agent",
-            "antigravity/cli/1.5.21 (aidev_client; os_type=linux)",
-        )
         .body("{}")
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(30));
+    for (name, value) in host.request_headers() {
+        request = request.header(name, value);
+    }
+    let resp = request
         .send()
         .await
-        .with_context(|| format!("Antigravity model list request to {url}"))?;
+        .with_context(|| format!("Code Assist model list request to {url}"))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
         bail!(
-            "Antigravity model list HTTP {status}: {}",
+            "Code Assist model list HTTP {status}: {}",
             response_snippet(&text)
         );
     }
     let now = crate::store::now_rfc3339();
     let models = antigravity_models(&text, host, &now).with_context(|| {
         format!(
-            "parse Antigravity model list ({} bytes): {}",
+            "parse Code Assist model list ({} bytes): {}",
             text.len(),
             response_snippet(&text)
         )

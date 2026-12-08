@@ -253,12 +253,32 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
             .catalog
             .get(id)
             .context("this provider has no model yet: sync it")?;
-        // A free model that calls tools, else any model that calls tools.
-        catalog
-            .models
-            .iter()
-            .find(|m| m.free && m.tools)
-            .or_else(|| catalog.models.iter().find(|m| m.tools))
+        // A free model that calls tools, else any model that calls tools. Skip
+        // models already paused on a quota or rate limit: testing the account
+        // must not fail on a model whose allowance is spent while a sibling
+        // still answers.
+        let now = crate::ranking::now_ms();
+        let paused: std::collections::HashSet<String> = st
+            .tiers
+            .pauses()
+            .into_iter()
+            .filter(|p| p.host_id == id && p.until > now)
+            .map(|p| p.key)
+            .collect();
+        let pick = |free_only: bool| {
+            catalog
+                .models
+                .iter()
+                .find(|m| m.tools && (!free_only || m.free) && !paused.contains(m.key.as_str()))
+        };
+        pick(true)
+            .or_else(|| pick(false))
+            .or_else(|| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|m| !paused.contains(m.key.as_str()))
+            })
             .or_else(|| catalog.models.first())
             .map(|m| m.key.clone())
             .context("this provider has no model yet: sync it")?
@@ -293,7 +313,11 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
     // provider: say until when, from the pauses its models already carry.
     if out.get("ok").and_then(Value::as_bool) != Some(true) {
         let status = out.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
-        let detail = out.get("error").and_then(Value::as_str).unwrap_or("").to_string();
+        let detail = out
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let limit = matches!(
             crate::tiers::Refusal::classify(status, None, &detail),
             crate::tiers::Refusal::Quota(_) | crate::tiers::Refusal::RateLimit
@@ -307,7 +331,13 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
                 .into_iter()
                 .filter(|p| p.host_id == id && p.until > now && p.reset_known)
                 .map(|p| p.until)
-                .max();
+                .max()
+                // The refusal itself may name its reset ("Resets in 67h…"),
+                // before any real request has recorded a pause.
+                .or_else(|| {
+                    crate::tiers::retry_after(&axum::http::HeaderMap::new(), &detail)
+                        .map(|secs| now.saturating_add(secs.saturating_mul(1000)))
+                });
             out["limited"] = json!(true);
             out["until"] = json!(until);
         }

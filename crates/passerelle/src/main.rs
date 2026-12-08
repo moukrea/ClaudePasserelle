@@ -146,6 +146,21 @@ enum AuthCmd {
         #[arg(long)]
         host_id: String,
     },
+    /// Adopt the session the OpenAI Codex CLI already stored.
+    OpenaiImport {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Adopt the session the Antigravity CLI already stored.
+    Antigravity {
+        #[arg(long)]
+        host_id: String,
+    },
+    /// Adopt the session the Gemini CLI already stored.
+    Gemini {
+        #[arg(long)]
+        host_id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -522,6 +537,33 @@ async fn run() -> Result<()> {
                 let out = passerelle_core::control::call(
                     &paths,
                     "auth.openai",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::OpenaiImport { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.openai.import",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::Antigravity { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.antigravity.import",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::Gemini { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.gemini.import",
                     json!({"host_id": host_id}),
                 )
                 .await?;

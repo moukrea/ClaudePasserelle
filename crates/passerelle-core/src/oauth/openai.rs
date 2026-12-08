@@ -81,6 +81,73 @@ fn account_id_from_id_token(id_token: &str) -> Option<String> {
     })
 }
 
+fn jwt_exp(token: &str) -> Option<i64> {
+    id_token_claims(token)?.get("exp")?.as_i64()
+}
+
+pub fn cli_auth_path() -> std::path::PathBuf {
+    std::env::var("CODEX_AUTH_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::var("HOME")
+                .map(|home| std::path::Path::new(&home).join(".codex/auth.json"))
+                .unwrap_or_else(|_| std::path::PathBuf::from(".codex/auth.json"))
+        })
+}
+
+/// Adopt the session stored by the official Codex CLI (`~/.codex/auth.json`).
+pub fn from_cli_auth() -> Option<OpenAITokens> {
+    let text = std::fs::read_to_string(cli_auth_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if let Some(tokens) = value.get("tokens") {
+        let access_token = tokens.get("access_token")?.as_str()?.to_string();
+        let refresh_token = tokens
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let id_token = tokens
+            .get("id_token")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let account_id = tokens
+            .get("account_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| account_id_from_id_token(&id_token));
+        let expires_at = jwt_exp(&access_token);
+        let api_key = value
+            .get("OPENAI_API_KEY")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        return Some(OpenAITokens {
+            access_token,
+            refresh_token,
+            id_token,
+            account_id,
+            expires_at,
+            api_key,
+        });
+    }
+    let api_key = value
+        .get("OPENAI_API_KEY")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    Some(OpenAITokens {
+        access_token: String::new(),
+        refresh_token: String::new(),
+        id_token: String::new(),
+        account_id: None,
+        expires_at: None,
+        api_key: Some(api_key),
+    })
+}
+
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -101,7 +168,7 @@ pub async fn login(client: &reqwest::Client) -> Result<OpenAITokens> {
         },
     };
     let port = listener.local_addr()?.port();
-    let redirect = format!("http://127.0.0.1:{port}/auth/callback");
+    let redirect = format!("http://localhost:{port}/auth/callback");
 
     let mut url = Url::parse(&auth_url())?;
     url.query_pairs_mut()
@@ -117,15 +184,34 @@ pub async fn login(client: &reqwest::Client) -> Result<OpenAITokens> {
         .append_pair("originator", "codex_cli_rs");
     open_browser(url.as_str());
 
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(300), listener.accept())
-        .await
-        .context("OpenAI login timed out (5 minutes)")??;
-    let mut buf = vec![0u8; 16 * 1024];
-    let n = socket.read(&mut buf).await.context("read OAuth callback")?;
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first = request.lines().next().unwrap_or("");
-    let path = first.split_whitespace().nth(1).unwrap_or("");
-    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    let (mut socket, query) = loop {
+        let (mut socket, _) = tokio::time::timeout_at(deadline, listener.accept())
+            .await
+            .context("OpenAI login timed out (5 minutes)")??;
+        let mut buf = vec![0u8; 16 * 1024];
+        let n = socket.read(&mut buf).await.unwrap_or(0);
+        if n == 0 {
+            continue;
+        }
+        let request = String::from_utf8_lossy(&buf[..n]);
+        let first = request.lines().next().unwrap_or("");
+        let path = first.split_whitespace().nth(1).unwrap_or("");
+        if !path.starts_with("/auth/callback") {
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            continue;
+        }
+        let query = path
+            .split_once('?')
+            .map(|(_, q)| q)
+            .unwrap_or("")
+            .to_string();
+        break (socket, query);
+    };
     let params: std::collections::HashMap<String, String> =
         url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
@@ -161,12 +247,16 @@ pub async fn login(client: &reqwest::Client) -> Result<OpenAITokens> {
         .ok()
         .filter(|key| !key.is_empty());
 
+    let expires_at = token
+        .expires_in
+        .map(|s| now_secs() + s)
+        .or_else(|| jwt_exp(&token.access_token));
     Ok(OpenAITokens {
         access_token: token.access_token,
         refresh_token: token.refresh_token.unwrap_or_default(),
         id_token: token.id_token.unwrap_or_default(),
         account_id,
-        expires_at: token.expires_in.map(|s| now_secs() + s),
+        expires_at,
         api_key,
     })
 }
@@ -286,6 +376,7 @@ pub async fn refresh(client: &reqwest::Client, tokens: &OpenAITokens) -> Result<
 pub fn is_expired(tokens: &OpenAITokens) -> bool {
     tokens
         .expires_at
+        .or_else(|| jwt_exp(&tokens.access_token))
         .map(|at| at <= now_secs() + 60)
         .unwrap_or(false)
 }

@@ -810,8 +810,10 @@ svg.brand { fill: currentColor; stroke: none; }
 .us-last-h { padding: 8px 12px 0; margin-bottom: 0; }
 
 /* Real provider logos */
-.avatar.has-logo { background: var(--soft); }
-.avatar .logo { width: 58%; height: 58%; background: center / contain no-repeat; }
+/* Flex, not grid: a percentage size in an auto grid track resolves against
+   the track, which put the mark off centre in some containers. */
+.avatar.has-logo { display: flex; align-items: center; justify-content: center; flex: none; background: var(--soft); }
+.avatar .logo { flex: none; width: 58%; height: 58%; background: center / contain no-repeat; }
 .avatar .logo.mono { background: var(--ink); -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
 .ad-prov-sub { display: block; min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ad-free-txt { color: var(--go); font-weight: 500; }

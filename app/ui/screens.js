@@ -8,7 +8,7 @@
 (() => {
   Object.assign(I18N.en, {
     ad_custom: "Other (OpenAI compatible)",
-    pv_plan: "Access", pv_no_plan: "None", pv_acc_key: "API key · per token", pv_acc_key_h: "No plan: the provider bills each token", pv_acc_oauth: "Connected account", pv_acc_oauth_h: "No plan: what the account allows", pv_acc_cli: "CLI sign-in", pv_acc_cli_h: "No plan: the CLI's own session", pv_acc_signin: "Sign-in needed", pv_acc_signin_h: "No plan: sign in from this row first", pv_acc_free: "No key · free models", pv_acc_free_h: "No plan: the free models only", pv_no_plan_h: "Free models and API tokens only",
+    pv_plan: "Access", pv_no_plan: "None", pv_acc_key: "API key · per token", pv_acc_key_h: "No plan: the provider bills each token", pv_acc_oauth: "Connected account", pv_acc_oauth_h: "No plan: what the account allows", pv_acc_cli: "CLI sign-in", pv_acc_cli_h: "No plan: the CLI's own session", pv_acc_signin: "Sign-in needed", pv_acc_signin_h: "No plan: sign in from this row first", pv_acc_free: "No key · free models", pv_acc_free_h: "No plan: the free models only", pv_acc_needkey: "API key needed", pv_acc_needkey_h: "No plan: even the free models need a (free) key from this provider", pv_no_plan_h: "Free models and API tokens only",
     pv_plan_saved: "{p}: subscription saved",
     pv_search: "Search a provider", pv_none: "No provider matches.", ad_search: "Search a provider or a plan", ad_none_found: "No provider matches.",
     pv_free_n_one: "1 free model", pv_free_n_other: "{n} free models",
@@ -19,7 +19,7 @@
     ad_n_accounts_one: "Already added", ad_n_accounts_other: "Already added {n} times",
     ad_w_key: "API key", ad_w_key_h: "Paid per token, plus the free models", ad_w_free: "Free",
     ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
-    ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day",
+    ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day", ad_key_needed: "This provider needs a key, even for its free models: create one for free, then paste it here.",
     ad_w_copilot_free_h: "GitHub Free: 0x models with your Copilot account",
     ad_w_antigravity_h: "Gemini and more through Antigravity's own sign-in, free", ad_w_gemini_key: "Gemini API key",
     ad_w_gemini_cli_h: "The Gemini CLI's own Google sign-in, free with its Code Assist quota",
@@ -63,7 +63,7 @@
   });
   Object.assign(I18N.fr, {
     ad_custom: "Autre (compatible OpenAI)",
-    pv_plan: "Accès", pv_no_plan: "Aucun", pv_acc_key: "Clé API · au token", pv_acc_key_h: "Pas de forfait : le fournisseur facture chaque token", pv_acc_oauth: "Compte connecté", pv_acc_oauth_h: "Pas de forfait : ce que le compte permet", pv_acc_cli: "Connexion du CLI", pv_acc_cli_h: "Pas de forfait : la session du CLI", pv_acc_signin: "Connexion requise", pv_acc_signin_h: "Pas de forfait : connectez-vous d’abord depuis cette ligne", pv_acc_free: "Sans clé · modèles gratuits", pv_acc_free_h: "Pas de forfait : les modèles gratuits seulement", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
+    pv_plan: "Accès", pv_no_plan: "Aucun", pv_acc_key: "Clé API · au token", pv_acc_key_h: "Pas de forfait : le fournisseur facture chaque token", pv_acc_oauth: "Compte connecté", pv_acc_oauth_h: "Pas de forfait : ce que le compte permet", pv_acc_cli: "Connexion du CLI", pv_acc_cli_h: "Pas de forfait : la session du CLI", pv_acc_signin: "Connexion requise", pv_acc_signin_h: "Pas de forfait : connectez-vous d’abord depuis cette ligne", pv_acc_free: "Sans clé · modèles gratuits", pv_acc_free_h: "Pas de forfait : les modèles gratuits seulement", pv_acc_needkey: "Clé API requise", pv_acc_needkey_h: "Pas de forfait : même les modèles gratuits demandent une clé (gratuite) chez ce fournisseur", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
     pv_plan_saved: "{p} : abonnement enregistré",
     pv_search: "Chercher un fournisseur", pv_none: "Aucun fournisseur ne correspond.", ad_search: "Chercher un fournisseur ou un abonnement", ad_none_found: "Aucun fournisseur ne correspond.",
     pv_free_n_one: "1 modèle gratuit", pv_free_n_other: "{n} modèles gratuits",
@@ -74,7 +74,7 @@
     ad_n_accounts_one: "Déjà ajouté", ad_n_accounts_other: "Déjà ajouté {n} fois",
     ad_w_key: "Clé d’API", ad_w_key_h: "Payé au jeton, plus les modèles gratuits", ad_w_free: "Gratuit",
     ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
-    ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour",
+    ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour", ad_key_needed: "Ce fournisseur demande une clé, même pour ses modèles gratuits : créez-en une gratuitement, puis collez-la ici.",
     ad_w_copilot_free_h: "GitHub Free : les modèles 0x avec votre compte Copilot",
     ad_w_antigravity_h: "Gemini et d’autres via la connexion d’Antigravity, gratuit", ad_w_gemini_key: "Clé d’API Gemini",
     ad_w_gemini_cli_h: "La connexion Google du Gemini CLI, gratuite avec son quota Code Assist",
@@ -229,7 +229,7 @@ function providerRow(p) {
   // Every plan of the provider is listed; those that forbid third-party CLIs
   // stay visible, greyed, with the reason, rather than missing.
   const plans = p.plans || [];
-  const acc = p.auth === "oauth" ? "pv_acc_oauth" : cli ? "pv_acc_cli" : oauth && !p.has_key ? "pv_acc_signin" : p.auth === "none" || !p.has_key ? "pv_acc_free" : "pv_acc_key";
+  const acc = p.auth === "oauth" ? "pv_acc_oauth" : cli ? "pv_acc_cli" : oauth && !p.has_key ? "pv_acc_signin" : p.auth === "none" || (!p.has_key && p.kind === "open_code") ? "pv_acc_free" : !p.has_key ? "pv_acc_needkey" : "pv_acc_key";
   const plan = plans.length ? select({
     value: p.plan || "",
     // Either the account is reached as it is (an API key billed per token, a
@@ -251,7 +251,7 @@ function providerRow(p) {
     el("div", { class: "pv-actions" },
       busy ? el("span", { class: "spinner", "aria-label": tr("pv_working") }) : null,
       fix,
-      p.enabled && p.models ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
+      p.enabled && p.models && p.state !== "needs_key" ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
       tipped(toggle({ checked: p.enabled, onChange: () => toggleHost(p) }), p.enabled ? tr("disable") : tr("enable")),
       menuButton([
         { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
@@ -331,7 +331,9 @@ function addProviders() {
   const keyWay = (extra = {}) => ({ id: "key", label: tr("ad_w_key"), help: tr("ad_w_key_h"), flow: "key", ...extra });
   // Plans that forbid third-party CLIs are shown greyed with the reason, not hidden.
   const planWays = (plans, flow) => (plans || []).map((pl) => ({
-    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free, keyUrl: pl.key_url, own: !!pl.base_url,
+    // A plan reached by key needs that key, free plan or not: the plan only
+    // says what the key may use.
+    id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free, needsKey: flow === "key", keyUrl: pl.key_url, own: !!pl.base_url,
     disabled: pl.cli_ok === "no", help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl),
   }));
   const list = [
@@ -342,7 +344,7 @@ function addProviders() {
     // The API key only: Claude subscriptions are Claude Code's own sign-in.
     { pk: "anthropic", label: "Anthropic API", kind: "custom_anthropic", preset: "anthropic", ways: () => [keyWay({ help: tr("ad_w_anthropic_h") })] },
     { pk: "or", label: "OpenRouter", kind: "openrouter", ways: () => [
-      { id: "free", label: tr("ad_w_free"), help: tr("ad_w_or_free_h"), flow: "key", free: true }, keyWay()] },
+      { id: "free", label: tr("ad_w_free"), help: tr("ad_w_or_free_h"), flow: "key", free: true, needsKey: true, keyUrl: "https://openrouter.ai/settings/keys" }, keyWay()] },
     { pk: "copilot", label: "GitHub Copilot", kind: "copilot", ways: (pls) => [
       { id: "copilot-free", label: tr("ad_w_free"), help: tr("ad_w_copilot_free_h"), flow: "oauth", free: true },
       ...planWays(pls, "oauth")] },
@@ -453,11 +455,12 @@ async function addProviderFlow() {
         f === "custom" ? field(tr("ad_custom_url"), el("input", { class: "p-input", type: "text", value: base, placeholder: "https://…/v1", oninput: (e) => { base = e.target.value; } })) : null,
         f === "url" ? field(tr("ad_url"), el("input", { class: "p-input", type: "text", value: base, oninput: (e) => { base = e.target.value; } })) : null,
         way.own ? el("p", { class: "p-modal-note", text: tr("ad_plan_own") }) : null,
-        f === "key" || f === "custom" ? field(tr(way.free ? "ad_key_opt" : way.keyUrl ? "ad_plan_key" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
+        f === "key" || f === "custom" ? field(tr(way.free && !way.needsKey ? "ad_key_opt" : way.keyUrl ? "ad_plan_key" : "ad_key"), el("input", { class: "p-input", type: "password", placeholder: "sk-…", oninput: (e) => { key = e.target.value; } })) : null,
         (f === "key" || f === "custom") && keyUrl ? el("button", { class: "btn flat sm ad-link", type: "button", onclick: () => openUrl(keyUrl) }, icon("external"), tr("ad_key_get")) : null);
       fill(go, f === "oauth" || f === "cli" ? tr("ad_connect") : tr("ad_add"));
     };
     go.onclick = async () => {
+      if (way.needsKey && !key.trim()) { toast(tr("ad_key_needed"), "bad"); return; }
       go.disabled = true;
       const kind = way.kind || pv.kind;
       const oauth = way.flow === "oauth" || way.flow === "cli";

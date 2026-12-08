@@ -238,6 +238,34 @@ async fn openrouter_credits(base: &str, key: &str) -> Option<Value> {
 
 /// Try a provider now: a tiny request to one of its models. When it answers,
 /// its pauses go, so the router uses it again at once.
+/// Models a provider test tries before it gives up on the account.
+const PROBE_TRIES: usize = 4;
+
+/// The refusal is about this model (not offered here, not in this region),
+/// not about the account: another model may answer.
+fn model_unavailable(result: &Value) -> bool {
+    let status = result.get("status").and_then(Value::as_u64).unwrap_or(0);
+    if status == 401 || status == 429 {
+        return false;
+    }
+    let text = result
+        .get("error")
+        .map(|e| e.to_string().to_ascii_lowercase())
+        .unwrap_or_default();
+    [
+        "not available in your region",
+        "region",
+        "no endpoints",
+        "model not found",
+        "not a valid model",
+        "does not exist",
+        "not supported",
+        "unavailable",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
 pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
     if id == CLAUDE_CODE {
         let mut st = state.write().expect("state lock");
@@ -247,16 +275,16 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
         st.save_pauses();
         return Ok(json!({"ok": true, "cleared": true}));
     }
-    let key = {
+    let candidates: Vec<String> = {
         let st = state.read().expect("state lock");
         let catalog = st
             .catalog
             .get(id)
             .context("this provider has no model yet: sync it")?;
-        // A free model that calls tools, else any model that calls tools. Skip
-        // models already paused on a quota or rate limit: testing the account
-        // must not fail on a model whose allowance is spent while a sibling
-        // still answers.
+        // Free models that call tools, then any that call tools, then the
+        // rest. Skip models already paused on a quota or rate limit: testing
+        // the account must not fail on a model whose allowance is spent while
+        // a sibling still answers.
         let now = crate::ranking::now_ms();
         let paused: std::collections::HashSet<String> = st
             .tiers
@@ -265,30 +293,42 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
             .filter(|p| p.host_id == id && p.until > now)
             .map(|p| p.key)
             .collect();
-        let pick = |free_only: bool| {
-            catalog
-                .models
-                .iter()
-                .find(|m| m.tools && (!free_only || m.free) && !paused.contains(m.key.as_str()))
-        };
-        pick(true)
-            .or_else(|| pick(false))
-            .or_else(|| {
-                catalog
-                    .models
-                    .iter()
-                    .find(|m| !paused.contains(m.key.as_str()))
-            })
-            .or_else(|| catalog.models.first())
-            .map(|m| m.key.clone())
-            .context("this provider has no model yet: sync it")?
+        let open = |m: &&crate::catalog::ModelRef| !paused.contains(m.key.as_str());
+        let mut order: Vec<String> = Vec::new();
+        let tiers: [&dyn Fn(&&crate::catalog::ModelRef) -> bool; 3] =
+            [&|m| m.tools && m.free, &|m| m.tools, &|_| true];
+        for keep in tiers {
+            for m in catalog.models.iter().filter(open).filter(keep) {
+                if !order.contains(&m.key) {
+                    order.push(m.key.clone());
+                }
+            }
+        }
+        if order.is_empty() {
+            order.extend(catalog.models.first().map(|m| m.key.clone()));
+        }
+        order.truncate(PROBE_TRIES);
+        order
     };
-    let result = Box::pin(super::dispatch(
-        state,
-        "catalog.probe",
-        &json!({ "key": key }),
-    ))
-    .await?;
+    let mut key = candidates
+        .first()
+        .cloned()
+        .context("this provider has no model yet: sync it")?;
+    let mut result = Value::Null;
+    for candidate in &candidates {
+        key = candidate.clone();
+        result = Box::pin(super::dispatch(
+            state,
+            "catalog.probe",
+            &json!({ "key": key }),
+        ))
+        .await?;
+        if result.get("ok").and_then(Value::as_bool) == Some(true)
+            || !model_unavailable(&result)
+        {
+            break;
+        }
+    }
     if result.get("ok").and_then(Value::as_bool) == Some(true) {
         let mut st = state.write().expect("state lock");
         let keys: Vec<String> = st

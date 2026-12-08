@@ -58,12 +58,14 @@ pub async fn forward(
             object.remove("reasoning_effort");
         }
     }
+    let session = headers
+        .get("x-claude-code-session-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 256);
+    let mut upstream_headers = host.request_headers();
+    upstream_headers.extend(host.session_headers(session));
     if host.kind != HostKind::Ollama {
-        if let Some(session) = headers
-            .get("x-claude-code-session-id")
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| !v.is_empty() && v.len() <= 256)
-        {
+        if let Some(session) = session {
             openai
                 .as_object_mut()
                 .expect("request object")
@@ -81,7 +83,7 @@ pub async fn forward(
     if let Some(key) = key {
         builder = host.apply_credential(builder, key);
     }
-    for (name, value) in host.request_headers() {
+    for (name, value) in &upstream_headers {
         builder = builder.header(name, value);
     }
 
@@ -154,7 +156,7 @@ pub async fn forward(
             if let Some(key) = key {
                 retry_req = host.apply_credential(retry_req, key);
             }
-            for (name, value) in host.request_headers() {
+            for (name, value) in &upstream_headers {
                 retry_req = retry_req.header(name, value);
             }
             if let Ok(retry_response) = retry_req.send().await {

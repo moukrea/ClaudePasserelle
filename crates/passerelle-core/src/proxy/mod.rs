@@ -650,12 +650,28 @@ fn confirm_response(body: &Value, ask: &ConfirmAsk<'_>, declined: bool) -> Respo
     let french = ask.language.starts_with("fr");
     let level = ask.level.map(|t| t.label()).unwrap_or("");
     let what = match (ask.fit, french) {
-        (crate::config::Fit::Equivalent, false) => format!("{} ({}), a third-party model of the same level", ask.label, ask.host),
-        (crate::config::Fit::Equivalent, true) => format!("{} ({}), un modèle tiers du même niveau", ask.label, ask.host),
-        (crate::config::Fit::Below, false) => format!("{} ({}), at {} level, below the tier", ask.label, ask.host, level),
-        (crate::config::Fit::Below, true) => format!("{} ({}), niveau {}, en dessous du tier", ask.label, ask.host, level),
-        (crate::config::Fit::Out, false) => format!("{} ({}), below every tier", ask.label, ask.host),
-        (crate::config::Fit::Out, true) => format!("{} ({}), en dessous de tous les tiers", ask.label, ask.host),
+        (crate::config::Fit::Equivalent, false) => format!(
+            "{} ({}), a third-party model of the same level",
+            ask.label, ask.host
+        ),
+        (crate::config::Fit::Equivalent, true) => format!(
+            "{} ({}), un modèle tiers du même niveau",
+            ask.label, ask.host
+        ),
+        (crate::config::Fit::Below, false) => format!(
+            "{} ({}), at {} level, below the tier",
+            ask.label, ask.host, level
+        ),
+        (crate::config::Fit::Below, true) => format!(
+            "{} ({}), niveau {}, en dessous du tier",
+            ask.label, ask.host, level
+        ),
+        (crate::config::Fit::Out, false) => {
+            format!("{} ({}), below every tier", ask.label, ask.host)
+        }
+        (crate::config::Fit::Out, true) => {
+            format!("{} ({}), en dessous de tous les tiers", ask.label, ask.host)
+        }
     };
     let sentence = match (declined, french) {
         (false, false) => format!("Claude Passerelle: the {} tier would go on with {}. It waits for your OK (Claude Passerelle mod).", ask.tier.label(), what),
@@ -697,13 +713,28 @@ fn synthetic_message(body: &Value, model: &str, text: &str) -> Response {
         return (StatusCode::OK, axum::Json(message)).into_response();
     }
     let events = [
-        ("message_start", serde_json::json!({"type": "message_start", "message": {
+        (
+            "message_start",
+            serde_json::json!({"type": "message_start", "message": {
             "id": id, "type": "message", "role": "assistant", "model": model, "content": [],
-            "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0}}})),
-        ("content_block_start", serde_json::json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
-        ("content_block_delta", serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})),
-        ("content_block_stop", serde_json::json!({"type": "content_block_stop", "index": 0})),
-        ("message_delta", serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}})),
+            "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0}}}),
+        ),
+        (
+            "content_block_start",
+            serde_json::json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        ),
+        (
+            "content_block_delta",
+            serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        ),
+        (
+            "content_block_stop",
+            serde_json::json!({"type": "content_block_stop", "index": 0}),
+        ),
+        (
+            "message_delta",
+            serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}}),
+        ),
         ("message_stop", serde_json::json!({"type": "message_stop"})),
     ];
     let sse: String = events
@@ -1252,7 +1283,7 @@ async fn forward_route(
     bytes: Bytes,
     route: Route,
 ) -> Result<Response> {
-    let (host, key) = {
+    let (mut host, key) = {
         let st = proxy.state.read().expect("state lock");
         let Some(host) = st.hosts.get(&route.host_id).cloned() else {
             return Ok(api_error(
@@ -1294,13 +1325,34 @@ async fn forward_route(
         };
         match crate::oauth::copilot::ensure_fresh(&proxy.client, &tokens).await {
             Ok(fresh) => {
-                if fresh.copilot_token != tokens.copilot_token {
+                if let Some(api_base) = fresh.api_base.as_deref() {
+                    if host
+                        .base_url
+                        .as_deref()
+                        .is_none_or(|u| u == "https://api.githubcopilot.com")
+                    {
+                        host.base_url = Some(api_base.to_string());
+                    }
+                }
+                if fresh.copilot_token != tokens.copilot_token || fresh.api_base != tokens.api_base
+                {
                     if let Ok(mut st) = proxy.state.write() {
                         st.vault.set(
                             format!("host:{}:oauth", route.host_id),
                             serde_json::to_string(&fresh).unwrap_or_default(),
                         );
                         let _ = st.vault.save(&st.paths.vault_file());
+                        if let Some(api_base) = fresh.api_base.as_deref() {
+                            if let Some(h) = st.hosts.get_mut(&route.host_id) {
+                                if h.base_url
+                                    .as_deref()
+                                    .is_none_or(|u| u == "https://api.githubcopilot.com")
+                                {
+                                    h.base_url = Some(api_base.to_string());
+                                    let _ = st.hosts.save(&st.paths.hosts_file());
+                                }
+                            }
+                        }
                     }
                 }
                 Some(fresh.copilot_token)
@@ -1416,6 +1468,8 @@ async fn forward_route(
             bytes,
             &route.upstream_id,
             &route.virtual_model,
+            &supported_efforts,
+            true,
         )
         .await?;
         return Ok(crate::usage::tap_response(response, meta, &usage_path));
@@ -1444,14 +1498,52 @@ async fn forward_route(
             )
             .await?
         }
-        // Antigravity speaks Google's generateContent shape.
-        HostKind::Antigravity => {
+        // Antigravity and the Gemini CLI speak Google's generateContent shape.
+        HostKind::Antigravity | HostKind::GeminiCli => {
+            let stored = {
+                let st = proxy.state.read().expect("state lock");
+                st.vault
+                    .get(&format!("host:{}:oauth", route.host_id))
+                    .map(str::to_string)
+            };
+            let credential = match crate::providers::antigravity::credential(
+                &proxy.client,
+                crate::providers::antigravity::client_for(host.kind),
+                stored.as_deref(),
+            )
+            .await
+            {
+                Ok(credential) => credential,
+                Err(e) => {
+                    return Ok(api_error(
+                        StatusCode::BAD_GATEWAY,
+                        format!("Claude Passerelle: Google credential failed: {e:#}"),
+                    ))
+                }
+            };
+            // Persist the normalized bundle: a refreshed token (and, for the
+            // Gemini CLI, the project discovered at import) must survive the
+            // next request instead of being refreshed again. The bundle only
+            // changes when a refresh happened, so leave the vault alone then.
+            if stored.as_deref() != Some(credential.bundle.as_str()) {
+                if let Ok(mut st) = proxy.state.write() {
+                    st.vault.set(
+                        format!("host:{}:oauth", route.host_id),
+                        credential.bundle.clone(),
+                    );
+                    let _ = st.vault.save(&st.paths.vault_file());
+                }
+            }
             let response = crate::providers::antigravity::forward(
                 &proxy.client,
                 bytes,
                 &route.upstream_id,
                 &route.virtual_model,
                 &supported_efforts,
+                &host.base_url()?,
+                &credential.access_token,
+                &credential.project,
+                &host.request_headers(),
             )
             .await?;
             return Ok(crate::usage::tap_response(response, meta, &usage_path));
@@ -1518,6 +1610,8 @@ async fn forward_route(
                 bytes,
                 &route.upstream_id,
                 &route.virtual_model,
+                &supported_efforts,
+                false,
             )
             .await?;
             return Ok(crate::usage::tap_response(response, meta, &usage_path));
@@ -1703,6 +1797,12 @@ async fn send_foreign_anthropic(
         builder = host.apply_credential(builder, key);
     }
     for (name, value) in host.request_headers() {
+        builder = builder.header(name, value);
+    }
+    let session = headers
+        .get("x-claude-code-session-id")
+        .and_then(|v| v.to_str().ok());
+    for (name, value) in host.session_headers(session) {
         builder = builder.header(name, value);
     }
     builder.send().await.context("send foreign request")
@@ -2212,7 +2312,10 @@ mod tests {
         use crate::config::Fit;
         let mut headers = HeaderMap::new();
         headers.insert("x-passerelle-mod", HeaderValue::from_static("0.6.0"));
-        headers.insert("x-passerelle-allow", HeaderValue::from_static("equivalent, out"));
+        headers.insert(
+            "x-passerelle-allow",
+            HeaderValue::from_static("equivalent, out"),
+        );
         let gate = ConfirmGate::from_headers(&headers);
         assert!(gate.present && !gate.declined);
         assert!(gate.allows(Fit::Equivalent) && gate.allows(Fit::Out) && !gate.allows(Fit::Below));
@@ -2237,13 +2340,30 @@ mod tests {
         };
         let streamed = confirm_response(&json!({"stream": true}), &ask, false);
         assert_eq!(streamed.headers()["content-type"], "text/event-stream");
-        let text = String::from_utf8(to_bytes(streamed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
-        assert!(text.contains("passerelle:confirm") && text.contains("\\\"fit\\\":\\\"below\\\""), "{text}");
-        assert!(text.contains("niveau Opus") && text.contains("message_stop"), "{text}");
+        let text = String::from_utf8(
+            to_bytes(streamed.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            text.contains("passerelle:confirm") && text.contains("\\\"fit\\\":\\\"below\\\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("niveau Opus") && text.contains("message_stop"),
+            "{text}"
+        );
         let declined = confirm_response(&json!({}), &ask, true);
-        let value: Value = serde_json::from_slice(&to_bytes(declined.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let value: Value =
+            serde_json::from_slice(&to_bytes(declined.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
         let said = value["content"][0]["text"].as_str().unwrap();
-        assert!(said.starts_with("Claude Passerelle : arrêté") && !said.contains("passerelle:confirm"), "{said}");
+        assert!(
+            said.starts_with("Claude Passerelle : arrêté") && !said.contains("passerelle:confirm"),
+            "{said}"
+        );
     }
 
     #[tokio::test]

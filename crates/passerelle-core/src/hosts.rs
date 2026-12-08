@@ -36,6 +36,9 @@ pub enum HostKind {
     /// Google Antigravity: the public `generateContent` shape on the
     /// cloudcode endpoint, with a weekly free agent quota.
     Antigravity,
+    /// Google Gemini CLI: the same Code Assist envelope on the production
+    /// endpoint, signed in through the Gemini CLI's own Google account.
+    GeminiCli,
 }
 
 impl HostKind {
@@ -53,6 +56,7 @@ impl HostKind {
             HostKind::CodeBuddy => "CodeBuddy Code",
             HostKind::Grok => "Grok Build",
             HostKind::Antigravity => "Antigravity",
+            HostKind::GeminiCli => "Gemini CLI",
         }
     }
 
@@ -71,6 +75,7 @@ impl HostKind {
             HostKind::CodeBuddy => None,
             HostKind::Grok => Some("https://cli-chat-proxy.grok.com/v1"),
             HostKind::Antigravity => Some("https://daily-cloudcode-pa.googleapis.com"),
+            HostKind::GeminiCli => Some("https://cloudcode-pa.googleapis.com"),
         }
     }
 
@@ -93,12 +98,17 @@ impl HostKind {
                     crate::oauth::copilot::INTEGRATION_ID,
                 ),
                 ("editor-version", "vscode/1.96.0"),
+                ("editor-plugin-version", "copilot-chat/0.26.7"),
+                ("user-agent", "GitHubCopilotChat/0.26.7"),
+                ("openai-intent", "conversation-panel"),
+                ("x-initiator", "user"),
             ],
             // The license gate reads the client identity.
             HostKind::Antigravity => vec![(
                 "user-agent",
                 "antigravity/cli/1.5.21 (aidev_client; os_type=linux)",
             )],
+            HostKind::GeminiCli => vec![("user-agent", "gemini-cli/0.1.0 (linux; x86_64)")],
             // The subscription proxy answers HTTP 426 without these headers.
             HostKind::Grok => vec![
                 ("x-grok-client-version", crate::oauth::grok::CLIENT_VERSION),
@@ -256,7 +266,7 @@ impl Host {
             HostKind::Grok => "xai",
             HostKind::OpenAI => "openai",
             HostKind::Mistral => "mistral",
-            HostKind::Antigravity => "google",
+            HostKind::Antigravity | HostKind::GeminiCli => "google",
             HostKind::CodeBuddy => "tencent",
             _ => {
                 let base = self.base_url.as_deref()?.trim_end_matches('/');
@@ -278,6 +288,11 @@ impl Host {
     /// Move the account to its plan's address, or back to the provider's
     /// plain one. An address the person typed (neither of those) is kept.
     pub fn follow_plan(&mut self) {
+        // Code Assist hosts are not billed per token through a plan endpoint;
+        // their address is the CLI's own and must never be replaced.
+        if matches!(self.kind, HostKind::Antigravity | HostKind::GeminiCli) {
+            return;
+        }
         let Some(key) = self.provider_key() else {
             return;
         };
@@ -362,7 +377,9 @@ impl Host {
             HostKind::Copilot => Ok(format!("{base}/models")),
             HostKind::CodeBuddy => Ok(format!("{base}/models")),
             HostKind::Grok => Ok(format!("{base}/models")),
-            HostKind::Antigravity => Ok(format!("{base}/v1internal:fetchAvailableModels")),
+            HostKind::Antigravity | HostKind::GeminiCli => {
+                Ok(format!("{base}/v1internal:fetchAvailableModels"))
+            }
             HostKind::AnthropicNative => bail!("the native Anthropic host has no model-list URL"),
         }
     }
@@ -380,7 +397,9 @@ impl Host {
             | HostKind::Copilot
             | HostKind::CodeBuddy => Ok(format!("{base}/chat/completions")),
             HostKind::Grok => Ok(format!("{base}/responses")),
-            HostKind::Antigravity => Ok(format!("{base}/v1internal:generateContent")),
+            HostKind::Antigravity | HostKind::GeminiCli => {
+                Ok(format!("{base}/v1internal:generateContent"))
+            }
             HostKind::AnthropicNative => bail!("the native Anthropic host is not a foreign route"),
         }
     }
@@ -404,6 +423,37 @@ impl Host {
             }
         }
         out
+    }
+
+    /// Per-conversation headers. OpenCode's gateway (Zen and Go) routes and
+    /// caches a conversation by `x-opencode-session`, and Go refuses a
+    /// request without one.
+    pub fn session_headers(&self, session: Option<&str>) -> Vec<(String, String)> {
+        let opencode = self
+            .base_url()
+            .ok()
+            .and_then(|base| reqwest::Url::parse(&base).ok())
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"));
+        if !opencode {
+            return Vec::new();
+        }
+        let id: String = session
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(64)
+            .collect();
+        let id = if id.is_empty() {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default();
+            format!("passerelle{nanos}")
+        } else {
+            id
+        };
+        vec![("x-opencode-session".into(), format!("ses_{id}"))]
     }
 
     pub fn touch_sync(&mut self) {
@@ -515,6 +565,25 @@ mod tests {
         assert_eq!(host.base_url.as_deref(), Some("https://my.proxy/v1"));
     }
     use super::*;
+
+    #[test]
+    fn opencode_requests_carry_the_conversation_as_their_session() {
+        let mut go = Host::new(HostKind::CustomOpenAI, "OpenCode Go");
+        go.base_url = Some("https://opencode.ai/inference/go/openai/v1".into());
+        assert_eq!(
+            go.session_headers(Some("6f1c-2a9e")),
+            vec![("x-opencode-session".to_string(), "ses_6f1c2a9e".to_string())]
+        );
+        let probe = go.session_headers(None);
+        assert!(probe[0].1.starts_with("ses_passerelle"), "{probe:?}");
+        assert_eq!(
+            Host::new(HostKind::OpenCode, "Zen").session_headers(Some("s")).len(),
+            1
+        );
+        assert!(Host::new(HostKind::OpenAI, "OpenAI")
+            .session_headers(Some("s"))
+            .is_empty());
+    }
 
     #[test]
     fn bearer_by_default_and_raw_key_for_codebuddy() {

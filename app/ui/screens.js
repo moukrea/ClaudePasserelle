@@ -8,7 +8,7 @@
 (() => {
   Object.assign(I18N.en, {
     ad_custom: "Other (OpenAI compatible)",
-    pv_plan: "Access", pv_no_plan: "None", pv_acc_key: "API key · per token", pv_acc_key_h: "No plan: the provider bills each token", pv_acc_oauth: "Connected account", pv_acc_oauth_h: "No plan: what the account allows", pv_acc_free: "No key · free models", pv_acc_free_h: "No plan: the free models only", pv_no_plan_h: "Free models and API tokens only",
+    pv_plan: "Access", pv_no_plan: "None", pv_acc_key: "API key · per token", pv_acc_key_h: "No plan: the provider bills each token", pv_acc_oauth: "Connected account", pv_acc_oauth_h: "No plan: what the account allows", pv_acc_cli: "CLI sign-in", pv_acc_cli_h: "No plan: the CLI's own session", pv_acc_signin: "Sign-in needed", pv_acc_signin_h: "No plan: sign in from this row first", pv_acc_free: "No key · free models", pv_acc_free_h: "No plan: the free models only", pv_no_plan_h: "Free models and API tokens only",
     pv_plan_saved: "{p}: subscription saved",
     pv_search: "Search a provider", pv_none: "No provider matches.", ad_search: "Search a provider or a plan", ad_none_found: "No provider matches.",
     pv_free_n_one: "1 free model", pv_free_n_other: "{n} free models",
@@ -20,7 +20,11 @@
     ad_w_key: "API key", ad_w_key_h: "Paid per token, plus the free models", ad_w_free: "Free",
     ad_w_zen_free: "Zen, free", ad_w_zen_free_h: "No account: the free models, with OpenCode's daily limit",
     ad_w_zen_key: "Zen, API key", ad_w_or_free_h: "A free account key: the :free models, 50 requests a day",
+    ad_w_copilot_free_h: "GitHub Free: 0x models with your Copilot account",
     ad_w_antigravity_h: "Gemini and more through Antigravity's own sign-in, free", ad_w_gemini_key: "Gemini API key",
+    ad_w_gemini_cli_h: "The Gemini CLI's own Google sign-in, free with its Code Assist quota",
+    ad_w_codex_cli: "Codex CLI session", ad_w_codex_cli_h: "Adopt the ChatGPT login the Codex CLI already holds",
+    ad_w_grok_cli: "Grok Build session", ad_w_grok_cli_h: "Adopt the x.ai login the Grok CLI already holds",
     ad_w_oauth_h: "Sign in with your account",
     ad_plan_own: "This plan has its own address: Claude Passerelle uses it, so requests count against the plan, not per token.",
     ad_plan_key: "The plan's key (not the plain API key)",
@@ -28,7 +32,7 @@
     ad_none: "Nothing to fill in: the free models work without an account.",
     pv_sub: "Who answers when Claude Code asks. Claude Passerelle remembers limits and tries again by itself.",
     pv_add: "Add a provider", pv_sync_all: "Sync all", pv_plans: "My subscriptions",
-    pv_ok: "Working", pv_off: "Off", pv_needs_key: "Key missing", pv_auth: "Key refused",
+    pv_ok: "Working", pv_off: "Off", pv_needs_key: "Key missing", pv_needs_signin: "Sign-in needed", pv_auth: "Key refused",
     pv_limited: "Limit reached", pv_busy_one: "1 model slowed down", pv_busy_other: "{n} models slowed down",
     pv_back_at: "back at {t}", pv_retry_at: "retried around {t}",
     pv_back_tip: "The provider gave this time. Claude Passerelle uses it again then.",
@@ -36,7 +40,7 @@
     pv_test: "Test", pv_test_ok: "{p} answers ({ms} ms): back in service", pv_test_bad: "{p} does not answer: {e}",
     pv_cleared: "Claude Code is back in the lists",
     pv_credits: "Credits", pv_spent: "Spent", pv_free_acct: "free account", pv_last_error: "Last refusal",
-    pv_synced: "synced {t}", pv_add_key: "Add the key", pv_reconnect: "Reconnect",
+    pv_synced: "synced {t}", pv_add_key: "Add the key", pv_reconnect: "Reconnect", pv_connect: "Connect",
     pv_cc_plan: "your Claude subscription", pv_cc_models: "Models", pv_cc_on: "Each tier tries Claude first while your quota lasts.",
     pv_cc_off: "Off: tier rows skip Claude Code's own models.", pv_cc_on_done: "Claude Code is back in the tiers", pv_cc_off_done: "Claude Code left the tiers",
     pv_q5: "5 hours", pv_q7: "7 days", pv_resets: "resets {t}",
@@ -44,7 +48,7 @@
     ad_title: "Add a provider", ad_back: "Back", ad_sub: "Pick a provider, then your plan: the right sign-in follows. Add one again for a second account.",
     ad_g_sub: "With a subscription", ad_g_key: "With an API key", ad_g_local: "Local or other",
     ad_oauth: "Claude Passerelle opens {p}'s sign-in in your browser. Come back here once signed in.",
-    ad_cli: "Sign in with Antigravity's own app first: Claude Passerelle adopts that session.",
+    ad_cli: "Sign in with the CLI first: Claude Passerelle adopts that session.",
     ad_connect: "Sign in", ad_key: "API key", ad_key_get: "Get a key", ad_key_opt: "API key (optional: free models work without)",
     ad_url: "Address", ad_name: "Name", ad_add: "Add", ad_custom_url: "Base URL (OpenAI compatible)",
     ad_added: "{p} added: {models}", ad_added_fail: "{p} added, but its models did not load: {e}",
@@ -59,7 +63,7 @@
   });
   Object.assign(I18N.fr, {
     ad_custom: "Autre (compatible OpenAI)",
-    pv_plan: "Accès", pv_no_plan: "Aucun", pv_acc_key: "Clé API · au token", pv_acc_key_h: "Pas de forfait : le fournisseur facture chaque token", pv_acc_oauth: "Compte connecté", pv_acc_oauth_h: "Pas de forfait : ce que le compte permet", pv_acc_free: "Sans clé · modèles gratuits", pv_acc_free_h: "Pas de forfait : les modèles gratuits seulement", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
+    pv_plan: "Accès", pv_no_plan: "Aucun", pv_acc_key: "Clé API · au token", pv_acc_key_h: "Pas de forfait : le fournisseur facture chaque token", pv_acc_oauth: "Compte connecté", pv_acc_oauth_h: "Pas de forfait : ce que le compte permet", pv_acc_cli: "Connexion du CLI", pv_acc_cli_h: "Pas de forfait : la session du CLI", pv_acc_signin: "Connexion requise", pv_acc_signin_h: "Pas de forfait : connectez-vous d’abord depuis cette ligne", pv_acc_free: "Sans clé · modèles gratuits", pv_acc_free_h: "Pas de forfait : les modèles gratuits seulement", pv_no_plan_h: "Modèles gratuits et jetons d’API seulement",
     pv_plan_saved: "{p} : abonnement enregistré",
     pv_search: "Chercher un fournisseur", pv_none: "Aucun fournisseur ne correspond.", ad_search: "Chercher un fournisseur ou un abonnement", ad_none_found: "Aucun fournisseur ne correspond.",
     pv_free_n_one: "1 modèle gratuit", pv_free_n_other: "{n} modèles gratuits",
@@ -71,7 +75,11 @@
     ad_w_key: "Clé d’API", ad_w_key_h: "Payé au jeton, plus les modèles gratuits", ad_w_free: "Gratuit",
     ad_w_zen_free: "Zen, gratuit", ad_w_zen_free_h: "Sans compte : les modèles gratuits, avec la limite quotidienne d’OpenCode",
     ad_w_zen_key: "Zen, clé d’API", ad_w_or_free_h: "La clé d’un compte gratuit : les modèles :free, 50 requêtes par jour",
+    ad_w_copilot_free_h: "GitHub Free : les modèles 0x avec votre compte Copilot",
     ad_w_antigravity_h: "Gemini et d’autres via la connexion d’Antigravity, gratuit", ad_w_gemini_key: "Clé d’API Gemini",
+    ad_w_gemini_cli_h: "La connexion Google du Gemini CLI, gratuite avec son quota Code Assist",
+    ad_w_codex_cli: "Session Codex CLI", ad_w_codex_cli_h: "Reprend la connexion ChatGPT déjà faite dans le Codex CLI",
+    ad_w_grok_cli: "Session Grok Build", ad_w_grok_cli_h: "Reprend la connexion x.ai déjà faite dans le Grok CLI",
     ad_w_oauth_h: "Connexion avec votre compte",
     ad_plan_own: "Cet abonnement a sa propre adresse : Claude Passerelle l’utilise, pour que les requêtes comptent sur l’abonnement et non au jeton.",
     ad_plan_key: "La clé de l’abonnement (pas la clé d’API classique)",
@@ -79,7 +87,7 @@
     ad_none: "Rien à remplir : les modèles gratuits marchent sans compte.",
     pv_sub: "Qui répond quand Claude Code demande. Claude Passerelle retient les limites et réessaie tout seul.",
     pv_add: "Ajouter un fournisseur", pv_sync_all: "Tout synchroniser", pv_plans: "Mes abonnements",
-    pv_ok: "Opérationnel", pv_off: "Désactivé", pv_needs_key: "Clé manquante", pv_auth: "Clé refusée",
+    pv_ok: "Opérationnel", pv_off: "Désactivé", pv_needs_key: "Clé manquante", pv_needs_signin: "Connexion requise", pv_auth: "Clé refusée",
     pv_limited: "Limite atteinte", pv_busy_one: "1 modèle ralenti", pv_busy_other: "{n} modèles ralentis",
     pv_back_at: "reprise à {t}", pv_retry_at: "nouvel essai vers {t}",
     pv_back_tip: "Le fournisseur a donné cette heure : Claude Passerelle le réutilise à ce moment-là.",
@@ -87,7 +95,7 @@
     pv_test: "Tester", pv_test_ok: "{p} répond ({ms} ms) : remis en service", pv_test_bad: "{p} ne répond pas : {e}",
     pv_cleared: "Claude Code est de retour dans les listes",
     pv_credits: "Crédits", pv_spent: "Dépensé", pv_free_acct: "compte gratuit", pv_last_error: "Dernier refus",
-    pv_synced: "synchronisé {t}", pv_add_key: "Ajouter la clé", pv_reconnect: "Reconnecter",
+    pv_synced: "synchronisé {t}", pv_add_key: "Ajouter la clé", pv_reconnect: "Reconnecter", pv_connect: "Connecter",
     pv_cc_plan: "votre abonnement Claude", pv_cc_models: "Modèles", pv_cc_on: "Chaque tier essaie Claude d’abord, tant que votre quota le permet.",
     pv_cc_off: "Désactivé : les lignes tier sautent les modèles de Claude Code.", pv_cc_on_done: "Claude Code revient dans les tiers", pv_cc_off_done: "Claude Code a quitté les tiers",
     pv_q5: "5 heures", pv_q7: "7 jours", pv_resets: "remise à zéro {t}",
@@ -95,7 +103,7 @@
     ad_title: "Ajouter un fournisseur", ad_back: "Retour", ad_sub: "Choisissez un fournisseur, puis votre formule : la bonne connexion suit. Ajoutez-le à nouveau pour un second compte.",
     ad_g_sub: "Avec un abonnement", ad_g_key: "Avec une clé d’API", ad_g_local: "En local ou autre",
     ad_oauth: "Claude Passerelle ouvre la connexion de {p} dans votre navigateur. Revenez ici une fois connecté.",
-    ad_cli: "Connectez-vous d’abord dans l’application Antigravity : Claude Passerelle reprend cette session.",
+    ad_cli: "Connectez-vous d’abord dans le CLI : Claude Passerelle reprend cette session.",
     ad_connect: "Se connecter", ad_key: "Clé d’API", ad_key_get: "Obtenir une clé", ad_key_opt: "Clé d’API (facultative : les modèles gratuits marchent sans)",
     ad_url: "Adresse", ad_name: "Nom", ad_add: "Ajouter", ad_custom_url: "URL de base (compatible OpenAI)",
     ad_added: "{p} ajouté : {models}", ad_added_fail: "{p} ajouté, mais ses modèles n’ont pas chargé : {e}",
@@ -147,7 +155,8 @@ function renderProviders() {
       el("button", { class: "btn", type: "button", onclick: () => setNativeOnly(false) }, tr("pv_native_only_go"))) : null,
     el("div", { class: "toolbar sc-toolbar" }, searchBox("providers", PV.query, tr("pv_search"), (v) => { PV.query = v; paint(); })),
     list,
-    hosts.length ? null : el("div", { class: "calm" }, el("span", { class: "ic" }, icon("plus")), el("span", { text: tr("pv_empty") })),
+    hosts.length ? null : el("button", { class: "calm act", type: "button", onclick: () => addProviderFlow() },
+      el("span", { class: "ic" }, icon("plus")), el("span", { text: tr("pv_empty") })),
   );
 }
 
@@ -158,7 +167,7 @@ function providerState(p) {
   switch (p.state) {
     case "ok": return badge(tr("pv_ok"), "go dot");
     case "off": return badge(tr("pv_off"));
-    case "needs_key": return badge(tr("pv_needs_key"), "caution");
+    case "needs_key": return badge(tr(oauthKind(p.kind) ? "pv_needs_signin" : "pv_needs_key"), "caution");
     case "auth": return tipped(badge(`${tr("pv_auth")} · ${when}`, "warn"), tip);
     case "limited": return tipped(badge(`${tr("pv_limited")} · ${when}`, "caution"), tip);
     case "busy": return tipped(badge(`${trn("pv_busy", p.paused_models || 1)} · ${when}`, "caution"), tip);
@@ -202,13 +211,25 @@ function providerRow(p) {
   const facts = [p.models ? trn("n_models", p.models) : tr("not_synced")];
   if (c) facts.push(c.limit != null ? `${tr("pv_credits")} ${money(c.remaining)} / ${money(c.limit)}` : `${tr("pv_spent")} ${money(c.usage)}`);
   const oauth = oauthKind(p.kind);
-  const fix = p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
-    ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
-    : oauth && p.state === "auth" ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr("pv_reconnect")) : null;
+  // Only a host whose default sign-in is a CLI session reads as one; Copilot,
+  // ChatGPT and Grok also offer a browser login.
+  const cli = oauth && (oauth.start || "").endsWith(".import");
+  // Codex and Grok also have a CLI login the add flow can adopt; keep it
+  // reachable once the row exists, next to the browser reconnect.
+  const cliImport = p.kind === "openai" ? "auth.openai.import" : p.kind === "grok" ? "auth.grok.import" : null;
+  // An OAuth host with no session yet shows "needs key": its fix is that
+  // host's sign-in, not an API key field. A refused API key keeps its own
+  // fix below (an OAuth host's vault entry is its session, so `auth` says
+  // which one this row holds).
+  const fix = oauth && (p.auth === "oauth" || !p.has_key) && (p.state === "needs_key" || p.state === "auth")
+    ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr(p.auth === "oauth" ? "pv_reconnect" : "pv_connect"))
+    : p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
+      ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
+      : null;
   // Every plan of the provider is listed; those that forbid third-party CLIs
   // stay visible, greyed, with the reason, rather than missing.
   const plans = p.plans || [];
-  const acc = p.auth === "oauth" ? "pv_acc_oauth" : p.auth === "none" || !p.has_key ? "pv_acc_free" : "pv_acc_key";
+  const acc = p.auth === "oauth" ? "pv_acc_oauth" : cli ? "pv_acc_cli" : oauth && !p.has_key ? "pv_acc_signin" : p.auth === "none" || !p.has_key ? "pv_acc_free" : "pv_acc_key";
   const plan = plans.length ? select({
     value: p.plan || "",
     // Either the account is reached as it is (an API key billed per token, a
@@ -235,6 +256,7 @@ function providerRow(p) {
       menuButton([
         { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
         { label: tr("sync"), icon: "refresh", onClick: () => syncHost(p.id) },
+        oauth && cliImport ? { label: tr(p.kind === "openai" ? "ad_w_codex_cli" : "ad_w_grok_cli"), icon: "key", onClick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport }) } : null,
         oauth ? { label: tr("pv_reconnect"), icon: "key", onClick: () => oauthHost(p) } : null,
         "sep",
         { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(p) },
@@ -321,13 +343,19 @@ function addProviders() {
     { pk: "anthropic", label: "Anthropic API", kind: "custom_anthropic", preset: "anthropic", ways: () => [keyWay({ help: tr("ad_w_anthropic_h") })] },
     { pk: "or", label: "OpenRouter", kind: "openrouter", ways: () => [
       { id: "free", label: tr("ad_w_free"), help: tr("ad_w_or_free_h"), flow: "key", free: true }, keyWay()] },
-    { pk: "copilot", label: "GitHub Copilot", kind: "copilot", ways: (pls) => planWays(pls, "oauth") },
-    { pk: "openai", label: "OpenAI · ChatGPT", kind: "openai", ways: (pls) => [...planWays(pls, "oauth"), keyWay()] },
+    { pk: "copilot", label: "GitHub Copilot", kind: "copilot", ways: (pls) => [
+      { id: "copilot-free", label: tr("ad_w_free"), help: tr("ad_w_copilot_free_h"), flow: "oauth", free: true },
+      ...planWays(pls, "oauth")] },
+    { pk: "openai", label: "OpenAI · ChatGPT", kind: "openai", ways: (pls) => [
+      { id: "codex-cli", label: tr("ad_w_codex_cli"), name: "Codex CLI", help: tr("ad_w_codex_cli_h"), flow: "cli", auth: "auth.openai.import", free: true },
+      ...planWays(pls, "oauth"), keyWay()] },
     { pk: "xai", label: "xAI · Grok", kind: "grok", ways: (pls) => [
+      { id: "grok-cli", label: tr("ad_w_grok_cli"), name: "Grok Build", help: tr("ad_w_grok_cli_h"), flow: "cli", auth: "auth.grok.import", free: true },
       ...planWays(pls, "oauth"), ...(preset("xai") ? [keyWay({ kind: "custom_openai", preset: "xai" })] : [])] },
     { pk: "mistral", label: "Mistral", kind: "mistral", ways: (pls) => [...planWays(pls, "key"), keyWay()] },
     { pk: "google", label: "Google", kind: "antigravity", ways: (pls) => [
-      { id: "antigravity", label: "Antigravity", help: tr("ad_w_antigravity_h"), flow: "cli", free: true },
+      { id: "antigravity", label: "Antigravity", name: "Antigravity", help: tr("ad_w_antigravity_h"), flow: "cli", free: true },
+      { id: "gemini-cli", label: "Gemini CLI", name: "Gemini CLI", help: tr("ad_w_gemini_cli_h"), flow: "cli", kind: "gemini_cli", free: true },
       ...(preset("google") ? [keyWay({ kind: "custom_openai", preset: "google", label: tr("ad_w_gemini_key") })] : []),
       ...planWays(pls, "cli")] },
     { pk: "tencent", label: "Tencent · CodeBuddy", kind: "codebuddy", ways: (pls) => [
@@ -389,7 +417,8 @@ async function addProviderFlow() {
     const usable = ways.filter((w) => !w.disabled);
     let way = usable.find((w) => w.free && !w.plan) || usable.find((w) => w.id === "key") || usable[0], key = "", base = way?.base || pv.base || "";
     const n = accounts(pv.pk);
-    let name = n ? `${pv.label} ${n + 1}` : pv.label;
+    const defaultName = n ? `${pv.label} ${n + 1}` : pv.label;
+    let name = defaultName;
     const back = el("button", { class: "btn flat sm", type: "button", onclick: pick }, tr("ad_back"));
     const header = el("div", { class: "ad-head" }, providerAvatar(pv.kind, pv.pk), el("div", {}, el("h4", { text: pv.label }), freeBadge(free(pv.pk))));
     const waysBox = el("div", { class: "ad-ways", role: "radiogroup" });
@@ -398,7 +427,20 @@ async function addProviderFlow() {
     const paintWays = () => fill(waysBox, ...ways.map((w) => el("button", {
       class: "ad-way" + (w === way ? " sel" : "") + (w.disabled ? " dis" : ""), type: "button", role: "radio", "aria-checked": String(w === way),
       disabled: !!w.disabled,
-      onclick: () => { if (w.disabled) return; way = w; if (w.base) base = w.base; paintWays(); paintAuth(); },
+      onclick: () => {
+        if (w.disabled) return;
+        // A CLI sign-in names the row after the CLI (Antigravity, Gemini CLI,
+        // Codex CLI…), unless the person already typed another name.
+        const generated = name === defaultName || ways.some((x) => x.flow === "cli" && x.name === name);
+        way = w;
+        if (generated) {
+          // A second account of the same CLI keeps its own name too.
+          name = w.flow === "cli" && w.name ? (n ? `${w.name} ${n + 1}` : w.name) : defaultName;
+        }
+        if (w.base) base = w.base;
+        paintWays();
+        paintAuth();
+      },
     }, el("span", { class: "ad-radio" }), el("span", { class: "ad-way-t" }, el("b", { text: w.label }), w.help ? el("small", { text: w.help }) : null), w.free ? badge(tr("ad_free"), "go") : null)));
     const paintAuth = () => {
       const keyUrl = way.keyUrl || KEY_URLS[pv.pk];
@@ -432,7 +474,7 @@ async function addProviderFlow() {
       m.close();
       if (oauth) {
         await refresh({ render: false });
-        await oauthHost({ id: out.host?.id, kind });
+        await oauthHost({ id: out.host?.id, kind, method: way.auth });
       } else if (out.sync && !out.sync.ok) {
         toast(tr("ad_added_fail", { p: name, e: shortError(out.sync.error) }), "bad");
       } else {

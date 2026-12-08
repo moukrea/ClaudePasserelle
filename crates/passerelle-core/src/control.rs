@@ -94,7 +94,10 @@ where
                     .unwrap_or_default()
                     .to_string();
                 let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
-                (id, dispatch(&state, &method, &params).await)
+                let reply =
+                    crate::logs::control(&method, &params, dispatch(&state, &method, &params))
+                        .await;
+                (id, reply)
             }
             Err(e) => (
                 Value::Null,

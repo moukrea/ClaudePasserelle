@@ -3031,7 +3031,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
- "tracing-subscriber",
+ "tracing",
 ]
 
 [[package]]
@@ -3057,6 +3057,7 @@ dependencies = [
  "tokio",
  "toml 0.8.2",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]

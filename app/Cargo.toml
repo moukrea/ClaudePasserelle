@@ -12,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 passerelle-core = { path = "../crates/passerelle-core" }
 anyhow.workspace = true
 tokio.workspace = true
-tracing-subscriber.workspace = true
+tracing.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["macos-private-api"] }
 

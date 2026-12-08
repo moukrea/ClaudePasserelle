@@ -44,6 +44,24 @@ enum Cmd {
     },
     /// Run diagnostics and print the report.
     Doctor,
+    /// Print the end of the journal (daemon by default, or the app's).
+    Logs {
+        /// The app's journal (window, UI errors) instead of the daemon's.
+        #[arg(long)]
+        app: bool,
+        /// Only warnings and errors.
+        #[arg(long, short)]
+        errors: bool,
+        /// How many lines.
+        #[arg(long, short = 'n', default_value_t = 200)]
+        lines: usize,
+        /// Keep printing new lines as they come.
+        #[arg(long, short)]
+        follow: bool,
+        /// Print the journal folder and exit.
+        #[arg(long)]
+        path: bool,
+    },
     /// Print the effective settings and the file paths.
     Settings,
     /// Print the paths only.
@@ -228,22 +246,95 @@ async fn main() {
     }
 }
 
-async fn run() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+async fn print_logs(
+    paths: &Paths,
+    app: bool,
+    errors: bool,
+    lines: usize,
+    follow: bool,
+    path: bool,
+) -> Result<()> {
+    use passerelle_core::logs::{self, Component};
+    if path {
+        println!("{}", paths.logs_dir().display());
+        return Ok(());
+    }
+    let component = if app {
+        Component::App
+    } else {
+        Component::Daemon
+    };
+    let file = logs::file(paths, component);
+    if !file.exists() {
+        println!("No journal yet at {}", file.display());
+        return Ok(());
+    }
+    for line in logs::tail(paths, component, lines, errors) {
+        println!("{line}");
+    }
+    if !follow {
+        return Ok(());
+    }
+    // Follow: print what is appended, and start over when the file rolls.
+    let mut seen = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let len = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        if len < seen {
+            seen = 0;
+        }
+        if len > seen {
+            let bytes = std::fs::read(&file).unwrap_or_default();
+            let fresh =
+                String::from_utf8_lossy(&bytes[seen as usize..bytes.len().min(len as usize)])
+                    .to_string();
+            for line in fresh.lines() {
+                if !errors || line.contains(" WARN ") || line.contains(" ERROR ") {
+                    println!("{line}");
+                }
+            }
+            seen = len;
+        }
+    }
+}
 
+async fn run() -> Result<()> {
     let cli = Cli::parse();
     let paths = Paths::from_env();
+    // The daemon keeps a journal in the state folder; a one-off command only
+    // talks to the terminal.
+    if matches!(cli.cmd, Cmd::Serve) {
+        passerelle_core::logs::init(&paths, passerelle_core::logs::Component::Daemon, true);
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            )
+            .with_target(false)
+            .init();
+    }
 
     match cli.cmd {
         Cmd::Serve => {
-            let config = Settings::load(&paths.config_file())?;
-            passerelle_core::daemon::run(paths, config).await
+            let result = async {
+                let config = Settings::load(&paths.config_file())?;
+                passerelle_core::daemon::run(paths, config).await
+            }
+            .await;
+            // Why the daemon stopped belongs in its journal, not only on a
+            // terminal nobody watches.
+            if let Err(e) = &result {
+                tracing::error!("daemon stopped: {e:#}");
+            }
+            result
         }
+        Cmd::Logs {
+            app,
+            errors,
+            lines,
+            follow,
+            path,
+        } => print_logs(&paths, app, errors, lines, follow, path).await,
         Cmd::State => {
             let out = passerelle_core::control::call(&paths, "state", json!({})).await?;
             println!("{}", serde_json::to_string_pretty(&out)?);

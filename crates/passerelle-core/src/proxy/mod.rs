@@ -162,16 +162,77 @@ async fn health(State(proxy): State<Arc<Proxy>>) -> impl IntoResponse {
 }
 
 async fn handle(State(proxy): State<Arc<Proxy>>, req: Request) -> Response {
-    match route(proxy, req).await {
+    let started = Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    // Read before the await: a borrow of the request is not Send.
+    let (session, agent) = {
+        let header = |name: &str| {
+            req.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .chars()
+                .take(36)
+                .collect::<String>()
+        };
+        (
+            header("x-claude-code-session-id"),
+            header("x-claude-code-agent-id"),
+        )
+    };
+    let response = match route(proxy, req).await {
         Ok(response) => response,
         Err(e) => {
-            tracing::warn!("proxy request failed: {e:#}");
+            tracing::warn!(%method, %path, %session, "proxy request failed: {e:#}");
             api_error(
                 StatusCode::BAD_GATEWAY,
                 format!("passerelle: upstream unreachable: {e}"),
             )
         }
+    };
+    log_answer(&method, &path, &session, &agent, started, response).await
+}
+
+/// One journal line per answer; an error answer carries its body, which says
+/// what the provider (or Claude Passerelle) refused and why.
+async fn log_answer(
+    method: &axum::http::Method,
+    path: &str,
+    session: &str,
+    agent: &str,
+    started: Instant,
+    response: Response,
+) -> Response {
+    let ms = started.elapsed().as_millis() as u64;
+    let status = response.status().as_u16();
+    let fallback = response
+        .headers()
+        .get("x-passerelle-fallback-from")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if status < 400 {
+        if path != "/passerelle/health" {
+            tracing::info!(target: "passerelle::proxy", %method, path, status, ms, session, agent, fallback, "answer");
+        }
+        return response;
     }
+    let (parts, body) = response.into_parts();
+    let bytes = to_bytes(body, 256 * 1024).await.unwrap_or_default();
+    tracing::warn!(
+        target: "passerelle::proxy",
+        %method,
+        path,
+        status,
+        ms,
+        session,
+        agent,
+        fallback,
+        body = %crate::logs::clip(&String::from_utf8_lossy(&bytes)),
+        "error answer"
+    );
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 #[derive(Debug, Clone)]

@@ -8,9 +8,42 @@ use std::process::{Command, Stdio};
 
 #[tauri::command]
 async fn call(method: String, params: Value) -> Result<Value, String> {
-    control::call(&Paths::from_env(), &method, params)
-        .await
-        .map_err(|e| format!("{e:#}"))
+    let paths = Paths::from_env();
+    let logged = passerelle_core::logs::redact_json(&params);
+    control::call(&paths, &method, params).await.map_err(|e| {
+        let error = format!("{e:#}");
+        tracing::warn!(
+            target: "passerelle_app::call",
+            method,
+            params = %passerelle_core::logs::clip(&logged.to_string()),
+            "control call failed: {}",
+            passerelle_core::logs::redact(&error)
+        );
+        error
+    })
+}
+
+/// What the window reports: JavaScript errors and the error toasts the person
+/// saw, with the screen they were on.
+#[tauri::command]
+fn ui_log(level: String, message: String, context: Option<Value>) {
+    let context = context
+        .map(|c| passerelle_core::logs::clip(&passerelle_core::logs::redact_json(&c).to_string()))
+        .unwrap_or_default();
+    let message = passerelle_core::logs::clip(&message);
+    match level.as_str() {
+        "error" => tracing::error!(target: "passerelle_app::ui", context, "{message}"),
+        "warn" => tracing::warn!(target: "passerelle_app::ui", context, "{message}"),
+        _ => tracing::info!(target: "passerelle_app::ui", context, "{message}"),
+    }
+}
+
+/// Opens the journal folder in the file manager.
+#[tauri::command]
+fn open_logs() -> Result<(), String> {
+    let dir = Paths::from_env().logs_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    open_url(dir.display().to_string())
 }
 
 #[tauri::command]
@@ -171,16 +204,8 @@ fn apply_update() -> Result<(), String> {
 /// starts it this way at sign-in, since `passerelle.exe` is a console program.
 fn serve() -> ! {
     let paths = Paths::from_env();
-    // No console to write to: the log goes to service.log in the state folder.
-    let _ = std::fs::create_dir_all(&paths.state);
-    if let Ok(log) = std::fs::File::create(paths.state.join("service.log")) {
-        tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
-            .with_target(false)
-            .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(log))
-            .init();
-    }
+    // No console to write to: the daemon's journal, in the state folder.
+    passerelle_core::logs::init(&paths, passerelle_core::logs::Component::Daemon, false);
     let code = match tokio::runtime::Runtime::new() {
         Ok(rt) => match rt.block_on(async {
             let config = passerelle_core::config::Settings::load(&paths.config_file())?;
@@ -188,6 +213,7 @@ fn serve() -> ! {
         }) {
             Ok(()) => 0,
             Err(e) => {
+                tracing::error!("daemon stopped: {e:#}");
                 eprintln!("passerelle: {e:#}");
                 1
             }
@@ -204,6 +230,11 @@ fn main() {
     if std::env::args().any(|a| a == "--service") {
         serve();
     }
+    passerelle_core::logs::init(
+        &Paths::from_env(),
+        passerelle_core::logs::Component::App,
+        cfg!(debug_assertions),
+    );
     #[cfg(target_os = "linux")]
     {
         gtk::glib::set_prgname(Some("claude-passerelle"));
@@ -213,6 +244,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             call,
             open_url,
+            open_logs,
+            ui_log,
             start_daemon,
             apply_update
         ])

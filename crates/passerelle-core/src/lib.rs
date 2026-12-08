@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod hosts;
 pub mod install;
 pub mod integrations;
+pub mod logs;
 pub mod oauth;
 pub mod os_keyring;
 pub mod paths;

@@ -151,6 +151,11 @@ impl Paths {
         self.state.join("events.jsonl")
     }
 
+    /// The journal (see `logs`): one rolling file per process.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.state.join("logs")
+    }
+
     pub fn vault_file(&self) -> PathBuf {
         self.state.join("vault.json")
     }

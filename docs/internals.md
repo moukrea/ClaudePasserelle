@@ -56,6 +56,19 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
   `medium`, OpenAI stops at `high`), so `/effort` never turns into a 400; mid-conversation effort
   updates from Claude Code are folded into the request-level effort for foreign providers, which
   do not all support `configuration_update`;
+- Mistral Vibe adoption: `auth.mistral.import` reads the key the Vibe CLI already stores (keyring
+  `ai.mistral.vibe` then legacy `vibe`, `MISTRAL_API_KEY`, `~/.vibe/.env`), else refreshes its OIDC
+  bundle (keyring `ai.mistral.vibe.oidc` or `~/.vibe/oidc_tokens.json`; the client id comes from
+  that bundle or the installed CLI, never from this repository). A Vibe-provisioned key is refused
+  with `402 billing_api_budget_exhausted` unless the body carries
+  `metadata.call_source = "vibe_code"` (observed on 2026-12-08 with Vibe 3.2.1); the
+  OpenAI-compatible adapter adds it for hosts flagged `vibe`, and so does the provider probe.
+  Verified end to end on Work (2026-12-09) through the keyring key: 31 models synced, and a
+  `/v1/messages` call on the real proxy route answered 200 where the same key without the marker
+  is `402`. A host added by hand with a Vibe-provisioned key is not flagged `vibe`, so its first
+  calls are 402: "Session Mistral Vibe" in the row's menu adopts the CLI's key and flags it.
+  The OIDC path (token store, refresh, workspace header) is written but untested: the test
+  machine had no OIDC session, only an API key.
 - Claude Code `/model` projection: a model is named `passerelle/<provider>/<model id>` (for example
   `passerelle/openrouter/openai/gpt-6-astra`) with `behavesAs`, `modelSettings` and a per-host
   policy (all / free only / selection); tier rows are `passerelle/tier/<tier>-<auto|handpicked>`;
@@ -133,7 +146,13 @@ Verified end to end against the live providers:
   `x-grok-model-override`; all four are required by the subscription proxy. The test machine's
   CLI session had expired and its refresh token was rejected (`invalid_grant`), so the import
   now fails with that answer instead of pretending to work; a fresh `grok login` is needed to
-  re-check it.
+  re-check it. Observed on Work (2026-12-09): on a free X plan the proxy answers `/models` with
+  `403 {"error":"User does not have Grok Code CLI permission"}` while the `grok` CLI itself works,
+  because it goes through its own agent-host; that 403 is classified `plan_no_api` and shown as
+  "plan without API access" rather than as a refused credential. The CLI's `auth.json` here holds a
+  `cursor::session` entry (issuer `https://auth.x.ai`): importing it is accepted, but the proxy
+  then answers `401 … x_xai_token_auth=none`, so that token cannot drive the API and the CLI's
+  gateway is not imitated. A browser device login is what yields a token this API accepts.
 - **Codex CLI** — `auth openai-import` (or the GUI's "Codex CLI session") adopts the ChatGPT
   session in `~/.codex/auth.json` when it can refresh it, and the PKCE login works too; the
   Responses adapter is verified end to end (2026-12-05), streaming included.

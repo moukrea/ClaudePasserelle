@@ -186,6 +186,23 @@ pub struct Host {
     /// (`OpenCode Go`, `Copilot Pro`, …); none = free and paid per token.
     #[serde(default)]
     pub plan: Option<String>,
+    /// The last sync refusal the provider classified itself, kept after the
+    /// toast is gone so the provider row can still explain it. Cleared by a
+    /// successful sync.
+    #[serde(default)]
+    pub sync_failure: Option<SyncFailure>,
+    /// The account was adopted from Mistral Vibe's own CLI. Its key bills the
+    /// Vibe subscription only when requests say they come from Vibe.
+    #[serde(default)]
+    pub vibe: bool,
+}
+
+/// A sync refusal with a stable code the GUI translates, plus the provider's
+/// own words for the tooltip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncFailure {
+    pub code: String,
+    pub message: String,
 }
 
 impl Default for Host {
@@ -204,6 +221,8 @@ impl Default for Host {
             updated_at: String::new(),
             last_sync: None,
             plan: None,
+            sync_failure: None,
+            vibe: false,
         }
     }
 }
@@ -253,6 +272,8 @@ impl Host {
             updated_at: now,
             last_sync: None,
             plan: None,
+            sync_failure: None,
+            vibe: false,
         }
     }
 
@@ -577,7 +598,9 @@ mod tests {
         let probe = go.session_headers(None);
         assert!(probe[0].1.starts_with("ses_passerelle"), "{probe:?}");
         assert_eq!(
-            Host::new(HostKind::OpenCode, "Zen").session_headers(Some("s")).len(),
+            Host::new(HostKind::OpenCode, "Zen")
+                .session_headers(Some("s"))
+                .len(),
             1
         );
         assert!(Host::new(HostKind::OpenAI, "OpenAI")

@@ -5,4 +5,5 @@ pub mod codebuddy;
 pub mod copilot;
 pub mod device;
 pub mod grok;
+pub mod mistral;
 pub mod openai;

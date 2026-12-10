@@ -68,8 +68,7 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// it is read from the CLI installed on the machine (or the environment, for a
 /// fork), the first time a session needs a refresh.
 type ClientPairs = HashMap<GoogleClient, Vec<(String, String)>>;
-static CLIENTS: LazyLock<Mutex<ClientPairs>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static CLIENTS: LazyLock<Mutex<ClientPairs>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Which CLI's Google login this is. Both speak the same Code Assist envelope;
 /// they differ in where the session lives and in the OAuth client that can
@@ -168,7 +167,9 @@ impl GoogleClient {
                 let mut files = Vec::new();
                 let mut stack = vec![scope.to_path_buf()];
                 while let Some(dir) = stack.pop() {
-                    let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                    let Ok(entries) = std::fs::read_dir(&dir) else {
+                        continue;
+                    };
                     for entry in entries.flatten() {
                         let path = entry.path();
                         if path.is_dir() {
@@ -248,9 +249,14 @@ fn oauth_clients(bytes: &[u8]) -> Vec<(String, String)> {
     // `GOCSPX-<28 chars>`. A binary packs its strings with no separator, so
     // the lengths, not the neighbours, say where each ends.
     for at in memchr::memmem::find_iter(bytes, ID_END) {
-        let Some(hash_at) = at.checked_sub(32) else { continue };
+        let Some(hash_at) = at.checked_sub(32) else {
+            continue;
+        };
         let hash = &bytes[hash_at..at];
-        if !hash.iter().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()) {
+        if !hash
+            .iter()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        {
             continue;
         }
         let Some(dash) = hash_at.checked_sub(1).filter(|i| bytes[*i] == b'-') else {
@@ -287,11 +293,17 @@ fn oauth_clients(bytes: &[u8]) -> Vec<(String, String)> {
     for (id_at, id) in &ids {
         let mut near: Vec<&(usize, String)> = secrets.iter().collect();
         near.sort_by_key(|(at, _)| at.abs_diff(*id_at));
-        pairs.extend(near.into_iter().map(|(_, secret)| (id.clone(), secret.clone())));
+        pairs.extend(
+            near.into_iter()
+                .map(|(_, secret)| (id.clone(), secret.clone())),
+        );
     }
     pairs.sort_by_key(|(id, secret)| {
         let id_at = ids.iter().find(|(_, i)| i == id).map_or(0, |(at, _)| *at);
-        let secret_at = secrets.iter().find(|(_, s)| s == secret).map_or(0, |(at, _)| *at);
+        let secret_at = secrets
+            .iter()
+            .find(|(_, s)| s == secret)
+            .map_or(0, |(at, _)| *at);
         id_at.abs_diff(secret_at)
     });
     pairs

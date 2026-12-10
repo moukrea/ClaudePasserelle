@@ -205,11 +205,13 @@ fn public_host(st: &AppState, host: &Host) -> Value {
         "label": host.label,
         "enabled": host.enabled,
         "auth": host.auth,
+        "vibe": host.vibe,
         "base_url": host.base_url,
         "has_key": st.vault.has(&host.secret_key()),
         "models": models,
         "free_models": free,
         "last_sync": host.last_sync,
+        "sync_failure": host.sync_failure,
     })
 }
 
@@ -359,6 +361,30 @@ fn save_catalog(state: &mut AppState) -> Result<()> {
     state.catalog.save(&state.paths.models_cache())
 }
 
+/// Remember a refusal the provider itself classified, so the provider row can
+/// still explain it after the toast is gone. Returns its code.
+fn record_sync_failure(
+    state: &SharedState,
+    host_id: &str,
+    error: &anyhow::Error,
+) -> Option<String> {
+    let failure = error
+        .downcast_ref::<catalog::SyncError>()
+        .map(|e| crate::hosts::SyncFailure {
+            code: e.code.to_string(),
+            message: e.message.clone(),
+        });
+    let mut st = state.write().expect("state lock");
+    let host = st.hosts.get_mut(host_id)?;
+    let same = host.sync_failure.as_ref().map(|f| (&f.code, &f.message))
+        == failure.as_ref().map(|f| (&f.code, &f.message));
+    if !same {
+        host.sync_failure = failure.clone();
+        let _ = save_hosts(&mut st);
+    }
+    failure.map(|f| f.code)
+}
+
 /// The credential a catalog sync sends for an OAuth host, refreshed the way the
 /// proxy would and persisted so the next request does not refresh again.
 /// Returns `None` when the stored bundle is unreadable; the sync then runs
@@ -417,6 +443,19 @@ async fn oauth_catalog_key(
             .ok()?;
             persist(credential.bundle.clone());
             Some(credential.access_token)
+        }
+        HostKind::Mistral => {
+            let tokens =
+                serde_json::from_str::<crate::oauth::mistral::VibeTokens>(raw.as_deref()?).ok()?;
+            match crate::oauth::mistral::ensure_fresh(client, &tokens).await {
+                Ok(fresh) => {
+                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                        persist(saved);
+                    }
+                    Some(fresh.access_token)
+                }
+                Err(_) => Some(tokens.access_token),
+            }
         }
         _ => None,
     }
@@ -671,6 +710,9 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
                 host.enabled = enabled;
             }
+            if params.get("vibe").and_then(Value::as_bool).unwrap_or(false) {
+                host.vibe = true;
+            }
             // The subscription, before the first sync: a plan with its own
             // address must list its models there, with its own key.
             if let Some(plan) = params
@@ -718,6 +760,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         st.catalog.put(host.id.clone(), cat);
                         save_catalog(&mut st)?;
                         if let Some(h) = st.hosts.get_mut(&host.id) {
+                            h.sync_failure = None;
                             h.touch_sync();
                         }
                         save_hosts(&mut st)?;
@@ -725,7 +768,9 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         sync = json!({"ok": true, "count": count});
                     }
                     Err(e) => {
-                        sync = json!({"ok": false, "count": 0, "error": format!("{e:#}")});
+                        let code = record_sync_failure(state, &host.id, &e);
+                        sync = json!({"ok": false, "count": 0,
+                                      "error": format!("{e:#}"), "code": code});
                     }
                 }
             }
@@ -1024,10 +1069,18 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     let count = cat.models.len();
                     let mut st = state.write().expect("state lock");
                     st.catalog.put(host_id.to_string(), cat);
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.sync_failure = None;
+                        h.touch_sync();
+                    }
                     save_catalog(&mut st)?;
+                    save_hosts(&mut st)?;
                     count
                 }
-                Err(e) => return Ok(json!({"ok": false, "error": format!("{e:#}")})),
+                Err(e) => {
+                    let code = record_sync_failure(state, host_id, &e);
+                    return Ok(json!({"ok": false, "error": format!("{e:#}"), "code": code}));
+                }
             };
             let mut st = state.write().expect("state lock");
             st.rebuild_aliases();
@@ -1080,14 +1133,104 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                     let count = cat.models.len();
                     let mut st = state.write().expect("state lock");
                     st.catalog.put(host_id.to_string(), cat);
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.sync_failure = None;
+                        h.touch_sync();
+                    }
                     save_catalog(&mut st)?;
+                    save_hosts(&mut st)?;
                     count
                 }
-                Err(_) => 0,
+                Err(e) => {
+                    let code = record_sync_failure(state, host_id, &e);
+                    return Ok(json!({"ok": false, "error": format!("{e:#}"), "code": code}));
+                }
             };
             let mut st = state.write().expect("state lock");
             st.rebuild_aliases();
             Ok(json!({"ok": true, "models": count}))
+        }
+        // Adopt the Mistral Vibe CLI's own sign-in: its API key first (OS
+        // keyring, environment, `~/.vibe/.env`), else the OIDC session from
+        // its token store, refreshed when needed. Vibe-provisioned keys bill
+        // the Vibe subscription only when requests carry
+        // `metadata.call_source` (see providers::openai).
+        "auth.mistral.import" => {
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.mistral.import needs host_id")?;
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts
+                    .get(host_id)
+                    .cloned()
+                    .with_context(|| format!("unknown host {host_id}"))?
+            };
+            if host.kind != HostKind::Mistral {
+                bail!("host {host_id} is not a Mistral host");
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .context("build Mistral HTTP client")?;
+            let (key, mode, source) = if let Some((key, source)) =
+                crate::oauth::mistral::cli_api_key()
+            {
+                let mut st = state.write().expect("state lock");
+                st.vault.set(host.secret_key(), key.clone());
+                st.vault.remove(&format!("host:{host_id}:oauth"));
+                if let Some(h) = st.hosts.get_mut(host_id) {
+                    h.auth = "vault".into();
+                    h.vibe = true;
+                    h.sync_failure = None;
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+                (key, "api_key", source)
+            } else {
+                let (tokens, source) = crate::oauth::mistral::cli_tokens().context(
+                    "no Mistral Vibe sign-in found; run `vibe` and sign in, or set MISTRAL_API_KEY",
+                )?;
+                let fresh = crate::oauth::mistral::ensure_fresh(&client, &tokens)
+                        .await
+                        .context("the Mistral Vibe session is expired and could not be refreshed; sign in with `vibe` again")?;
+                let mut st = state.write().expect("state lock");
+                st.vault.set(
+                    format!("host:{host_id}:oauth"),
+                    serde_json::to_string(&fresh)?,
+                );
+                st.vault.remove(&host.secret_key());
+                if let Some(h) = st.hosts.get_mut(host_id) {
+                    h.auth = "oauth".into();
+                    h.vibe = true;
+                    h.sync_failure = None;
+                }
+                save_vault(&mut st)?;
+                save_hosts(&mut st)?;
+                (fresh.access_token, "oauth", source)
+            };
+            let count = match catalog::sync_host(&client, &host, Some(&key)).await {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.sync_failure = None;
+                        h.touch_sync();
+                    }
+                    save_catalog(&mut st)?;
+                    save_hosts(&mut st)?;
+                    count
+                }
+                Err(e) => {
+                    let code = record_sync_failure(state, host_id, &e);
+                    return Ok(json!({"ok": false, "error": format!("{e:#}"), "code": code}));
+                }
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "mode": mode, "source": source, "models": count}))
         }
         "auth.openai" | "auth.openai.import" => {
             let host_id = params
@@ -1271,6 +1414,7 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                         let mut st = state.write().expect("state lock");
                         st.catalog.put(host.id.clone(), cat);
                         if let Some(h) = st.hosts.get_mut(&host.id) {
+                            h.sync_failure = None;
                             h.touch_sync();
                         }
                         save_catalog(&mut st)?;
@@ -1279,12 +1423,16 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                             json!({"host_id": host.id, "ok": true, "count": count, "error": null}),
                         );
                     }
-                    Err(e) => results.push(json!({
-                        "host_id": host.id,
-                        "ok": false,
-                        "count": 0,
-                        "error": format!("{e:#}")
-                    })),
+                    Err(e) => {
+                        let code = record_sync_failure(state, &host.id, &e);
+                        results.push(json!({
+                            "host_id": host.id,
+                            "ok": false,
+                            "count": 0,
+                            "error": format!("{e:#}"),
+                            "code": code,
+                        }));
+                    }
                 }
             }
             let mut st = state.write().expect("state lock");
@@ -1660,6 +1808,23 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                                 }
                             }
                         }
+                        HostKind::Mistral => {
+                            if let Ok(tokens) =
+                                serde_json::from_str::<crate::oauth::mistral::VibeTokens>(&value)
+                            {
+                                if let Ok(fresh) =
+                                    crate::oauth::mistral::ensure_fresh(&http, &tokens).await
+                                {
+                                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                                        let mut st = state.write().expect("state lock");
+                                        st.vault
+                                            .set(format!("host:{host_id}:oauth"), saved.clone());
+                                        let _ = st.vault.save(&st.paths.vault_file());
+                                        out.insert(host_id, saved);
+                                    }
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1698,6 +1863,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                                 serde_json::from_str::<crate::oauth::copilot::CopilotTokens>(&raw)
                                     .ok()
                                     .map(|t| t.copilot_token)
+                            }
+                            HostKind::Mistral => {
+                                serde_json::from_str::<crate::oauth::mistral::VibeTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.access_token)
                             }
                             _ => None,
                         })
@@ -1870,6 +2040,12 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                             object.insert("input".into(), messages);
                         }
                     }
+                }
+                // A Vibe-provisioned key bills the Vibe plan only when the body
+                // says it comes from Vibe; the probe must speak like real
+                // traffic, so it carries the same marker.
+                if host.vibe {
+                    crate::providers::openai::inject_vibe_metadata(&mut body);
                 }
                 let mut req = client.post(host.messages_url()?).json(&body);
                 if let Some(key) = api_key.as_deref() {

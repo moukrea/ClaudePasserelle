@@ -462,6 +462,33 @@ pub async fn sync_all(
     results
 }
 
+/// A sync refusal the provider itself classified. The code is stable and the
+/// GUI translates it; the message keeps the provider's own words.
+#[derive(Debug)]
+pub struct SyncError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SyncError {}
+
+/// A 403 that is about the plan, not the credential. xAI's Grok Build proxy
+/// answers this to every `/models` and chat call made on a free X plan: the
+/// account is entitled to the app but not to the Code CLI's API.
+fn plan_refusal(status: reqwest::StatusCode, text: &str) -> Option<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    if status == reqwest::StatusCode::FORBIDDEN && lower.contains("grok code cli permission") {
+        return Some("plan_no_api");
+    }
+    None
+}
+
 pub async fn sync_host(
     client: &reqwest::Client,
     host: &Host,
@@ -821,6 +848,17 @@ async fn sync_openai_models(
         .await
         .with_context(|| format!("read {} /models response body", host.label))?;
     if !status.is_success() {
+        if let Some(code) = plan_refusal(status, &text) {
+            return Err(SyncError {
+                code,
+                message: format!(
+                    "{} /models HTTP {status}: {}",
+                    host.label,
+                    response_snippet(&text)
+                ),
+            }
+            .into());
+        }
         bail!(
             "{} /models HTTP {status}: {}",
             host.label,
@@ -2054,5 +2092,23 @@ mod tests {
             seen.authorization.lock().unwrap().as_deref(),
             Some("Bearer test-key")
         );
+    }
+
+    #[test]
+    fn a_free_x_plan_refusal_is_classified() {
+        // xAI answers a free X plan with this on Grok Build's own proxy: the
+        // account may use the app, not the Code CLI's API.
+        assert_eq!(
+            plan_refusal(
+                reqwest::StatusCode::FORBIDDEN,
+                r#"{"error":"User does not have Grok Code CLI permission"}"#
+            ),
+            Some("plan_no_api")
+        );
+        assert_eq!(
+            plan_refusal(reqwest::StatusCode::UNAUTHORIZED, "bad key"),
+            None
+        );
+        assert_eq!(plan_refusal(reqwest::StatusCode::FORBIDDEN, "other"), None);
     }
 }

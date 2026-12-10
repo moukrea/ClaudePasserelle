@@ -25,6 +25,11 @@
     ad_w_gemini_cli_h: "The Gemini CLI's own Google sign-in, free with its Code Assist quota",
     ad_w_codex_cli: "Codex CLI session", ad_w_codex_cli_h: "Adopt the ChatGPT login the Codex CLI already holds",
     ad_w_grok_cli: "Grok Build session", ad_w_grok_cli_h: "Adopt the x.ai login the Grok CLI already holds",
+    ad_w_vibe_cli: "Mistral Vibe session", ad_w_vibe_cli_h: "Adopt the Mistral sign-in the Vibe CLI already holds (its API key or OIDC session)",
+    pv_plan_no_api: "Plan without API access", pv_plan_no_api_why: "{p} does not allow API access on its plan: this account cannot work here.", pv_plan_no_api_sync: "No API access on this plan: {p}",
+    pv_plan_no_api_grok: "Your free X plan does not let Grok Build serve third-party tools: SuperGrok / X Premium+ or an xAI API key is required.",
+    ad_added_fail_plan_grok: "Grok Build added, but your free X plan does not let it serve third-party tools: SuperGrok / X Premium+ or an xAI API key is required.",
+    ad_added_fail_plan: "{p} added, but its plan gives no API access: the account cannot work here.",
     ad_w_oauth_h: "Sign in with your account",
     ad_plan_own: "This plan has its own address: Claude Passerelle uses it, so requests count against the plan, not per token.",
     ad_plan_key: "The plan's key (not the plain API key)",
@@ -80,6 +85,11 @@
     ad_w_gemini_cli_h: "La connexion Google du Gemini CLI, gratuite avec son quota Code Assist",
     ad_w_codex_cli: "Session Codex CLI", ad_w_codex_cli_h: "Reprend la connexion ChatGPT déjà faite dans le Codex CLI",
     ad_w_grok_cli: "Session Grok Build", ad_w_grok_cli_h: "Reprend la connexion x.ai déjà faite dans le Grok CLI",
+    ad_w_vibe_cli: "Session Mistral Vibe", ad_w_vibe_cli_h: "Reprend la connexion Mistral déjà faite dans le CLI Vibe (sa clé d’API ou sa session OIDC)",
+    pv_plan_no_api: "Formule sans accès API", pv_plan_no_api_why: "{p} ne donne pas d’accès API sur sa formule : ce compte ne peut pas servir ici.", pv_plan_no_api_sync: "Pas d’accès API sur cette formule : {p}",
+    pv_plan_no_api_grok: "Votre formule X gratuite n’ouvre pas l’accès de Grok Build aux outils tiers : il faut SuperGrok / X Premium+ ou une clé API xAI.",
+    ad_added_fail_plan_grok: "Grok Build ajouté, mais votre formule X gratuite ne lui ouvre pas l’accès aux outils tiers : il faut SuperGrok / X Premium+ ou une clé API xAI.",
+    ad_added_fail_plan: "{p} ajouté, mais sa formule ne donne pas d’accès API : ce compte ne peut pas servir ici.",
     ad_w_oauth_h: "Connexion avec votre compte",
     ad_plan_own: "Cet abonnement a sa propre adresse : Claude Passerelle l’utilise, pour que les requêtes comptent sur l’abonnement et non au jeton.",
     ad_plan_key: "La clé de l’abonnement (pas la clé d’API classique)",
@@ -169,6 +179,8 @@ function providerState(p) {
     case "off": return badge(tr("pv_off"));
     case "needs_key": return badge(tr(oauthKind(p.kind) ? "pv_needs_signin" : "pv_needs_key"), "caution");
     case "auth": return tipped(badge(`${tr("pv_auth")} · ${when}`, "warn"), tip);
+    case "plan_no_api": return tipped(badge(tr("pv_plan_no_api"), "warn"),
+      [p.kind === "grok" ? tr("pv_plan_no_api_grok") : "", p.last_error || ""].filter(Boolean).join("\n\n"));
     case "limited": return tipped(badge(`${tr("pv_limited")} · ${when}`, "caution"), tip);
     case "busy": return tipped(badge(`${trn("pv_busy", p.paused_models || 1)} · ${when}`, "caution"), tip);
     default: return null;
@@ -211,17 +223,24 @@ function providerRow(p) {
   const facts = [p.models ? trn("n_models", p.models) : tr("not_synced")];
   if (c) facts.push(c.limit != null ? `${tr("pv_credits")} ${money(c.remaining)} / ${money(c.limit)}` : `${tr("pv_spent")} ${money(c.usage)}`);
   const oauth = oauthKind(p.kind);
-  // Only a host whose default sign-in is a CLI session reads as one; Copilot,
-  // ChatGPT and Grok also offer a browser login.
-  const cli = oauth && (oauth.start || "").endsWith(".import");
-  // Codex and Grok also have a CLI login the add flow can adopt; keep it
+  // A host adopted from Mistral Vibe's own CLI, or one whose default sign-in
+  // is a CLI session; Copilot, ChatGPT and Grok also offer a browser login.
+  const vibe = !!p.vibe;
+  // A Mistral host on a Vibe plan is reached through the Vibe CLI's own
+  // sign-in, whether or not it was added that way.
+  const vibeHost = vibe || (p.kind === "mistral" && /^Vibe\b/.test(p.plan || ""));
+  const cli = vibe || (oauth && (oauth.start || "").endsWith(".import"));
+  // Codex, Grok and Vibe also have a CLI login the add flow can adopt; keep it
   // reachable once the row exists, next to the browser reconnect.
-  const cliImport = p.kind === "openai" ? "auth.openai.import" : p.kind === "grok" ? "auth.grok.import" : null;
+  const cliImport = p.kind === "openai" ? "auth.openai.import" : p.kind === "grok" ? "auth.grok.import" : vibeHost ? "auth.mistral.import" : null;
+  const cliLabel = p.kind === "openai" ? "ad_w_codex_cli" : p.kind === "grok" ? "ad_w_grok_cli" : "ad_w_vibe_cli";
   // An OAuth host with no session yet shows "needs key": its fix is that
   // host's sign-in, not an API key field. A refused API key keeps its own
   // fix below (an OAuth host's vault entry is its session, so `auth` says
   // which one this row holds).
-  const fix = oauth && (p.auth === "oauth" || !p.has_key) && (p.state === "needs_key" || p.state === "auth")
+  const fix = vibeHost && (p.state === "needs_key" || p.state === "auth")
+    ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost({ id: p.id, kind: p.kind, method: "auth.mistral.import", label: "Mistral Vibe" }) }, icon("key"), tr("pv_connect"))
+    : oauth && (p.auth === "oauth" || !p.has_key) && (p.state === "needs_key" || p.state === "auth")
     ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr(p.auth === "oauth" ? "pv_reconnect" : "pv_connect"))
     : p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
       ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
@@ -251,12 +270,12 @@ function providerRow(p) {
     el("div", { class: "pv-actions" },
       busy ? el("span", { class: "spinner", "aria-label": tr("pv_working") }) : null,
       fix,
-      p.enabled && p.models && p.state !== "needs_key" ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
+      p.enabled && p.models && p.state !== "needs_key" && p.state !== "plan_no_api" ? tipped(el("button", { class: "icon-btn", type: "button", "aria-label": tr("pv_test"), onclick: () => probeProvider(p) }, icon("play")), tr("pv_test")) : null,
       tipped(toggle({ checked: p.enabled, onChange: () => toggleHost(p) }), p.enabled ? tr("disable") : tr("enable")),
       menuButton([
         { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
         { label: tr("sync"), icon: "refresh", onClick: () => syncHost(p.id) },
-        oauth && cliImport ? { label: tr(p.kind === "openai" ? "ad_w_codex_cli" : "ad_w_grok_cli"), icon: "key", onClick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport }) } : null,
+        cliImport ? { label: tr(cliLabel), icon: "key", onClick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport, label: p.kind === "mistral" ? "Mistral Vibe" : undefined }) } : null,
         oauth ? { label: tr("pv_reconnect"), icon: "key", onClick: () => oauthHost(p) } : null,
         "sep",
         { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(p) },
@@ -334,7 +353,10 @@ function addProviders() {
     // A plan reached by key needs that key, free plan or not: the plan only
     // says what the key may use.
     id: "plan:" + pl.plan, plan: pl.plan, label: planName(pl), flow, free: !!pl.free, needsKey: flow === "key", keyUrl: pl.key_url, own: !!pl.base_url,
-    disabled: pl.cli_ok === "no", help: pl.cli_ok === "no" ? tr("pv_plan_forbidden") : planPrice(pl),
+    disabled: pl.cli_ok === "no",
+    help: pl.cli_ok === "no"
+      ? tr(pl.provider_key === "xai" ? "pv_plan_no_api_grok" : "pv_plan_forbidden")
+      : planPrice(pl),
   }));
   const list = [
     { pk: "oc", label: "OpenCode", kind: "open_code", ways: (pls) => [
@@ -354,7 +376,12 @@ function addProviders() {
     { pk: "xai", label: "xAI · Grok", kind: "grok", ways: (pls) => [
       { id: "grok-cli", label: tr("ad_w_grok_cli"), name: "Grok Build", help: tr("ad_w_grok_cli_h"), flow: "cli", auth: "auth.grok.import", free: true },
       ...planWays(pls, "oauth"), ...(preset("xai") ? [keyWay({ kind: "custom_openai", preset: "xai" })] : [])] },
-    { pk: "mistral", label: "Mistral", kind: "mistral", ways: (pls) => [...planWays(pls, "key"), keyWay()] },
+    { pk: "mistral", label: "Mistral", kind: "mistral", ways: (pls) => [
+      { id: "vibe-cli", label: tr("ad_w_vibe_cli"), name: "Mistral Vibe", help: tr("ad_w_vibe_cli_h"), flow: "cli", auth: "auth.mistral.import", vibe: true, free: true },
+      // A Vibe plan's key comes from the CLI and bills that subscription only
+      // with `metadata.call_source`; a plain Mistral API key never gets it.
+      ...planWays(pls, "key").map((w) => ({ ...w, vibe: /^Vibe\b/.test(w.plan || "") })),
+      keyWay()] },
     { pk: "google", label: "Google", kind: "antigravity", ways: (pls) => [
       { id: "antigravity", label: "Antigravity", name: "Antigravity", help: tr("ad_w_antigravity_h"), flow: "cli", free: true },
       { id: "gemini-cli", label: "Gemini CLI", name: "Gemini CLI", help: tr("ad_w_gemini_cli_h"), flow: "cli", kind: "gemini_cli", free: true },
@@ -468,6 +495,7 @@ async function addProviderFlow() {
       const out = await act(async () => {
         const added = await call("hosts.add", {
           kind, label: (name || pv.label).trim(), preset: presetKey, plan: way.plan,
+          vibe: !!way.vibe,
           base_url: !oauth && base.trim() ? base.trim() : undefined,
           api_key: !oauth && key.trim() ? key.trim() : undefined,
         });
@@ -477,9 +505,10 @@ async function addProviderFlow() {
       m.close();
       if (oauth) {
         await refresh({ render: false });
-        await oauthHost({ id: out.host?.id, kind, method: way.auth });
+        await oauthHost({ id: out.host?.id, kind, method: way.auth, label: way.name });
       } else if (out.sync && !out.sync.ok) {
-        toast(tr("ad_added_fail", { p: name, e: shortError(out.sync.error) }), "bad");
+        const planNoApi = out.sync.code === "plan_no_api";
+        toast(tr(planNoApi ? (kind === "grok" ? "ad_added_fail_plan_grok" : "ad_added_fail_plan") : "ad_added_fail", { p: name, e: shortError(out.sync.error) }), "bad");
       } else {
         await call("picker.apply").catch(() => null);
         toast(tr("ad_added", { p: name, models: trn("n_models", out.sync?.count || 0) }));

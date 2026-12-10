@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-01",
+ "updated_at": "2026-12-09",
  "efforts": [
   "max",
   "xhigh",
@@ -15211,7 +15211,7 @@
    "price": "0 $/mois",
    "price_en": "$0/month",
    "covers": [],
-   "cli_ok": "unknown",
+   "cli_ok": "no",
    "cli": "grok-build"
   },
   {

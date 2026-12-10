@@ -1425,6 +1425,51 @@ async fn forward_route(
                 ))
             }
         }
+    } else if host.kind == HostKind::Mistral && host.auth == "oauth" {
+        let stored = {
+            let st = proxy.state.read().expect("state lock");
+            st.vault
+                .get(&format!("host:{}:oauth", route.host_id))
+                .map(str::to_string)
+        };
+        let Some(raw) = stored else {
+            return Ok(api_error(
+                StatusCode::BAD_GATEWAY,
+                "Claude Passerelle: Mistral Vibe host is not signed in; add it again from its CLI",
+            ));
+        };
+        let tokens: crate::oauth::mistral::VibeTokens = match serde_json::from_str(&raw) {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                return Ok(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Claude Passerelle: stored Mistral Vibe tokens are invalid: {e:#}"),
+                ))
+            }
+        };
+        match crate::oauth::mistral::ensure_fresh(&proxy.client, &tokens).await {
+            Ok(fresh) => {
+                if fresh.access_token != tokens.access_token
+                    || fresh.refresh_token != tokens.refresh_token
+                    || fresh.expires_at != tokens.expires_at
+                {
+                    if let Ok(mut st) = proxy.state.write() {
+                        st.vault.set(
+                            format!("host:{}:oauth", route.host_id),
+                            serde_json::to_string(&fresh)?,
+                        );
+                        let _ = st.vault.save(&st.paths.vault_file());
+                    }
+                }
+                Some(fresh.access_token)
+            }
+            Err(e) => {
+                return Ok(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Claude Passerelle: Mistral Vibe token refresh failed: {e:#}"),
+                ))
+            }
+        }
     } else {
         key
     };

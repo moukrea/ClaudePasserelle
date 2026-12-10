@@ -239,7 +239,9 @@ Claude Code first (`id: "claude-code"`, its switch is `claude_first`, with
   "provider_key": "or", "plan": "OpenCode Go" | null,
   "plans": [{ "plan", "plan_en", "price", "price_en", "cli_ok" }],   // that provider's, free ones included
   "auth": "vault", "has_key": true, "models": 436, "free_models": 13, "last_sync": "…",
-  "state": "ok" | "off" | "needs_key" | "auth" | "limited" | "busy",
+  "state": "ok" | "off" | "needs_key" | "auth" | "limited" | "busy" | "plan_no_api",
+  "vibe": false,                  // the account came from the Mistral Vibe CLI
+  "sync_failure": { "code": "plan_no_api", "message": "…" } | null,
   "reason": "quota_credits" | null, "until": 1796250000000 | null,
   "reset_known": false,          // false: a guessed pause, retried at `until`
   "paused_models": 2, "last_error": "HTTP 429 · Free usage limit reached." | null,  // words, not JSON
@@ -247,7 +249,10 @@ Claude Code first (`id: "claude-code"`, its switch is `claude_first`, with
                "free_tier": false } | null }   // OpenRouter only, cached 5 min
 ```
 `limited` = a quota or credits pause, `busy` = rate limits or overload on some
-models, `auth` = a refused credential (retried every 15 min). A guessed pause
+models, `auth` = a refused credential (retried every 15 min), `plan_no_api` =
+the provider refused the account on its plan (xAI answers a free X plan with
+403 "User does not have Grok Code CLI permission"): the row keeps the provider's
+words in `last_error`, and a successful sync clears the state. A guessed pause
 (no `retry-after`, no quota reset) doubles each time the model is refused
 again within the hour, up to 6 h, and starts over once it answers.
 

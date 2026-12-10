@@ -1390,9 +1390,8 @@ mod tests {
         let (_, list, excluded) = candidates(&ranking, Tier::Opus, "high", no_paid, &[], &ctx);
         assert!(!list.is_empty());
         assert!(list.iter().all(|c| c.access != Access::Paid));
-        assert!(excluded
-            .iter()
-            .any(|x| x.reason == Exclusion::PaidApi && x.key.as_deref() == Some("openrouter-1/qwen/cheap")));
+        assert!(excluded.iter().any(|x| x.reason == Exclusion::PaidApi
+            && x.key.as_deref() == Some("openrouter-1/qwen/cheap")));
     }
 
     #[test]

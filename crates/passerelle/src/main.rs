@@ -179,6 +179,12 @@ enum AuthCmd {
         #[arg(long)]
         host_id: String,
     },
+    /// Adopt the sign-in the Mistral Vibe CLI already stored (its API key, or
+    /// its OIDC session when there is no key).
+    MistralImport {
+        #[arg(long)]
+        host_id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -655,6 +661,15 @@ async fn run() -> Result<()> {
                 let out = passerelle_core::control::call(
                     &paths,
                     "auth.gemini.import",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::MistralImport { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.mistral.import",
                     json!({"host_id": host_id}),
                 )
                 .await?;

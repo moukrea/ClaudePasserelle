@@ -1,7 +1,7 @@
 # Intégrations — statut
 
 Document généré depuis `crates/passerelle-core/src/integrations/registry.rs`.
-Dernière génération : 2026-12-05. Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critères sont remplis.
+Dernière génération : 2026-12-09. Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critères sont remplis.
 
 ## Légende
 
@@ -53,7 +53,7 @@ Dernière génération : 2026-12-05. Mis à jour à chaque tour de boucle. Une �
 | `mimo-code` | api_key | unknown | — | **untested** | MiMo Token Plan: add the plan key; the endpoint answers 401 without one. |
 | `minimax-code` | api_key | unknown | — | **untested** | MiniMax M Plan: add the plan key; the endpoint answers 401 without one. |
 | `mirror` | api_key | unknown | — | **untested** | Reflection Beam key; the OpenAI-compatible base is /openai/v1. |
-| `mistral-vibe` | api_key | unknown | — | **untested** | Vibe plans use the Mistral API: add a Mistral key; the CLI itself is not adopted. |
+| `mistral-vibe` | cli_session | automatic | model | **verified** | Adopts the Vibe CLI's own sign-in: its API key (keyring, environment, ~/.vibe/.env), verified end to end on 2026-12-09; the OIDC session path is untested. Vibe keys bill Vibe only with metadata.call_source=vibe_code, which the adapter adds for hosts flagged vibe. |
 | `muse-code` | api_key | unknown | — | **untested** | Meta Muse key; the endpoint answers 401 without one. |
 | `opencode-cli` | api_key | unknown | — | **verified** | Same endpoint as the Zen host. |
 | `ori` | api_key | unknown | — | **untested** | OpenRouter key; the :free models need a free account key. |

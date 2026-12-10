@@ -69,9 +69,17 @@
    "providers": 25,
    "plans": 71,
    "note": "Référentiel des paliers au choix : Anthropic (Fable, Opus, Sonnet, Haiku) ou OpenAI (Astra, Sol, Terra, Luna), pour les équivalents et le niveau minimum."
+  },
+  {
+   "date": "2026-12-09",
+   "rows": 644,
+   "ranked": 580,
+   "providers": 25,
+   "plans": 71,
+   "note": "X Subscription Free : Grok Build sans accès API (403 User does not have Grok Code CLI permission, observé le 2026-12-08), cli_ok=non."
   }
  ],
- "updated_at": "2026-12-01",
+ "updated_at": "2026-12-09",
  "inputs": {
   "openrouter": [
    {
@@ -35714,8 +35722,8 @@
         ],
         "covers_all": false,
         "covers_note": "Usage limité; Grok Build 'Limited'; allocation de départ pour les agents Cursor",
-        "cli_ok": "Non relevé",
-        "cli_note": "Les billets OpenCode/Kilo Code ne visent que les abonnements payants",
+        "cli_ok": "non",
+        "cli_note": "Refus observé le 2026-12-08 : Grok Build /models renvoie 403 « User does not have Grok Code CLI permission » sur un compte X gratuit ; l'application Grok Build fonctionne, mais l'API de la CLI non. Aucun accès API sur cette formule.",
         "source": "https://x.ai/pricing"
        },
        {
@@ -50435,7 +50443,7 @@
    "meta": [
     {
      "label": "Méthode",
-     "value": "Ordre établi le 1 décembre 2026. Base : indice Artificial Analysis v5.0.2 (meilleur niveau d'effort mesuré). Sans score v5.0.2 : score v5.0.1 (73 modèles d'ancrage), sinon v4.3.2, converti à l'échelle v5.0.2 par régression isotone ; sinon Terminal-Bench, DeepSWE, SWE-bench convertis de même. Sans mesure : order null."
+     "value": "Ordre établi le 9 décembre 2026. Base : indice Artificial Analysis v5.0.2 (meilleur niveau d'effort mesuré). Sans score v5.0.2 : score v5.0.1 (73 modèles d'ancrage), sinon v4.3.2, converti à l'échelle v5.0.2 par régression isotone ; sinon Terminal-Bench, DeepSWE, SWE-bench convertis de même. Sans mesure : order null."
     },
     {
      "label": "Sources des scores",
@@ -50443,7 +50451,7 @@
     },
     {
      "label": "Prix",
-     "value": "Dollars par million de tokens d'entrée puis de sortie, tarif standard, relevés le 1 décembre 2026 sur l'API OpenRouter et les pages tarifaires officielles. « Non relevé » : aucune source officielle trouvée. Un modèle gratuit affiche aussi le prix de sa version payante."
+     "value": "Dollars par million de tokens d'entrée puis de sortie, tarif standard, relevés le 9 décembre 2026 sur l'API OpenRouter et les pages tarifaires officielles. « Non relevé » : aucune source officielle trouvée. Un modèle gratuit affiche aussi le prix de sa version payante."
     }
    ]
   },
@@ -50796,7 +50804,7 @@
      "plan": "X Subscription Free",
      "price": "0 $/mois",
      "covers": [],
-     "cli_ok": "Non relevé",
+     "cli_ok": "non",
      "source": "https://x.ai/pricing",
      "plan_en": "X Subscription Free",
      "price_en": "$0/month",
@@ -51481,7 +51489,7 @@
    "meta": [
     {
      "label": "Sources",
-     "value": "Pages officielles des fournisseurs, relevées le 1 décembre 2026 (URL dans la colonne source)."
+     "value": "Pages officielles des fournisseurs, relevées le 9 décembre 2026 (URL dans la colonne source)."
     }
    ]
   },
@@ -63973,7 +63981,7 @@
    "meta": [
     {
      "label": "Sources",
-     "value": "CLI officielles des fournisseurs (pages et dépôts officiels, URL dans source), relevées le 1 décembre 2026. free_plan : plan gratuit utilisable par la CLI ; free_cli_only : les modèles gratuits du fournisseur ne sont utilisables que par cette CLI. Sans CLI officielle : baidu, byteplus, cerebras, cohere, deepseek, groq, microsoft, nvidia."
+     "value": "CLI officielles des fournisseurs (pages et dépôts officiels, URL dans source), relevées le 9 décembre 2026. free_plan : plan gratuit utilisable par la CLI ; free_cli_only : les modèles gratuits du fournisseur ne sont utilisables que par cette CLI. Sans CLI officielle : baidu, byteplus, cerebras, cohere, deepseek, groq, microsoft, nvidia."
     }
    ]
   }

@@ -47,6 +47,9 @@ pub async fn forward(
         .unwrap_or(false);
     let mut openai =
         translate_request(&original, upstream_id, stream, host.kind, supported_efforts)?;
+    if host.vibe {
+        inject_vibe_metadata(&mut openai);
+    }
     if let Some(object) = openai.as_object_mut() {
         if host.kind == HostKind::OpenAI {
             if let Some(max) = object.remove("max_tokens") {
@@ -202,6 +205,23 @@ async fn finish_success(
         *out.status_mut() = StatusCode::OK;
         Ok(out)
     }
+}
+
+/// Vibe-provisioned credentials bill the Vibe subscription only when the
+/// request says it comes from Vibe. Without this the same key answers `402
+/// billing_api_budget_exhausted`; with it, the plan's budget applies. Any
+/// metadata the conversation already carries is kept.
+pub(crate) fn inject_vibe_metadata(body: &mut Value) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    let metadata = object.entry("metadata").or_insert_with(|| json!({}));
+    let Some(map) = metadata.as_object_mut() else {
+        *metadata = json!({"call_source": "vibe_code"});
+        return;
+    };
+    map.entry("call_source")
+        .or_insert_with(|| json!("vibe_code"));
 }
 
 /// Whether a refusal says the model takes no reasoning effort at all.
@@ -1151,6 +1171,19 @@ mod tests {
 
     fn offered(levels: &[&str]) -> Vec<String> {
         levels.iter().map(|l| (*l).to_string()).collect()
+    }
+
+    #[test]
+    fn vibe_requests_carry_the_call_source() {
+        // Without this the same key is 402 billing_api_budget_exhausted.
+        let mut body = json!({"model": "mistral-large-latest", "messages": []});
+        inject_vibe_metadata(&mut body);
+        assert_eq!(body["metadata"]["call_source"], "vibe_code");
+        // Metadata the conversation already carries is kept.
+        let mut body = json!({"metadata": {"user_id": "u1", "call_source": "other"}});
+        inject_vibe_metadata(&mut body);
+        assert_eq!(body["metadata"]["user_id"], "u1");
+        assert_eq!(body["metadata"]["call_source"], "other");
     }
 
     #[test]

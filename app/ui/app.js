@@ -838,7 +838,11 @@ function editHostModal(h) {
           await act(async () => {
             const out = await call("catalog.sync", { id: h.id });
             const r = (out.results || [])[0];
-            if (r && !r.ok) toast(tr("sync_failed_e", { e: r.error }), "bad");
+            if (r && !r.ok) {
+              toast(r.code === "plan_no_api"
+                ? tr(h.kind === "grok" ? "pv_plan_no_api_grok" : "pv_plan_no_api_why", { p: h.label })
+                : tr("sync_failed_e", { e: r.error }), "bad");
+            }
             await call("picker.apply");
           });
         } else {
@@ -856,7 +860,13 @@ async function syncHost(id) {
   await act(async () => {
     const out = await call("catalog.sync", { id });
     const r = (out.results || [])[0];
-    if (r && !r.ok) throw new Error(r.error || tr("sync_failed"));
+    if (r && !r.ok) {
+      const row = (PV.list || []).find((p) => p.id === id);
+      const label = row?.label || id;
+      throw new Error(r.code === "plan_no_api"
+        ? tr(row?.kind === "grok" ? "pv_plan_no_api_grok" : "pv_plan_no_api_why", { p: label })
+        : (r.error || tr("sync_failed")));
+    }
     const applied = await call("picker.apply");
     toast(tr("sync_done_lines", { rows: trn("n_lines", applied.rows) }));
     await refresh();
@@ -867,8 +877,16 @@ async function syncAllHosts() {
   await act(async () => {
     const out = await call("catalog.sync", {});
     const failed = (out.results || []).filter((r) => !r.ok);
+    const noApi = failed.filter((r) => r.code === "plan_no_api");
     await call("picker.apply");
-    toast(failed.length ? trn("n_syncs_failed", failed.length) : tr("sync_done_models", { models: trn("n_models", out.models) }));
+    if (failed.length && noApi.length === failed.length) {
+      const rows = noApi.map((r) => (PV.list || []).find((p) => p.id === r.host_id));
+      const names = rows.map((p, i) => p?.label || noApi[i].host_id).join(", ");
+      const allGrok = rows.every((p) => p?.kind === "grok");
+      toast(allGrok ? tr("pv_plan_no_api_grok") : tr("pv_plan_no_api_sync", { p: names }));
+    } else {
+      toast(failed.length ? trn("n_syncs_failed", failed.length) : tr("sync_done_models", { models: trn("n_models", out.models) }));
+    }
     await refresh();
     await loadModels();
   });
@@ -921,20 +939,15 @@ async function removeHost(h) {
 }
 /// Run a browser/device login for any OAuth host, then sync its catalog.
 async function oauthHost(h) {
-  const kind = oauthKind(h.kind);
-  if (!kind) return;
+  const known = oauthKind(h.kind);
   // A way in may name its own method (adopt a CLI's session instead of the
   // browser login the kind defaults to). `method` is a control method, not
-  // the host's auth mode.
-  const start = h.method || kind.start;
-  const imported = !!start && start.endsWith(".import");
-  if (!start) {
-    return act(async () => {
-      toast(tr("oauth_cli", { p: kind.label }));
-      await call("catalog.sync", { id: h.id });
-      await refresh();
-    });
-  }
+  // the host's auth mode; a CLI import needs no browser flow and no kind.
+  const start = h.method || known?.start;
+  if (!start) return;
+  const imported = start.endsWith(".import");
+  if (!known && !imported) return;
+  const kind = known || { start, finish: null, label: h.label || "CLI" };
   await act(async () => {
     toast(tr(imported ? "oauth_import" : "oauth_browser", { p: kind.label }));
     const out = await call(start, { host_id: h.id });

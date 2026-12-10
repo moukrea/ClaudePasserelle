@@ -94,7 +94,8 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         .get(&host.id)
         .map(|c| (c.models.len(), c.models.iter().filter(|m| m.free).count()))
         .unwrap_or((0, 0));
-    let has_key = st.vault.has(&host.secret_key());
+    let has_key = st.vault.has(&host.secret_key())
+        || (host.auth == "oauth" && st.vault.has(&format!("host:{}:oauth", host.id)));
     let pauses: Vec<_> = st
         .tiers
         .pauses()
@@ -115,6 +116,18 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         ("off", None, None, false, None)
     } else if host.requires_key() && !has_key && host.kind != HostKind::OpenCode {
         ("needs_key", None, None, false, None)
+    } else if let Some(failure) = host
+        .sync_failure
+        .as_ref()
+        .filter(|failure| failure.code == "plan_no_api")
+    {
+        (
+            "plan_no_api",
+            None,
+            None,
+            false,
+            Some(failure.message.clone()),
+        )
     } else if let Some(p) = auth {
         (
             "auth",
@@ -177,11 +190,13 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         "plans": plans,
         "enabled": host.enabled,
         "auth": host.auth,
+        "vibe": host.vibe,
         "base_url": host.base_url,
         "has_key": has_key,
         "models": models,
         "free_models": free,
         "last_sync": host.last_sync,
+        "sync_failure": host.sync_failure,
         "state": state,
         "reason": reason,
         "until": until,
@@ -323,9 +338,7 @@ pub async fn probe(state: &SharedState, id: &str) -> Result<Value> {
             &json!({ "key": key }),
         ))
         .await?;
-        if result.get("ok").and_then(Value::as_bool) == Some(true)
-            || !model_unavailable(&result)
-        {
+        if result.get("ok").and_then(Value::as_bool) == Some(true) || !model_unavailable(&result) {
             break;
         }
     }
@@ -621,6 +634,36 @@ mod tests {
             &plan("$0.031232877/h with a monthly")
         ));
         assert!(!plan_is_free(&snapshot, &plan("$10/month")));
+    }
+
+    #[test]
+    fn a_plan_refusal_reads_as_such_until_a_sync_succeeds() {
+        let dir =
+            std::env::temp_dir().join(format!("passerelle-plan-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st =
+            AppState::load(crate::paths::Paths::for_root(&dir), Default::default()).expect("state");
+        let mut grok = crate::hosts::Host::new(HostKind::Grok, "Grok Build");
+        grok.auth = "vault".into();
+        grok.sync_failure = Some(crate::hosts::SyncFailure {
+            code: "plan_no_api".into(),
+            message: "Grok Build /models HTTP 403 Forbidden: permission".into(),
+        });
+        st.vault.set(grok.secret_key(), "token");
+        st.hosts.upsert(grok.clone());
+        let row = host(&st, &grok, 0);
+        assert_eq!(row["state"], "plan_no_api");
+        assert_eq!(row["sync_failure"]["code"], "plan_no_api");
+        assert!(row["last_error"]
+            .as_str()
+            .is_some_and(|text| text.contains("403")));
+
+        // A successful sync clears it, and the row reads normal again.
+        grok.sync_failure = None;
+        let row = host(&st, &grok, 0);
+        assert_eq!(row["state"], "ok");
+        assert!(row["last_error"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

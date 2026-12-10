@@ -26,6 +26,7 @@
     ad_w_codex_cli: "Codex CLI session", ad_w_codex_cli_h: "Adopt the ChatGPT login the Codex CLI already holds",
     ad_w_grok_cli: "Grok Build session", ad_w_grok_cli_h: "Adopt the x.ai login the Grok CLI already holds",
     ad_w_vibe_cli: "Mistral Vibe session", ad_w_vibe_cli_h: "Adopt the Mistral sign-in the Vibe CLI already holds (its API key or OIDC session)",
+    ad_w_oc_cli: "OpenCode account", ad_w_oc_cli_h: "Adopt the account the OpenCode CLI already signed in, for Zen and Go",
     pv_plan_no_api: "Plan without API access", pv_plan_no_api_why: "{p} does not allow API access on its plan: this account cannot work here.", pv_plan_no_api_sync: "No API access on this plan: {p}",
     pv_plan_no_api_grok: "Your free X plan does not let Grok Build serve third-party tools: SuperGrok / X Premium+ or an xAI API key is required.",
     ad_added_fail_plan_grok: "Grok Build added, but your free X plan does not let it serve third-party tools: SuperGrok / X Premium+ or an xAI API key is required.",
@@ -86,6 +87,7 @@
     ad_w_codex_cli: "Session Codex CLI", ad_w_codex_cli_h: "Reprend la connexion ChatGPT déjà faite dans le Codex CLI",
     ad_w_grok_cli: "Session Grok Build", ad_w_grok_cli_h: "Reprend la connexion x.ai déjà faite dans le Grok CLI",
     ad_w_vibe_cli: "Session Mistral Vibe", ad_w_vibe_cli_h: "Reprend la connexion Mistral déjà faite dans le CLI Vibe (sa clé d’API ou sa session OIDC)",
+    ad_w_oc_cli: "Compte OpenCode", ad_w_oc_cli_h: "Reprend le compte déjà connecté dans le CLI OpenCode, pour Zen et Go",
     pv_plan_no_api: "Formule sans accès API", pv_plan_no_api_why: "{p} ne donne pas d’accès API sur sa formule : ce compte ne peut pas servir ici.", pv_plan_no_api_sync: "Pas d’accès API sur cette formule : {p}",
     pv_plan_no_api_grok: "Votre formule X gratuite n’ouvre pas l’accès de Grok Build aux outils tiers : il faut SuperGrok / X Premium+ ou une clé API xAI.",
     ad_added_fail_plan_grok: "Grok Build ajouté, mais votre formule X gratuite ne lui ouvre pas l’accès aux outils tiers : il faut SuperGrok / X Premium+ ou une clé API xAI.",
@@ -177,7 +179,7 @@ function providerState(p) {
   switch (p.state) {
     case "ok": return badge(tr("pv_ok"), "go dot");
     case "off": return badge(tr("pv_off"));
-    case "needs_key": return badge(tr(oauthKind(p.kind) ? "pv_needs_signin" : "pv_needs_key"), "caution");
+    case "needs_key": return badge(tr(oauthKind(p.kind) || p.auth === "oauth" ? "pv_needs_signin" : "pv_needs_key"), "caution");
     case "auth": return tipped(badge(`${tr("pv_auth")} · ${when}`, "warn"), tip);
     case "plan_no_api": return tipped(badge(tr("pv_plan_no_api"), "warn"),
       [p.kind === "grok" ? tr("pv_plan_no_api_grok") : "", p.last_error || ""].filter(Boolean).join("\n\n"));
@@ -229,18 +231,24 @@ function providerRow(p) {
   // A Mistral host on a Vibe plan is reached through the Vibe CLI's own
   // sign-in, whether or not it was added that way.
   const vibeHost = vibe || (p.kind === "mistral" && /^Vibe\b/.test(p.plan || ""));
-  const cli = vibe || (oauth && (oauth.start || "").endsWith(".import"));
-  // Codex, Grok and Vibe also have a CLI login the add flow can adopt; keep it
-  // reachable once the row exists, next to the browser reconnect.
-  const cliImport = p.kind === "openai" ? "auth.openai.import" : p.kind === "grok" ? "auth.grok.import" : vibeHost ? "auth.mistral.import" : null;
-  const cliLabel = p.kind === "openai" ? "ad_w_codex_cli" : p.kind === "grok" ? "ad_w_grok_cli" : "ad_w_vibe_cli";
+  const cli = vibe || (p.kind === "open_code" && p.auth === "oauth") || (oauth && (oauth.start || "").endsWith(".import"));
+  // Codex, Grok, Vibe and OpenCode also have a CLI login the add flow can
+  // adopt; keep it reachable once the row exists, next to the browser
+  // reconnect.
+  const cliImport = p.kind === "openai" ? "auth.openai.import"
+    : p.kind === "grok" ? "auth.grok.import"
+    : p.kind === "open_code" ? "auth.opencode.import"
+    : vibeHost ? "auth.mistral.import" : null;
+  const cliLabel = p.kind === "openai" ? "ad_w_codex_cli" : p.kind === "grok" ? "ad_w_grok_cli" : p.kind === "open_code" ? "ad_w_oc_cli" : "ad_w_vibe_cli";
+  const cliName = p.kind === "mistral" ? "Mistral Vibe" : p.kind === "open_code" ? "OpenCode" : undefined;
   // An OAuth host with no session yet shows "needs key": its fix is that
   // host's sign-in, not an API key field. A refused API key keeps its own
   // fix below (an OAuth host's vault entry is its session, so `auth` says
   // which one this row holds).
-  const fix = vibeHost && (p.state === "needs_key" || p.state === "auth")
-    ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost({ id: p.id, kind: p.kind, method: "auth.mistral.import", label: "Mistral Vibe" }) }, icon("key"), tr("pv_connect"))
-    : oauth && (p.auth === "oauth" || !p.has_key) && (p.state === "needs_key" || p.state === "auth")
+  const signIn = p.state === "needs_key" || p.state === "auth";
+  const fix = (vibeHost || p.kind === "open_code") && signIn
+    ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport, label: cliName }) }, icon("key"), tr("pv_connect"))
+    : oauth && (p.auth === "oauth" || !p.has_key) && signIn
     ? el("button", { class: "btn flat sm", type: "button", onclick: () => oauthHost(p) }, icon("key"), tr(p.auth === "oauth" ? "pv_reconnect" : "pv_connect"))
     : p.state === "needs_key" || (p.state === "auth" && p.auth === "vault")
       ? el("button", { class: "btn flat sm", type: "button", onclick: () => editHostModal(p) }, icon("key"), tr("pv_add_key"))
@@ -275,7 +283,7 @@ function providerRow(p) {
       menuButton([
         { label: tr("edit"), icon: "gear", onClick: () => editHostModal(p) },
         { label: tr("sync"), icon: "refresh", onClick: () => syncHost(p.id) },
-        cliImport ? { label: tr(cliLabel), icon: "key", onClick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport, label: p.kind === "mistral" ? "Mistral Vibe" : undefined }) } : null,
+        cliImport ? { label: tr(cliLabel), icon: "key", onClick: () => oauthHost({ id: p.id, kind: p.kind, method: cliImport, label: cliName }) } : null,
         oauth ? { label: tr("pv_reconnect"), icon: "key", onClick: () => oauthHost(p) } : null,
         "sep",
         { label: tr("delete"), icon: "trash", danger: true, onClick: () => removeHost(p) },
@@ -360,6 +368,7 @@ function addProviders() {
   }));
   const list = [
     { pk: "oc", label: "OpenCode", kind: "open_code", ways: (pls) => [
+      { id: "oc-cli", label: tr("ad_w_oc_cli"), name: "OpenCode", help: tr("ad_w_oc_cli_h"), flow: "cli", auth: "auth.opencode.import", free: true },
       { id: "zen-free", label: tr("ad_w_zen_free"), help: tr("ad_w_zen_free_h"), flow: "none", free: true },
       keyWay({ label: tr("ad_w_zen_key"), help: tr("ad_w_key_h") }),
       ...planWays(pls, "key")] },

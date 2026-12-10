@@ -116,6 +116,10 @@ fn host(st: &AppState, host: &crate::hosts::Host, now: u64) -> Value {
         ("off", None, None, false, None)
     } else if host.requires_key() && !has_key && host.kind != HostKind::OpenCode {
         ("needs_key", None, None, false, None)
+    } else if host.auth == "oauth" && !has_key {
+        // A sign-in host with no session stored yet: the row must ask for the
+        // sign-in, not look healthy because it has no key to miss.
+        ("needs_key", None, None, false, None)
     } else if let Some(failure) = host
         .sync_failure
         .as_ref()
@@ -276,6 +280,9 @@ fn model_unavailable(result: &Value) -> bool {
         "does not exist",
         "not supported",
         "unavailable",
+        // OpenCode's data-training policy: the model is refused while the
+        // workspace leaves training on, another model may still answer.
+        "trains on request data",
     ]
     .iter()
     .any(|needle| text.contains(needle))
@@ -664,6 +671,22 @@ mod tests {
         assert_eq!(row["state"], "ok");
         assert!(row["last_error"].is_null());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_training_policy_refusal_is_about_the_model() {
+        let refused = json!({
+            "status": 400,
+            "error": "Every provider serving this model trains on request data. Turn on \"Allow paid endpoints that train on request data\" at https://opencode.ai/console/org/settings/privacy#training to use it.",
+        });
+        assert!(model_unavailable(&refused));
+        // A refused account is not about the model: another model cannot help.
+        assert!(!model_unavailable(
+            &json!({"status": 401, "error": "bad key"})
+        ));
+        assert!(!model_unavailable(
+            &json!({"status": 429, "error": "slow down"})
+        ));
     }
 
     #[test]

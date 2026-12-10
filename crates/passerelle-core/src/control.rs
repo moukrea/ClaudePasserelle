@@ -457,6 +457,20 @@ async fn oauth_catalog_key(
                 Err(_) => Some(tokens.access_token),
             }
         }
+        HostKind::OpenCode => {
+            let tokens =
+                serde_json::from_str::<crate::oauth::opencode::OpencodeTokens>(raw.as_deref()?)
+                    .ok()?;
+            match crate::oauth::opencode::ensure_fresh(client, &tokens).await {
+                Ok(fresh) => {
+                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                        persist(saved);
+                    }
+                    Some(fresh.access)
+                }
+                Err(_) => Some(tokens.access),
+            }
+        }
         _ => None,
     }
 }
@@ -1232,6 +1246,86 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
             st.rebuild_aliases();
             Ok(json!({"ok": true, "mode": mode, "source": source, "models": count}))
         }
+        // Adopt the OpenCode account the CLI already holds: its device-login
+        // session (refreshed on the same endpoint the CLI uses), or the API key
+        // typed into it. The account token is what bills Zen and Go; a plain
+        // key is a different thing.
+        "auth.opencode.import" => {
+            let host_id = params
+                .get("host_id")
+                .and_then(Value::as_str)
+                .context("auth.opencode.import needs host_id")?;
+            let host = {
+                let st = state.read().expect("state lock");
+                st.hosts
+                    .get(host_id)
+                    .cloned()
+                    .with_context(|| format!("unknown host {host_id}"))?
+            };
+            if host.kind != HostKind::OpenCode {
+                bail!("host {host_id} is not an OpenCode host");
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .context("build OpenCode HTTP client")?;
+            let (credential, source) = crate::oauth::opencode::cli_credential().context(
+                "no OpenCode sign-in found; run `opencode` and sign in, or add an API key",
+            )?;
+            let (key, mode) = match credential {
+                crate::oauth::opencode::Credential::Key(key) => {
+                    let mut st = state.write().expect("state lock");
+                    st.vault.set(host.secret_key(), key.clone());
+                    st.vault.remove(&format!("host:{host_id}:oauth"));
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.auth = "vault".into();
+                        h.sync_failure = None;
+                    }
+                    save_vault(&mut st)?;
+                    save_hosts(&mut st)?;
+                    (key, "api_key")
+                }
+                crate::oauth::opencode::Credential::OAuth(tokens) => {
+                    let fresh = crate::oauth::opencode::ensure_fresh(&client, &tokens)
+                        .await
+                        .context("the OpenCode session expired and could not be refreshed; run `opencode` again")?;
+                    let mut st = state.write().expect("state lock");
+                    st.vault.set(
+                        format!("host:{host_id}:oauth"),
+                        serde_json::to_string(&fresh)?,
+                    );
+                    st.vault.remove(&host.secret_key());
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.auth = "oauth".into();
+                        h.sync_failure = None;
+                    }
+                    save_vault(&mut st)?;
+                    save_hosts(&mut st)?;
+                    (fresh.access, "oauth")
+                }
+            };
+            let count = match catalog::sync_host(&client, &host, Some(&key)).await {
+                Ok(cat) => {
+                    let count = cat.models.len();
+                    let mut st = state.write().expect("state lock");
+                    st.catalog.put(host_id.to_string(), cat);
+                    if let Some(h) = st.hosts.get_mut(host_id) {
+                        h.sync_failure = None;
+                        h.touch_sync();
+                    }
+                    save_catalog(&mut st)?;
+                    save_hosts(&mut st)?;
+                    count
+                }
+                Err(e) => {
+                    let code = record_sync_failure(state, host_id, &e);
+                    return Ok(json!({"ok": false, "error": format!("{e:#}"), "code": code}));
+                }
+            };
+            let mut st = state.write().expect("state lock");
+            st.rebuild_aliases();
+            Ok(json!({"ok": true, "mode": mode, "source": source, "models": count}))
+        }
         "auth.openai" | "auth.openai.import" => {
             let host_id = params
                 .get("host_id")
@@ -1825,6 +1919,24 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                                 }
                             }
                         }
+                        HostKind::OpenCode => {
+                            if let Ok(tokens) = serde_json::from_str::<
+                                crate::oauth::opencode::OpencodeTokens,
+                            >(&value)
+                            {
+                                if let Ok(fresh) =
+                                    crate::oauth::opencode::ensure_fresh(&http, &tokens).await
+                                {
+                                    if let Ok(saved) = serde_json::to_string(&fresh) {
+                                        let mut st = state.write().expect("state lock");
+                                        st.vault
+                                            .set(format!("host:{host_id}:oauth"), saved.clone());
+                                        let _ = st.vault.save(&st.paths.vault_file());
+                                        out.insert(host_id, saved);
+                                    }
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1868,6 +1980,11 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                                 serde_json::from_str::<crate::oauth::mistral::VibeTokens>(&raw)
                                     .ok()
                                     .map(|t| t.access_token)
+                            }
+                            HostKind::OpenCode => {
+                                serde_json::from_str::<crate::oauth::opencode::OpencodeTokens>(&raw)
+                                    .ok()
+                                    .map(|t| t.access)
                             }
                             _ => None,
                         })

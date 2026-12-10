@@ -185,6 +185,11 @@ enum AuthCmd {
         #[arg(long)]
         host_id: String,
     },
+    /// Adopt the OpenCode account the CLI already signed in (Zen and Go).
+    OpencodeImport {
+        #[arg(long)]
+        host_id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -670,6 +675,15 @@ async fn run() -> Result<()> {
                 let out = passerelle_core::control::call(
                     &paths,
                     "auth.mistral.import",
+                    json!({"host_id": host_id}),
+                )
+                .await?;
+                print_json(&out)
+            }
+            AuthCmd::OpencodeImport { host_id } => {
+                let out = passerelle_core::control::call(
+                    &paths,
+                    "auth.opencode.import",
                     json!({"host_id": host_id}),
                 )
                 .await?;

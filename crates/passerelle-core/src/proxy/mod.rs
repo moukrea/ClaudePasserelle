@@ -1470,6 +1470,51 @@ async fn forward_route(
                 ))
             }
         }
+    } else if host.kind == HostKind::OpenCode && host.auth == "oauth" {
+        let stored = {
+            let st = proxy.state.read().expect("state lock");
+            st.vault
+                .get(&format!("host:{}:oauth", route.host_id))
+                .map(str::to_string)
+        };
+        let Some(raw) = stored else {
+            return Ok(api_error(
+                StatusCode::BAD_GATEWAY,
+                "Claude Passerelle: this OpenCode host has no account session; adopt it from the OpenCode CLI",
+            ));
+        };
+        let tokens: crate::oauth::opencode::OpencodeTokens = match serde_json::from_str(&raw) {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                return Ok(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Claude Passerelle: stored OpenCode tokens are invalid: {e:#}"),
+                ))
+            }
+        };
+        match crate::oauth::opencode::ensure_fresh(&proxy.client, &tokens).await {
+            Ok(fresh) => {
+                if fresh.access != tokens.access
+                    || fresh.refresh != tokens.refresh
+                    || fresh.expires != tokens.expires
+                {
+                    if let Ok(mut st) = proxy.state.write() {
+                        st.vault.set(
+                            format!("host:{}:oauth", route.host_id),
+                            serde_json::to_string(&fresh)?,
+                        );
+                        let _ = st.vault.save(&st.paths.vault_file());
+                    }
+                }
+                Some(fresh.access)
+            }
+            Err(e) => {
+                return Ok(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Claude Passerelle: OpenCode token refresh failed: {e:#}"),
+                ))
+            }
+        }
     } else {
         key
     };

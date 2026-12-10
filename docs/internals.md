@@ -97,7 +97,8 @@ sets `ANTHROPIC_BASE_URL` and the first-party/hint flags in Claude Code's settin
 - usage journal (native + foreign, metadata only) and Usage dashboard;
 - Tauri 2 shell with a static UI (hosts, models, tiers, `/model`, usage, settings, doctor);
 - CLI daemon/control socket, installer and `install`/`doctor` path;
-- free CLI tiers as hosts: OpenCode Zen (`open_code`, public catalog, per-IP daily free quota),
+- free CLI tiers as hosts: OpenCode Zen and OpenCode Go (`open_code`, public catalog, per-IP daily
+  free quota; the account sign-in is adopted from the OpenCode CLI),
   Grok Build (`grok`, device login or `auth grok-import` to adopt `~/.grok/auth.json`),
   Antigravity and the Gemini CLI (`antigravity`, `gemini_cli`, sharing the Google Code Assist
   adapter and adopting the CLI's own Google session), GitHub Copilot and CodeBuddy Code
@@ -153,6 +154,15 @@ Verified end to end against the live providers:
   `cursor::session` entry (issuer `https://auth.x.ai`): importing it is accepted, but the proxy
   then answers `401 … x_xai_token_auth=none`, so that token cannot drive the API and the CLI's
   gateway is not imitated. A browser device login is what yields a token this API accepts.
+- **OpenCode** — `auth opencode-import` (or the GUI's "OpenCode account") adopts the account the
+  OpenCode CLI signed in with: the `credential` row of its SQLite store
+  (`~/.local/share/opencode/opencode.db`, integration `opencode`), or `auth.json` on older
+  builds. The CLI's device flow uses the public client `opencode-cli` on
+  `https://opencode.ai/console`, and the same endpoint (`/auth/device/token`) refreshes the
+  session, so no token endpoint is guessed. The account token bills Zen and Go; verified on
+  2026-12-10 against Go: 37 models, `/chat/completions` 200 with `x-opencode-session` (Go refuses
+  a request without that header, and an `x-org-id` header is not needed for inference). A plain
+  API key typed into the CLI is adopted as the host's key instead.
 - **Codex CLI** — `auth openai-import` (or the GUI's "Codex CLI session") adopts the ChatGPT
   session in `~/.codex/auth.json` when it can refresh it, and the PKCE login works too; the
   Responses adapter is verified end to end (2026-12-05), streaming included.

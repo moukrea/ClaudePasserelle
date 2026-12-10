@@ -27,6 +27,7 @@ hex.workspace = true
 base64.workspace = true
 url.workspace = true
 libc.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 # The Antigravity CLI keeps its OAuth bundle in the OS credential store. Read
 # it on the platforms whose store the CLI uses; elsewhere the exported token

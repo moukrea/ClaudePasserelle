@@ -7,3 +7,4 @@ pub mod device;
 pub mod grok;
 pub mod mistral;
 pub mod openai;
+pub mod opencode;

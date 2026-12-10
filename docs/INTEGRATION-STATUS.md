@@ -1,7 +1,7 @@
 # Intégrations — statut
 
 Document généré depuis `crates/passerelle-core/src/integrations/registry.rs`.
-Dernière génération : 2026-12-09. Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critères sont remplis.
+Dernière génération : 2026-12-10. Mis à jour à chaque tour de boucle. Une étape n'est `done` que si ses critères sont remplis.
 
 ## Légende
 
@@ -55,7 +55,7 @@ Dernière génération : 2026-12-09. Mis à jour à chaque tour de boucle. Une �
 | `mirror` | api_key | unknown | — | **untested** | Reflection Beam key; the OpenAI-compatible base is /openai/v1. |
 | `mistral-vibe` | cli_session | automatic | model | **verified** | Adopts the Vibe CLI's own sign-in: its API key (keyring, environment, ~/.vibe/.env), verified end to end on 2026-12-09; the OIDC session path is untested. Vibe keys bill Vibe only with metadata.call_source=vibe_code, which the adapter adds for hosts flagged vibe. |
 | `muse-code` | api_key | unknown | — | **untested** | Meta Muse key; the endpoint answers 401 without one. |
-| `opencode-cli` | api_key | unknown | — | **verified** | Same endpoint as the Zen host. |
+| `opencode-cli` | cli_session | unknown | — | **verified** | Adopts the account the OpenCode CLI signed in with (its SQLite credential, or auth.json); the account token bills Zen and Go, verified on 2026-12-10 (37 Go models, chat 200). A plain API key stays its own way in. |
 | `ori` | api_key | unknown | — | **untested** | OpenRouter key; the :free models need a free account key. |
 | `qwen-code` | api_key | unknown | — | **untested** | Alibaba coding-plan key; Qwen Code's own Qwen OAuth is not adopted. |
 | `step-code` | api_key | unknown | — | **untested** | Step Plan key; the plan endpoint answers 401 without one. |

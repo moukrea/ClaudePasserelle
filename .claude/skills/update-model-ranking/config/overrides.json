@@ -42,20 +42,12 @@
   "or": "variante gratuite d'OpenRouter"
  },
  "price": {
-  "google|Gemini 4 Carbon": "2 $ · 10 $ jusqu’au 30/11, puis 4 $ · 20 $",
-  "google|Gemini 4 Argon": "2 $ · 10 $ jusqu’au 30/11, puis 4 $ · 20 $"
+  "meta|Muse Ember 1.1": "Gratuit jusqu’au 15/12/2026, puis 0,07 $ · 0,35 $"
  },
  "display": {
   "K2.8 Preview": "Kimi K2.8 Preview"
  },
  "plan_only": [
-  {
-   "pk": "zai",
-   "model": "GLM-5.4",
-   "price": "Plan uniquement",
-   "note": "disponible seulement avec le GLM Coding Plan",
-   "source": "https://docs.z.ai/devpack/overview"
-  },
   {
    "pk": "moonshot",
    "model": "Kimi K2.8 Preview",
@@ -98,6 +90,11 @@
   {
    "pk": "alibaba",
    "model": "glm-5.2",
+   "note": "listé dans le Token Plan d’Alibaba"
+  },
+  {
+   "pk": "alibaba",
+   "model": "glm-5.4",
    "note": "listé dans le Token Plan d’Alibaba"
   },
   {
@@ -151,6 +148,26 @@
    "pk": "byteplus",
    "model": "DeepSeek-V4-Pro",
    "note": "listé dans le Coding Plan BytePlus"
+  },
+  {
+   "pk": "baidu",
+   "model": "DeepSeek-V4.1-Flash-1017",
+   "note": "listé dans le Token Plan Qianfan de Baidu"
+  },
+  {
+   "pk": "baidu",
+   "model": "DeepSeek-V4-Pro",
+   "note": "listé dans le Token Plan Qianfan de Baidu"
+  },
+  {
+   "pk": "baidu",
+   "model": "GLM-5.3",
+   "note": "listé dans le Token Plan Qianfan de Baidu"
+  },
+  {
+   "pk": "baidu",
+   "model": "GLM-5.3-Flash",
+   "note": "listé dans le Token Plan Qianfan de Baidu"
   }
  ],
  "inherit": {},
@@ -173,6 +190,34 @@
    "DeepSeek-V4.1-Flash",
    "DeepSeek-V4-Flash",
    "DeepSeek-V4-Pro"
+  ],
+  "byteplus|ModelArk Agent Plan Small": [
+   "seed-2.0-mini",
+   "seed-2.0-lite",
+   "dola-seed-2.1-turbo",
+   "deepseek-v4.1-flash",
+   "deepseek-v4-pro"
+  ],
+  "byteplus|ModelArk Agent Plan Medium": [
+   "seed-2.0-mini",
+   "seed-2.0-lite",
+   "dola-seed-2.1-turbo",
+   "deepseek-v4.1-flash",
+   "deepseek-v4-pro"
+  ],
+  "byteplus|ModelArk Agent Plan Large": [
+   "seed-2.0-mini",
+   "seed-2.0-lite",
+   "dola-seed-2.1-turbo",
+   "deepseek-v4.1-flash",
+   "deepseek-v4-pro"
+  ],
+  "byteplus|ModelArk Agent Plan Max": [
+   "seed-2.0-mini",
+   "seed-2.0-lite",
+   "dola-seed-2.1-turbo",
+   "deepseek-v4.1-flash",
+   "deepseek-v4-pro"
   ]
  },
  "legacy_first": {

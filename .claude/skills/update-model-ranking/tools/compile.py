@@ -253,6 +253,9 @@ for b in BM['benchmarks']:
     v = b['version']; name = b['benchmark']
     if name == 'Terminal-Bench': label, prio = LABELS.get((name, v), ('Terminal-Bench ' + v, 9))
     elif name == 'DeepSWE': label, prio = ('DeepSWE ' + v.replace(' (vendor-reported)', ''), 3 if 'vendor' not in v else 7)
+    elif name == 'SWE-bench Pro' and re.search(r'v2', v, re.I):
+        # V2 (2026-09-22) is a different task set, not comparable with V1: its own labels and fits.
+        label, prio = ('SWE-bench Pro V2 ' + ('HARD' if 'hard' in v.lower() else 'public'), 5 if 'hard' in v.lower() else 4)
     elif name == 'SWE-bench Pro': label, prio = ('SWE-bench Pro ' + ('public' if 'Public' in v else 'privé'), 4 if 'Public' in v else 5)
     else: label, prio = ('SWE-bench Verified' + (' (mini-SWE-agent)' if 'Bash' in v else ''), 5 if 'Bash' in v else 9)
     table = {}

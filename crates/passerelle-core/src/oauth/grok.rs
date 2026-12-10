@@ -40,9 +40,54 @@ pub fn cli_auth_path() -> std::path::PathBuf {
         })
 }
 
+/// The CLI's own sign-in, as far as a third-party tool may use it.
+///
+/// Grok Build 2.x signs in through Cursor by default (`cursor::session`, issuer
+/// `https://cursor.com`) and mints a per-request token inside its agent host;
+/// that session cannot bill the chat proxy from here (401 `no auth context`).
+/// Its xAI login (`grok login --oauth`, issuer `https://auth.x.ai`) yields the
+/// token the proxy accepts, so only that entry is adopted.
+#[derive(Debug)]
+pub enum CliSession {
+    Xai(GrokTokens),
+    /// The CLI is signed in, but through Cursor: nothing to adopt.
+    CursorOnly,
+    Missing,
+}
+
 /// Read the CLI's session so a host can adopt it.
+pub fn cli_session() -> CliSession {
+    let Ok(text) = std::fs::read_to_string(cli_auth_path()) else {
+        return CliSession::Missing;
+    };
+    match parse_cli_auth(&text) {
+        Some(tokens) => CliSession::Xai(tokens),
+        None if text.contains("cursor::session") || text.contains("https://cursor.com") => {
+            CliSession::CursorOnly
+        }
+        None => CliSession::Missing,
+    }
+}
+
+/// Read the CLI's xAI session. `None` when the CLI only holds a Cursor session.
 pub fn from_cli_auth() -> Option<GrokTokens> {
-    parse_cli_auth(&std::fs::read_to_string(cli_auth_path()).ok()?)
+    match cli_session() {
+        CliSession::Xai(tokens) => Some(tokens),
+        _ => None,
+    }
+}
+
+/// Whether an entry is the CLI's xAI login rather than its Cursor one.
+fn is_xai_entry(key: &str, entry: &serde_json::Value) -> bool {
+    if key == AUTH_KEY || key.starts_with("https://auth.x.ai") {
+        return true;
+    }
+    match entry.get("oidc_issuer").and_then(serde_json::Value::as_str) {
+        Some(issuer) => issuer.trim_end_matches('/') == "https://auth.x.ai",
+        // Older CLI builds wrote a single entry with no issuer: that is the
+        // xAI login itself.
+        None => true,
+    }
 }
 
 /// Parse the CLI's `auth.json`. Exposed for tests: the shape varies between
@@ -51,9 +96,18 @@ fn parse_cli_auth(text: &str) -> Option<GrokTokens> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let entry = match value.get(AUTH_KEY) {
         Some(entry) => entry,
-        // A flat object is the entry itself; otherwise the first account wins.
-        None if value.get("key").is_some() => &value,
-        None => value.as_object().and_then(|map| map.values().next())?,
+        // A flat object is the entry itself; otherwise the xAI account wins.
+        None if value.get("key").is_some() => {
+            if !is_xai_entry("", &value) {
+                return None;
+            }
+            &value
+        }
+        None => value
+            .as_object()?
+            .iter()
+            .find(|(key, entry)| is_xai_entry(key, entry))
+            .map(|(_, entry)| entry)?,
     };
     let access_token = entry.get("key")?.as_str()?.to_string();
     // The CLI writes `expires_at` as an RFC 3339 string; older builds wrote a
@@ -210,5 +264,28 @@ mod tests {
         let text = r#"{"key": "token", "expires_at": 1796144039}"#;
         let tokens = parse_cli_auth(text).expect("parse");
         assert_eq!(tokens.expires_at, Some(1_796_144_039));
+    }
+
+    #[test]
+    fn a_cursor_session_is_not_adopted() {
+        // Grok Build 2.x keeps `cursor::session` by default: its issuer is
+        // cursor.com, and the chat proxy refuses it (401 no auth context).
+        let text = r#"{"cursor::session": {"key": "jwt", "auth_mode": "oidc",
+            "refresh_token": "refresh", "expires_at": "2027-02-05T13:29:21.123000Z",
+            "oidc_issuer": "https://cursor.com"}}"#;
+        assert!(parse_cli_auth(text).is_none());
+    }
+
+    #[test]
+    fn an_xai_entry_wins_beside_a_cursor_one() {
+        let text = r#"{
+            "cursor::session": {"key": "cursor-jwt", "oidc_issuer": "https://cursor.com"},
+            "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+                "key": "xai-jwt", "refresh_token": "r", "expires_at": 1796144039
+            }
+        }"#;
+        let tokens = parse_cli_auth(text).expect("parse");
+        assert_eq!(tokens.access_token, "xai-jwt");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("r"));
     }
 }

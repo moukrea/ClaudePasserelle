@@ -1055,8 +1055,15 @@ pub async fn dispatch(state: &SharedState, method: &str, params: &Value) -> Resu
                 .and_then(Value::as_str)
                 .context("auth.grok.import needs host_id")?;
             let client = reqwest::Client::new();
-            let imported = crate::oauth::grok::from_cli_auth()
-                .context("no Grok CLI session found; run `grok login` first")?;
+            let imported = match crate::oauth::grok::cli_session() {
+                crate::oauth::grok::CliSession::Xai(tokens) => tokens,
+                crate::oauth::grok::CliSession::CursorOnly => bail!(
+                    "the Grok CLI is signed in through Cursor, whose session cannot serve third-party tools; run `grok login --oauth` for its xAI sign-in, or use an xAI API key"
+                ),
+                crate::oauth::grok::CliSession::Missing => {
+                    bail!("no Grok CLI session found; run `grok login` first")
+                }
+            };
             // The CLI may have left an expired token; refresh it now so the
             // first request does not fail and the bundle gains its expiry.
             // A rejected refresh means the CLI's own session is gone: say so

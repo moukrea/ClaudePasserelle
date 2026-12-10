@@ -150,10 +150,15 @@ Verified end to end against the live providers:
   re-check it. Observed on Work (2026-12-09): on a free X plan the proxy answers `/models` with
   `403 {"error":"User does not have Grok Code CLI permission"}` while the `grok` CLI itself works,
   because it goes through its own agent-host; that 403 is classified `plan_no_api` and shown as
-  "plan without API access" rather than as a refused credential. The CLI's `auth.json` here holds a
-  `cursor::session` entry (issuer `https://auth.x.ai`): importing it is accepted, but the proxy
-  then answers `401 … x_xai_token_auth=none`, so that token cannot drive the API and the CLI's
-  gateway is not imitated. A browser device login is what yields a token this API accepts.
+  "plan without API access" rather than as a refused credential. Grok Build 2.0.15 signs in
+  through Cursor (`~/.grok/auth.json` holds one `cursor::session`, issuer `https://cursor.com`)
+  and mints a per-request token inside its agent host: that session is refused here
+  (`401 … x_xai_token_auth=none, upstream=Unauthenticated, reason=no auth context`), and the same
+  token in `x-xai-token-auth` reads `=unknown`, so the agent-host path is not imitated. The CLI's
+  xAI login (`grok login --oauth`, issuer `https://auth.x.ai`) is the token the proxy accepts
+  (`auth_kind=bearer`, then the plan's entitlement applies), so `auth grok-import` adopts only
+  that entry and says plainly when the CLI holds a Cursor session instead. Verified on
+  2026-12-10.
 - **OpenCode** — `auth opencode-import` (or the GUI's "OpenCode account") adopts the account the
   OpenCode CLI signed in with: the `credential` row of its SQLite store
   (`~/.local/share/opencode/opencode.db`, integration `opencode`), or `auth.json` on older

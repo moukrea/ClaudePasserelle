@@ -952,7 +952,9 @@ async function oauthHost(h) {
     toast(tr(imported ? "oauth_import" : "oauth_browser", { p: kind.label }));
     const out = await call(start, { host_id: h.id });
     if (out && out.ok === false) {
-      toast(out.error || tr("connect_failed"), "bad");
+      toast(out.code === "plan_no_api"
+        ? tr(h.kind === "grok" ? "pv_plan_no_api_grok" : "pv_plan_no_api_why", { p: kind.label })
+        : (out.error || tr("connect_failed")), "bad");
       await refresh();
       return;
     }
@@ -981,7 +983,9 @@ async function oauthHost(h) {
         if (!confirmed) return;
       }
       const done = await call(kind.finish, { host_id: h.id, start: out.start });
-      toast(done.ok ? tr("connected_models", { p: kind.label, models: trn("n_models", done.models || 0) }) : (done.error || tr("connect_failed")));
+      if (done.ok) toast(tr("connected_models", { p: kind.label, models: trn("n_models", done.models || 0) }));
+      else if (done.code === "plan_no_api") toast(tr(kind.label && h.kind === "grok" ? "pv_plan_no_api_grok" : "pv_plan_no_api_why", { p: kind.label }), "bad");
+      else toast(done.error || tr("connect_failed"), "bad");
     } else {
       toast(tr(out.mode === "api_key" ? "connected_models" : "connected_oauth_models", { p: kind.label, models: trn("n_models", out.models || 0) }));
     }
